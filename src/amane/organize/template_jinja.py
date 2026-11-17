@@ -5,7 +5,9 @@
 first / last 用 Jinja 原生. 变量键按 `VARIABLE_MAP` 改写: `cd?` 等 4 个占位符不是合法 Jinja 标识符,
 渲染前换成合法变量名, 其余同名 (含 `dir`); title / actor 等字段与自研引擎同样按 UTF-8 字节截断.
 取值包成 `_TemplateValue`, 让 `{% if %}` 与自研条件块共用「有值」判定 ("Unknown" / "None" 与空串
-同为无值). 变量缺失渲染为空串, 与自研引擎的 Unknown 回退是有意差异.
+同为无值). 变量缺失渲染为空串, 与自研引擎的 Unknown 回退是有意差异; 注册表管线
+(``registry_scoped``) 下模板取用而缺失的名字保留字面量并记 warning, 与自研引擎一致
+(见 `_keep_unknown_literals`).
 保存校验与自研引擎共用 `_FILTER_ARITY` 与 split / first / last 的链形状规则.
 
 绝对锚判定与自研引擎一致: 按渲染分片顺序取首个有输出的块 — 文本块空白跳过, 表达式按渲染值判定,
@@ -18,10 +20,11 @@ first / last 用 Jinja 原生. 变量键按 `VARIABLE_MAP` 改写: `cd?` 等 4 �
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import NoReturn
 
+import structlog
 from jinja2 import Template, Undefined, meta, nodes
 from jinja2.exceptions import SecurityError, TemplateSyntaxError
 from jinja2.sandbox import SandboxedEnvironment
@@ -41,6 +44,8 @@ from .template import (
     resolve_rendered,
     video_relpath,
 )
+
+logger = structlog.get_logger()
 
 JINJA_VIDEO_TEMPLATE_DEFAULT = (
     "{{ studio }}/{{ number }}/{{ number }}{% if cd %}-CD{{ cd }}{% endif %}{% if sub %}-{{ sub }}{% endif %}.{{ ext }}"
@@ -151,10 +156,12 @@ def _compile(env: _PathSandboxedEnvironment, source: str) -> Template:
         raise ValueError(f"路径模板的 Jinja 语法无效 (第 {error.lineno} 行): {error.message}") from error
 
 
-def _prepare_variables(variables: Mapping[str, str]) -> dict[str, str]:
-    """改写变量键 (映射表), 按自研规则截断 title / actor 等长字段, 取值包成按「有值」判真值的字符串."""
+def _prepare_variables(variables: Mapping[str, str], clip_names: frozenset[str] = frozenset()) -> dict[str, str]:
+    """改写变量键 (映射表), 按自研规则截断长字段 (内置 ``_CLIP_KEYS`` 加插件 clip 名), 取值包成按「有值」判真值的字符串."""
     return {
-        VARIABLE_MAP.get(name, name): _TemplateValue(_clip_field(value) if name in _CLIP_KEYS else value)
+        VARIABLE_MAP.get(name, name): _TemplateValue(
+            _clip_field(value) if name in _CLIP_KEYS or name in clip_names else value
+        )
         for name, value in variables.items()
     }
 
@@ -162,6 +169,22 @@ def _prepare_variables(variables: Mapping[str, str]) -> dict[str, str]:
 def _prepare_text_variables(variables: Mapping[str, str]) -> dict[str, str]:
     """STRM 正文用: 改写变量键但不截断长字段, 与原生 StrmEngine 的语义一致."""
     return {VARIABLE_MAP.get(name, name): _TemplateValue(value) for name, value in variables.items()}
+
+
+def _keep_unknown_literals(
+    env: _PathSandboxedEnvironment, source: str, jinja_vars: dict[str, str], *, registry_scoped: bool
+) -> None:
+    """注册表管线 (``registry_scoped``) 下, 模板取用而缺失的变量注入本语法字面量并记 warning.
+
+    与 native `_keep_unknown_literals` 同语义 (设计 §4.5): 存量模板引用已卸载插件的占位符时
+    渲染保留字面量, 不中断整理. 非注册表管线维持缺失变量 → 空串 (既有语义).
+    """
+    if not registry_scoped:
+        return
+    missing = sorted(meta.find_undeclared_variables(env.parse(source)) - jinja_vars.keys())
+    if missing:
+        logger.warning("path template placeholders unavailable, rendered as literals", names=missing)
+        jinja_vars.update({name: f"{{{{ {name} }}}}" for name in missing})
 
 
 def _walk_eligible(body: Sequence[nodes.Node]) -> bool:
@@ -291,9 +314,17 @@ class JinjaTemplateBackend:
     def __init__(self) -> None:
         self._env = _build_environment()
 
-    def render(self, source: str, variables: Mapping[str, str]) -> str:
+    def render(
+        self,
+        source: str,
+        variables: Mapping[str, str],
+        *,
+        clip_names: frozenset[str] = frozenset(),
+        keep_missing_literals: bool = False,
+    ) -> str:
         template = _compile(self._env, source)
-        jinja_vars = _prepare_variables(variables)
+        jinja_vars = _prepare_variables(variables, clip_names)
+        _keep_unknown_literals(self._env, source, jinja_vars, registry_scoped=keep_missing_literals)
         chunks = list(template.stream(jinja_vars))
         rendered = "".join(chunks)
         return _normalize_path_segments(
@@ -301,7 +332,16 @@ class JinjaTemplateBackend:
         )
 
     def resolve(self, source: str, ctx: TemplateContext, base_path: Path, safe_dirs: Sequence[Path] | None) -> Path:
-        return resolve_rendered(self.render(source, ctx.variables), base_path, safe_dirs)
+        return resolve_rendered(
+            self.render(
+                source,
+                ctx.variables,
+                clip_names=ctx.clip_names,
+                keep_missing_literals=ctx.keep_missing_literals,
+            ),
+            base_path,
+            safe_dirs,
+        )
 
     def render_strm(self, source: str, ctx: TemplateContext) -> str:
         """STRM 正文: 不截断长字段, 不做路径段规范化 (保留 `https://`); 引用 video_relpath 时
@@ -311,17 +351,23 @@ class JinjaTemplateBackend:
                 raise ValueError("video_relpath 需要 dest 与 library_root")
             video_relpath(ctx.dest, ctx.library_root)
         template = _compile(self._env, source)
-        return "".join(template.stream(_prepare_text_variables(ctx.variables)))
+        jinja_vars = _prepare_text_variables(ctx.variables)
+        _keep_unknown_literals(self._env, source, jinja_vars, registry_scoped=ctx.keep_missing_literals)
+        return "".join(template.stream(jinja_vars))
 
     def _uses_variable(self, source: str, name: str) -> bool:
         return name in meta.find_undeclared_variables(self._env.parse(source))
 
-    def validate(self, source: str) -> None:
-        """编译校验 (语法错误) 加变量名白名单与 filter 链形状检查 (成员性 / 参数个数 / split 规则)."""
+    def validate(self, source: str, *, placeholders: Collection[str] = ()) -> None:
+        """编译校验 (语法错误) 加变量名白名单与 filter 链形状检查 (成员性 / 参数个数 / split 规则).
+
+        ``placeholders`` 并入当前可用集合 (插件贡献占位符, 变量名与占位符名相同, 见设计 §4.5).
+        """
         _compile(self._env, source)
         ast = self._env.parse(source)
         undeclared = meta.find_undeclared_variables(ast)
-        unknown = sorted(name for name in undeclared if name not in _VARIABLE_NAMES)
+        allowed = _VARIABLE_NAMES | set(placeholders)
+        unknown = sorted(name for name in undeclared if name not in allowed)
         if unknown:
             raise ValueError(f"路径模板使用未知占位符: {', '.join(unknown)}")
         _validate_filter_shapes(self._env, ast)

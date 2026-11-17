@@ -1,8 +1,24 @@
 """自研模板语法扩展测试: filter 链、降级链, 以及既有值映射与可选组的不变性."""
 
-import pytest
+from collections.abc import Callable
+from typing import Any
 
-from amane.organize.template import PathEngine, StrmEngine, TemplateContext, TemplateEngine, validate_template
+import pytest
+from structlog.testing import capture_logs
+
+from amane.db.models import Metadata
+from amane.organize.template import (
+    PATH_FIELD_ELLIPSIS,
+    PATH_FIELD_MAX_BYTES,
+    PathEngine,
+    PluginPlaceholder,
+    StrmEngine,
+    TemplateContext,
+    TemplateEngine,
+    validate_template,
+)
+from amane.parsing import parse_file_info
+from amane.parsing.file_info import FileInfo
 
 
 def _render(template: str, variables: dict[str, str]) -> str:
@@ -283,3 +299,121 @@ _ANCHOR_CASES = [
 @pytest.mark.parametrize(("template", "variables", "expected"), _ANCHOR_CASES)
 def test_if_block_keeps_absolute_anchor(template: str, variables: dict[str, str], expected: str) -> None:
     assert PathEngine(template).render(TemplateContext.from_mapping(variables)) == expected
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: 插件贡献占位符 (变量并入 / 截断 / 可选组 / 渲染期未知名 / 白名单派生)
+# ---------------------------------------------------------------------------
+
+
+def _meta(**kwargs) -> Metadata:
+    defaults: dict[str, Any] = {
+        "number": "ABC-123",
+        "title": "Test Title",
+        "studio": "StudioX",
+        "release": "2024-01-15",
+    }
+    defaults.update(kwargs)
+    return Metadata(**defaults)
+
+
+def _plugin_spec(value: Callable[[Metadata, FileInfo], str | None], *, clip: bool = True) -> PluginPlaceholder:
+    return PluginPlaceholder(description="plugin placeholder", clip=clip, value=value)
+
+
+def test_plugin_placeholder_merges_into_variables() -> None:
+    """插件占位符值并入变量构造: 取 Metadata 行派生字符串, 经 _safe 段归一."""
+    ctx = TemplateContext.from_metadata(
+        _meta(studio="Studio/X"),
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec(lambda m, f: f"{m.studio}!")},
+    )
+    assert TemplateEngine("{studio}/{plugin_field}/{number}").render(ctx) == "Studio X/Studio X!/ABC-123"
+
+
+def test_clip_truncation_applies() -> None:
+    """clip=True 的插件占位符纳入 200 字节截断白名单 (与内置 _CLIP_KEYS 同管道), 路径渲染生效."""
+    ctx = TemplateContext.from_metadata(
+        _meta(),
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec(lambda m, f: "长" * 150)},
+    )
+    rendered = PathEngine("{plugin_field}").render(ctx)
+    assert len(rendered.encode("utf-8")) < PATH_FIELD_MAX_BYTES
+    assert rendered.endswith(PATH_FIELD_ELLIPSIS)
+
+
+def test_clip_false_keeps_full_value() -> None:
+    """clip=False 不截断: 超长值原样进入路径渲染."""
+    ctx = TemplateContext.from_metadata(
+        _meta(),
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec(lambda m, f: "长" * 150, clip=False)},
+    )
+    assert PathEngine("{plugin_field}").render(ctx) == "长" * 150
+
+
+@pytest.mark.parametrize("raw", [None, "v"])
+def test_none_value_triggers_optional_group(raw: str | None) -> None:
+    """None = 无值: 可选组整组丢弃, 条件块走假分支 (与内置可选占位符同语义); 有值时照常渲染."""
+    ctx = TemplateContext.from_metadata(
+        _meta(),
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec(lambda m, f: raw)},
+    )
+    group = f"{raw}/ABC-123" if raw else "/ABC-123"
+    assert TemplateEngine("[{plugin_field}]/{number}").render(ctx) == group
+    block = "XABC-123" if raw else "ABC-123"
+    assert TemplateEngine("{% if plugin_field %}X{% endif %}{number}").render(ctx) == block
+
+
+def test_unloaded_plugin_placeholder_keeps_literal() -> None:
+    """卸载后 (注册表管线、占位符不在册) 渲染保留字面量 + warning, 不抛错不中断整理."""
+    ctx = TemplateContext.from_metadata(_meta(), placeholders={})
+    with capture_logs() as logs:
+        rendered = TemplateEngine("{studio}/{plugin_field}/{number}").render(ctx)
+    assert rendered == "StudioX/{plugin_field}/ABC-123"
+    assert any(event["log_level"] == "warning" and "plugin_field" in event.get("names", ()) for event in logs)
+
+
+def test_unloaded_plugin_placeholder_keeps_literal_once_per_render() -> None:
+    """缺失名写回 ctx.variables: 同一上下文的锚判定与后续渲染复用同一处置, 不重复告警."""
+    ctx = TemplateContext.from_metadata(_meta(), placeholders={})
+    engine = PathEngine("{studio}/{plugin_field}/{number}")
+    with capture_logs() as logs:
+        assert engine.render(ctx) == "StudioX/{plugin_field}/ABC-123"
+        assert engine.render(ctx) == "StudioX/{plugin_field}/ABC-123"
+    assert sum(1 for event in logs if event["log_level"] == "warning") == 1
+
+
+def test_validate_rejects_unknown_after_unload() -> None:
+    """保存校验按当前可用集合 (内置 ∪ 插件 ∪ dir) 派生: 在册名合法, 卸载后拒绝, 内置名不受影响."""
+    validate_template("{studio}/{plugin_field}", placeholders=("plugin_field",))
+    with pytest.raises(ValueError, match="plugin_field"):
+        validate_template("{studio}/{plugin_field}")
+    validate_template("{studio}")
+
+
+def test_validate_placeholder_position_reported() -> None:
+    """插件占位符的校验错误同样指出名称与位置."""
+    with pytest.raises(ValueError) as exc:
+        validate_template("ab{plugin_field}cd", placeholders=())
+    assert "plugin_field" in str(exc.value)
+    assert "位置 3" in str(exc.value)
+
+
+def test_metadata_row_is_readonly_input() -> None:
+    """取值函数收整理期渲染可用的 Metadata 行与 FileInfo 对象本身."""
+    meta = _meta(studio="StudioX")
+    file_info = parse_file_info("MIDV-123.mp4")
+    seen: dict[str, object] = {}
+
+    def value(metadata: Metadata, info: FileInfo) -> str | None:
+        seen["metadata"] = metadata
+        seen["file_info"] = info
+        return metadata.studio
+
+    ctx = TemplateContext.from_metadata(meta, file_info=file_info, placeholders={"plugin_field": _plugin_spec(value)})
+    assert TemplateEngine("{plugin_field}").render(ctx) == "StudioX"
+    assert seen["metadata"] is meta
+    assert seen["file_info"] is file_info

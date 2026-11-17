@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -15,6 +16,7 @@ from ...organize.path_templates import (
     resolve_subtitle_path,
     validate_naming_templates,
 )
+from ...organize.template import PluginPlaceholder
 from ...parsing import parse_file_info
 from ...parsing.file_info import mosaic_nature
 from ...utils.model import to_resp
@@ -43,13 +45,15 @@ router = APIRouter(prefix="/libraries", tags=["libraries"])
 
 
 @router.get("/path-template-schema")
-async def get_path_template_schema() -> PathTemplateSchemaResponse:
-    """与 ORGANIZE 实际使用的默认值同源."""
-    return path_template_schema()
+async def get_path_template_schema(runtime: RuntimeDep) -> PathTemplateSchemaResponse:
+    """与 ORGANIZE 实际使用的默认值同源; 插件占位符按宿主注入的注册表派生 (设计 §4.5)."""
+    return path_template_schema(runtime.factory.placeholder_specs())
 
 
 @router.post("/naming/preview")
-async def preview_naming(req: NamingPreviewRequest, repo: RepoDep, config: ConfigDep) -> NamingPreviewResponse:
+async def preview_naming(
+    req: NamingPreviewRequest, repo: RepoDep, config: ConfigDep, runtime: RuntimeDep
+) -> NamingPreviewResponse:
     """命名模板试算 (规格 3.2.4): 与整理走同一渲染代码路径 (resolve_paths + TemplateContext), 纯计算不落盘.
 
     相对模板以库根为基准; 无 library_id 时以 ``/`` 为基准按全局默认模板试算.
@@ -69,8 +73,12 @@ async def preview_naming(req: NamingPreviewRequest, repo: RepoDep, config: Confi
     file_info = parse_file_info(str(source_path) if source_path is not None else req.number)
     try:
         # 保存校验先行: 语法类错误由 validate_naming_templates 带上模板字段名再抛出.
+        placeholders = runtime.factory.placeholder_specs()
         validate_naming_templates(
-            naming.syntax, {field: getattr(naming, field) for field in NAMING_TEMPLATE_FIELDS}, probe=False
+            naming.syntax,
+            {field: getattr(naming, field) for field in NAMING_TEMPLATE_FIELDS},
+            probe=False,
+            placeholders=placeholders,
         )
         paths = resolve_paths(
             base_library,
@@ -80,6 +88,7 @@ async def preview_naming(req: NamingPreviewRequest, repo: RepoDep, config: Confi
             file_info=file_info,
             safe_dirs=None,
             naming=naming,
+            placeholders=placeholders,
         )
         # 字幕按 `{源文件主干}.srt` 的假想字幕源渲染, 与整理时最常见的同名字幕一致;
         # 番号全空时源名回退 Unknown, 与渲染引擎的占位符回退一致, 避免空路径名报错.
@@ -97,6 +106,7 @@ async def preview_naming(req: NamingPreviewRequest, repo: RepoDep, config: Confi
             file_info=file_info,
             safe_dirs=None,
             naming=naming,
+            placeholders=placeholders,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -313,13 +323,18 @@ async def list_library_overrides(library_id: int, repo: RepoDep) -> LibraryOverr
 
 
 async def _validate_naming_override(
-    library: Library, payload: dict[str, Any], repo: RepoDep, config: ConfigDep
+    library: Library,
+    payload: dict[str, Any],
+    repo: RepoDep,
+    config: ConfigDep,
+    placeholders: Mapping[str, PluginPlaceholder] | None,
 ) -> None:
     """naming 覆盖的语法感知校验 (规格 3.2.2 / 3.2.3).
 
     PUT 是整体替换: 以「本次 payload 顶掉既有覆盖行」合成生效 naming. 两个分支都执行保存校验
     (未知占位符 / 未知 filter → 422 + 名称与位置) 加渲染探针 (另一语法的残留同样拒绝):
     语法切换时对生效链全部模板校验, 语法未变时只对写入的模板字段校验.
+    ``placeholders`` 是已启用插件占位符注册表 (设计 §4.5), 白名单与探针变量集按其派生.
     """
     resolver = ConfigResolver(config.hot, repo)
     old_naming = await resolver.resolve(NamingConfig, scope=library, library=library)
@@ -334,9 +349,10 @@ async def _validate_naming_override(
                 new_naming.syntax,
                 {field: getattr(new_naming, field) for field in NAMING_TEMPLATE_FIELDS},
                 probe=True,
+                placeholders=placeholders,
             )
         else:
-            validate_naming_templates(new_naming.syntax, written, probe=True)
+            validate_naming_templates(new_naming.syntax, written, probe=True, placeholders=placeholders)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -348,6 +364,7 @@ async def put_library_override(
     payload: dict[str, Any],
     repo: RepoDep,
     config: ConfigDep,
+    runtime: RuntimeDep,
 ) -> LibraryOverrideResponse:
     """整体替换某 section 的覆盖 payload; 校验失败 422 且不落库."""
     library = await _require_library(library_id, repo)
@@ -356,7 +373,7 @@ async def put_library_override(
     except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if section == "naming":
-        await _validate_naming_override(library, payload, repo, config)
+        await _validate_naming_override(library, payload, repo, config, runtime.factory.placeholder_specs())
     row = await repo.upsert_config_override(library_id, section, dict(payload))
     logger.info("library override updated", library_id=library_id, section=section)
     return LibraryOverrideResponse(section=row.section, payload=row.payload)

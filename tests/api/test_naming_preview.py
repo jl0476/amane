@@ -2,13 +2,14 @@
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from httpx2 import AsyncClient
 
 from amane.db.models import MediaFileStatus, Metadata
 from amane.organize import resolve_paths
+from amane.organize.template import PluginPlaceholder
 from amane.parsing import parse_file_info
 
 
@@ -220,3 +221,24 @@ async def test_preview_reports_parsed_fields(client: AsyncClient, safe_path: Pat
     assert "mosaic" in body and "definition" in body
     # 路径按模板渲染: 番号来自源文件名解析, 中字标记进可选组
     assert body["video"].endswith("MIDV-123-C.mp4")
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: 命名试算经宿主注入的插件占位符注册表渲染与保存校验
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_preview_renders_plugin_placeholder(app: Any, client: AsyncClient, safe_path: Path) -> None:
+    """naming/preview 走同一渲染管线: 插件占位符经注册表通过保存校验并渲染进产物路径."""
+    specs = {"plugin_field": PluginPlaceholder(description="d", clip=True, value=lambda m, f: "插件值")}
+    cast("Any", app.state.runtime.factory).placeholder_specs = lambda: specs
+    library_id = await _create_library(
+        client, safe_path, "pluginpreview", video_template="{studio}/{plugin_field}/{number}.{ext}"
+    )
+    resp = await client.post(
+        "libraries/naming/preview",
+        json={"library_id": library_id, "number": "NSFS-039", "studio": "Studio"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["video"] == str(safe_path / "pluginpreview" / "Studio" / "插件值" / "NSFS-039.mp4")

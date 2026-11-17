@@ -8,6 +8,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..enums import BUILTIN_WATERMARK_STYLE, ActorGender, SiteName
+from ..organize.template import PLACEHOLDERS
 
 SourceId = str
 
@@ -17,6 +18,9 @@ _SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # 与 WatermarkConfig.style 的 pattern 一致 (设计 §4.4); "default" 是内置保留名 (见 BUILTIN_WATERMARK_STYLE).
 _WATERMARK_STYLE_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
+# 合法 Jinja 标识符 (设计 §4.5); 内置占位符与 `dir` 别名为保留名 (见 _RESERVED_PLACEHOLDER_NAMES).
+_PLACEHOLDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_RESERVED_PLACEHOLDER_NAMES = frozenset((*PLACEHOLDERS, "dir"))
 
 RESERVED_SOURCE_NAMESPACES = frozenset({"amane", "plugin", "official", "builtin"})
 _BLOCKED_NAMESPACES = RESERVED_SOURCE_NAMESPACES | frozenset(SiteName)
@@ -158,6 +162,14 @@ class ExtensionDescriptor(BaseModel):
     须与声明一致, 多出的名字宿主忽略并记 warning.
     """
 
+    placeholder_names: tuple[str, ...] = ()
+    """TEMPLATE_PLACEHOLDER 扩展贡献的占位符名声明 (设计 §4.5): 发现期查重与运行期解析都按此集合.
+
+    仅 ``kind="template_placeholder"`` 可非空; 每个名字须匹配 ``_PLACEHOLDER_NAME_RE``
+    (合法 Jinja 标识符) 且不得为内置占位符或 ``dir`` 别名 (保留名); 同一描述符内不得重复.
+    provider 的 ``placeholders()`` 运行期返回须与声明一致, 多出的名字宿主忽略并记 warning.
+    """
+
     @field_validator("id")
     @classmethod
     def _valid_id(cls, value: str) -> str:
@@ -182,6 +194,23 @@ class ExtensionDescriptor(BaseModel):
                 raise ValueError(f"watermark style name {name!r} is reserved")
             if name in seen:
                 raise ValueError(f"watermark style name {name!r} is declared more than once")
+            seen.add(name)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_placeholder_names(self) -> ExtensionDescriptor:
+        if not self.placeholder_names:
+            return self
+        if self.kind != ExtensionKind.TEMPLATE_PLACEHOLDER.value:
+            raise ValueError("placeholder_names is only valid on template_placeholder extensions")
+        seen: set[str] = set()
+        for name in self.placeholder_names:
+            if not _PLACEHOLDER_NAME_RE.fullmatch(name):
+                raise ValueError(f"template placeholder name {name!r} must match ^[a-z][a-z0-9_]*$")
+            if name in _RESERVED_PLACEHOLDER_NAMES:
+                raise ValueError(f"template placeholder name {name!r} is reserved")
+            if name in seen:
+                raise ValueError(f"template placeholder name {name!r} is declared more than once")
             seen.add(name)
         return self
 

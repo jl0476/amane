@@ -11,12 +11,16 @@ from ..enums import SiteName
 from ..media.crop import DetectorBuilder, FaceDetector
 from ..media.watermarks import StyleStampBuilder, StyleStampSource
 from ..net.connectivity import ConnectivityOutcome, SkipReason, probe_get
+from ..organize.template import PluginPlaceholder
 from ..plugins.api import (
     ActorSourceProvider,
     FaceDetectorExtension,
     FilmSourceProvider,
+    PlaceholderSpec,
     PluginContext,
     PosterSourceProvider,
+    TemplatePlaceholderExtension,
+    TemplatePlaceholderProvider,
     WatermarkStyleExtension,
     WatermarkStyleProvider,
 )
@@ -160,6 +164,7 @@ class CrawlerFactory:
         self._detector_instances: dict[str, FaceDetector] = {}
         self._style_instances: dict[str, WatermarkStyleProvider] = {}
         self._style_owners: dict[str, str] | None = None
+        self._placeholder_specs: dict[str, PluginPlaceholder] | None = None
 
     async def get(self, name: str) -> Crawler | FilmSourceProvider | None:
         """内置来源与插件来源共用一份实例缓存; 分派只在此处, 下游只依赖结构性协议."""
@@ -431,3 +436,57 @@ class CrawlerFactory:
         extra = sorted(set(provider.styles()) - set(declared))
         if extra:
             logger.warning("plugin watermark styles not declared, ignored", plugin=plugin_id, styles=extra)
+
+    def placeholder_specs(self) -> Mapping[str, PluginPlaceholder]:
+        """已启用插件贡献的占位符注册表 (设计 §4.5): 随工厂生命周期重建, provider 构建失败记 warning 后跳过.
+
+        organize 层不接触插件管理器: 渲染/校验/schema 派生三处由调用层把这份映射传下去.
+        """
+        specs = self._placeholder_specs
+        if specs is None:
+            specs = self._build_placeholder_specs()
+            self._placeholder_specs = specs
+        return specs
+
+    def _build_placeholder_specs(self) -> dict[str, PluginPlaceholder]:
+        """按发现期声明的 placeholder_names 收敛各插件的 PlaceholderSpec (超出声明的名字 warning 忽略)."""
+        manager = self._plugin_manager
+        specs: dict[str, PluginPlaceholder] = {}
+        if manager is None or self._data_dir is None:
+            return specs
+        for plugin_id in sorted(manager.extension_ids(ExtensionKind.TEMPLATE_PLACEHOLDER)):
+            config = self._plugin_configs.get(plugin_id, PluginConfig())
+            if not config.enabled:
+                continue
+            extension = manager.extension(plugin_id, ExtensionKind.TEMPLATE_PLACEHOLDER)
+            declared = set(extension.placeholder_names) if extension is not None else set()
+            try:
+                plugin = manager.extension_instances(ExtensionKind.TEMPLATE_PLACEHOLDER).get(plugin_id)
+                if plugin is None or not isinstance(plugin, TemplatePlaceholderExtension):
+                    continue
+                typed_config = manager.validate_plugin_config(plugin_id, config)
+                plugin_dir = self._data_dir / "plugins" / plugin_id
+                plugin_dir.mkdir(parents=True, exist_ok=True)
+                provider: TemplatePlaceholderProvider = plugin.build_placeholders(
+                    PluginContext(
+                        source_id=plugin_id,
+                        http_client=self._http,
+                        web_client=self._http.web_client,
+                        data_dir=plugin_dir,
+                    ),
+                    typed_config,
+                )
+            except Exception as e:
+                logger.warning("plugin placeholder provider build failed, skipped", plugin=plugin_id, error=str(e))
+                continue
+            for spec in provider.placeholders():
+                if spec.name not in declared:
+                    logger.warning("plugin placeholders not declared, ignored", plugin=plugin_id, names=[spec.name])
+                    continue
+                specs[spec.name] = _to_plugin_placeholder(spec)
+        return specs
+
+
+def _to_plugin_placeholder(spec: PlaceholderSpec) -> PluginPlaceholder:
+    """SDK 占位符契约 → organize 层结构面 (organize 不依赖 plugins 层)."""
+    return PluginPlaceholder(description=spec.description, clip=spec.clip, value=spec.value)

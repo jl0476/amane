@@ -10,7 +10,7 @@ from pydantic import AfterValidator
 
 from ..enums import ActorGender
 from .backend import SyntaxName, template_backend
-from .template import Parser, TemplateContext
+from .template import Parser, PluginPlaceholder, TemplateContext
 
 if TYPE_CHECKING:
     from ..db.models import Metadata
@@ -47,12 +47,14 @@ def render_strm_content(
     link: Path | None = None,
     actor_genders: Mapping[str, ActorGender] | None = None,
     syntax: SyntaxName = "native",
+    placeholders: Mapping[str, PluginPlaceholder] | None = None,
 ) -> str:
     """空模板写 dest 的字面绝对路径.
     模板引用 `{video_relpath}` 且整理后的路径不在本库内时抛 ValueError, 不写出错误正文.
 
     ``syntax`` 是生效 ``NamingConfig.syntax``: 正文渲染属运行时分派的六个入口之一 (规格 3.2.1),
     两套后端的 STRM 语义一致 (不折叠空段 / 不截断长字段).
+    ``placeholders`` 是插件占位符注册表 (宿主注入, 设计 §4.5).
     """
     normalized = normalize_strm_content_template(template)
     if normalized is None:
@@ -64,6 +66,7 @@ def render_strm_content(
         file_info=file_info,
         actor_genders=actor_genders,
         library_root=library_root,
+        placeholders=placeholders,
     )
     ctx.apply_video(dest, library_root)
     ctx.apply_link(link)

@@ -4,11 +4,19 @@ from pathlib import Path
 
 import pytest
 from jinja2.exceptions import SecurityError
+from structlog.testing import capture_logs
 
+from amane.db.models import Metadata
 from amane.organize.backend import NativeTemplateBackend, TemplateBackend, TemplateSyntax
-from amane.organize.path_templates import VIDEO_TEMPLATE_DEFAULT
-from amane.organize.template import PLACEHOLDERS, TemplateContext
+from amane.organize.path_templates import VIDEO_TEMPLATE_DEFAULT, validate_naming_templates
+from amane.organize.template import (
+    PATH_FIELD_MAX_BYTES,
+    PLACEHOLDERS,
+    PluginPlaceholder,
+    TemplateContext,
+)
 from amane.organize.template_jinja import VARIABLE_MAP, JinjaTemplateBackend
+from amane.parsing import parse_file_info
 
 
 def _native() -> NativeTemplateBackend:
@@ -333,3 +341,81 @@ def test_resolve_absolute_unrestricted_without_safe_dirs(media: Path, other: Pat
     for backend, template in ((_native(), "{video_dir}/thumb.jpg"), (_jinja(), "{{ video_dir }}/thumb.jpg")):
         ctx = TemplateContext.from_mapping({"video_dir": str(other / "v")})
         assert backend.resolve(template, ctx, media, None) == other / "v" / "thumb.jpg"
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: 插件占位符 (两后端一致 / 渲染期未知名 / 探针覆盖)
+# ---------------------------------------------------------------------------
+
+
+def _meta() -> Metadata:
+    return Metadata(number="ABC-1", studio="Studio")
+
+
+def _spec(raw: str | None, *, clip: bool = True) -> PluginPlaceholder:
+    return PluginPlaceholder(description="plugin placeholder", clip=clip, value=lambda m, f: raw)
+
+
+def test_native_and_jinja_render_identical(media: Path) -> None:
+    """插件占位符注册后两后端对同一模板+数据渲染一致: 同一 TemplateContext 注入名字/值, resolve 输出逐字节相等."""
+    ctx = TemplateContext.from_metadata(
+        _meta(),
+        ext="mp4",
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _spec("Studio")},
+        library_root=media,
+    )
+    native = _native().resolve("{studio}/{plugin_field}/{number}.{ext}", ctx, media, ())
+    jinja = _jinja().resolve("{{ studio }}/{{ plugin_field }}/{{ number }}.{{ ext }}", ctx, media, ())
+    assert native == jinja == media / "Studio" / "Studio" / "ABC-1.mp4"
+
+
+def test_jinja_clip_truncation_applies(media: Path) -> None:
+    """clip=True 在 Jinja 路径渲染同样截断: ctx 携带的插件 clip 名走同一 _clip_field 管道."""
+    ctx = TemplateContext.from_metadata(
+        _meta(), file_info=parse_file_info("MIDV-123.mp4"), placeholders={"plugin_field": _spec("长" * 150)}
+    )
+    rendered = _jinja().resolve("{{ plugin_field }}/{{ number }}.{{ ext }}", ctx, media, ())
+    assert len(rendered.parent.name.encode("utf-8")) < PATH_FIELD_MAX_BYTES
+    assert rendered.parent.name.endswith("…")
+
+
+def test_jinja_clip_false_keeps_full_value(media: Path) -> None:
+    """clip=False 在 Jinja 路径渲染不截断."""
+    ctx = TemplateContext.from_metadata(
+        _meta(), file_info=parse_file_info("MIDV-123.mp4"), placeholders={"plugin_field": _spec("长" * 150, clip=False)}
+    )
+    rendered = _jinja().resolve("{{ plugin_field }}/{{ number }}.{{ ext }}", ctx, media, ())
+    assert rendered.parent.name == "长" * 150
+
+
+def test_unloaded_plugin_placeholder_keeps_literal(media: Path) -> None:
+    """Jinja 后端同样保留字面量 + warning: 缺失变量注入本语法字面量, 渲染不中断."""
+    ctx = TemplateContext.from_metadata(_meta(), ext="mp4", placeholders={}, library_root=media)
+    with capture_logs() as logs:
+        rendered = _jinja().resolve("{{ studio }}/{{ plugin_field }}/{{ number }}.{{ ext }}", ctx, media, ())
+    assert rendered == media / "Studio" / "{{ plugin_field }}" / "ABC-1.mp4"
+    assert any(event["log_level"] == "warning" and "plugin_field" in event.get("names", ()) for event in logs)
+
+
+def test_syntax_probe_covers_plugin_placeholders() -> None:
+    """语法切换探针变量集覆盖插件占位符: 在册名有样例取值, 两套语法下的合法模板都不误报残留."""
+    registry = {
+        "plugin_field": _spec(None),
+        "plugin_other": _spec(None, clip=False),
+    }
+    validate_naming_templates(
+        "native",
+        {"video_template": "{studio}/{plugin_field}/{plugin_other}.{ext}"},
+        probe=True,
+        placeholders=registry,
+    )
+    validate_naming_templates(
+        "jinja",
+        {"video_template": "{{ studio }}/{{ plugin_field }}/{{ plugin_other }}.{{ ext }}"},
+        probe=True,
+        placeholders=registry,
+    )
+    # 未传注册表: 保存校验按当前可用集合先拒绝 (卸载后语义), 探针不参与.
+    with pytest.raises(ValueError, match="未知占位符"):
+        validate_naming_templates("native", {"video_template": "{studio}/{plugin_field}.{ext}"}, probe=True)

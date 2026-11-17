@@ -51,9 +51,16 @@ __all__ = [
 class TemplateBackend(Protocol):
     """渲染命名模板."""
 
-    def render(self, source: str, variables: Mapping[str, str]) -> str: ...
+    def render(
+        self,
+        source: str,
+        variables: Mapping[str, str],
+        *,
+        clip_names: frozenset[str] = frozenset(),
+        keep_missing_literals: bool = False,
+    ) -> str: ...
 
-    def validate(self, source: str) -> None: ...
+    def validate(self, source: str, *, placeholders: Sequence[str] = ()) -> None: ...
 
     def describe(self) -> TemplateSyntax: ...
 
@@ -61,8 +68,19 @@ class TemplateBackend(Protocol):
 class NativeTemplateBackend:
     """自研语法后端: 包装 template.py 的 PathEngine 与 validate_template."""
 
-    def render(self, source: str, variables: Mapping[str, str]) -> str:
-        return PathEngine(source).render(TemplateContext.from_mapping(dict(variables)))
+    def render(
+        self,
+        source: str,
+        variables: Mapping[str, str],
+        *,
+        clip_names: frozenset[str] = frozenset(),
+        keep_missing_literals: bool = False,
+    ) -> str:
+        return PathEngine(source).render(
+            TemplateContext.from_mapping(
+                dict(variables), clip_names=clip_names, keep_missing_literals=keep_missing_literals
+            )
+        )
 
     def resolve(self, source: str, ctx: TemplateContext, base_path: Path, safe_dirs: Sequence[Path] | None) -> Path:
         return PathEngine(source).resolve(ctx, base_path, safe_dirs)
@@ -70,8 +88,8 @@ class NativeTemplateBackend:
     def render_strm(self, source: str, ctx: TemplateContext) -> str:
         return StrmEngine(source).render(ctx)
 
-    def validate(self, source: str) -> None:
-        validate_template(source)
+    def validate(self, source: str, *, placeholders: Sequence[str] = ()) -> None:
+        validate_template(source, placeholders=placeholders)
 
     def describe(self) -> TemplateSyntax:
         return TemplateSyntax(

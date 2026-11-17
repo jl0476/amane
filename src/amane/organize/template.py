@@ -3,17 +3,20 @@
 自研语法扩展: filter 链 `{name:filter(arg)}` (分隔符是 `:`, `|` 仍只做值映射)、降级链
 `{a:default(b:default("x"))}`、条件块 `{% if a,b %}…{% else %}…{% endif %}` (条件是逗号分隔的
 变量名, 全部有值才真, 无 elif 与运算符). 「有值」判定见 `_has_value`; filter 集合与语义见
-`_apply_filter`. 渲染不校验名字: 未知占位符仍输出 `Unknown`; 保存路径用 `validate_template`
-按白名单拒绝."""
+`_apply_filter`. 渲染不校验名字: 注册表管线 (``TemplateContext.keep_missing_literals``) 下
+未知名保留字面量并记 warning (见 `_keep_unknown_literals`), 其余渲染维持 `Unknown` 回退;
+保存路径用 `validate_template` 按白名单拒绝."""
 
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, TypedDict, cast
+
+import structlog
 
 from ..enums import ActorGender
 from ..parsing.file_info import (
@@ -28,6 +31,8 @@ from ..utils.path import is_any_descendant, is_descendant
 
 if TYPE_CHECKING:
     from ..db.models import Metadata
+
+logger = structlog.get_logger()
 
 _UNKNOWN = "Unknown"
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -101,6 +106,21 @@ class TemplateSyntax:
     name: str
     default_video_template: str
     placeholders: tuple[TemplatePlaceholder, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PluginPlaceholder:
+    """插件贡献占位符在 organize 层的结构面 (设计 §4.5).
+
+    宿主按已启用插件的 ``PlaceholderSpec`` 转换注入 (organize 不依赖 plugins 层);
+    ``value`` 收整理期渲染的 ``Metadata`` 行 (只读约定) 与 ``FileInfo``, 返回 ``None`` = 无值
+    (与内置可选占位符同语义, 触发可选组/条件块判定); ``clip`` 与内置 ``_CLIP_KEYS`` 同一截断管道;
+    ``description`` 供 ``/path-template-schema`` 派生.
+    """
+
+    description: str
+    clip: bool
+    value: Callable[[Metadata, FileInfo], str | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -581,6 +601,33 @@ def _expr_uses(expr: _Expr, name: str) -> bool:
     return any(isinstance(arg, _Expr) and _expr_uses(arg, name) for call in expr.filters for arg in call.args)
 
 
+def _expr_names(expr: _Expr, names: set[str]) -> None:
+    """收集表达式取用的占位符名 (变量名与 filter 参数表达式), 见 `_used_placeholder_names`."""
+    names.add(expr.name)
+    for call in expr.filters:
+        for arg in call.args:
+            if isinstance(arg, _Expr):
+                _expr_names(arg, names)
+
+
+def _used_placeholder_names(nodes: Sequence[_Node]) -> set[str]:
+    """模板取用的全部占位符名: 占位符表达式、filter 参数表达式与条件名."""
+    names: set[str] = set()
+    stack = list(nodes)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, _Placeholder):
+            _expr_names(node.expr, names)
+        elif isinstance(node, _Group):
+            stack.extend(node.children)
+        elif isinstance(node, _IfBlock):
+            names.update(node.condition)
+            stack.extend(node.body)
+            if node.orelse is not None:
+                stack.extend(node.orelse)
+    return names
+
+
 def _nodes_use_placeholder(nodes: Sequence[_Node], name: str) -> bool:
     for node in nodes:
         if isinstance(node, _Placeholder) and _expr_uses(node.expr, name):
@@ -598,44 +645,47 @@ def _nodes_use_placeholder(nodes: Sequence[_Node], name: str) -> bool:
 
 
 # 占位符白名单: schema 占位符加运行时别名 dir. 保存路径用它拒绝拼写错误, 渲染不受约束.
+# 插件贡献的占位符经 `validate_template` 的 ``placeholders`` 参数并入当前可用集合 (设计 §4.5).
 _VALID_NAMES = frozenset(PLACEHOLDERS) | {"dir"}
 
 
-def validate_template(source: str) -> None:
+def validate_template(source: str, *, placeholders: Collection[str] = ()) -> None:
     """保存与切换路径的白名单校验: 占位符名、filter 名、参数形状与 filter 链类型.
 
-    校验错误指出名称与在模板源里的位置. 渲染不做这些检查, 未知占位符仍输出 `Unknown`.
+    ``placeholders`` 是已启用插件贡献的占位符名, 当前可用集合 = 内置 ∪ dir ∪ 插件;
+    校验按调用时的可用集合拒绝未知名, 插件卸载后同名模板即被拒绝.
+    校验错误指出名称与在模板源里的位置. 渲染不做这些检查.
     """
-    _validate_nodes(Parser(source).parse())
+    _validate_nodes(Parser(source).parse(), _VALID_NAMES | set(placeholders))
 
 
-def _validate_nodes(nodes: Sequence[_Node]) -> None:
+def _validate_nodes(nodes: Sequence[_Node], valid_names: frozenset[str]) -> None:
     for node in nodes:
         if isinstance(node, _Placeholder):
-            _validate_expr(node.expr)
+            _validate_expr(node.expr, valid_names)
         elif isinstance(node, _Group):
-            _validate_nodes(node.children)
+            _validate_nodes(node.children, valid_names)
         elif isinstance(node, _IfBlock):
             for item in node.condition:
-                if item not in _VALID_NAMES:
+                if item not in valid_names:
                     raise ValueError(f"路径模板在位置 {node.pos} 使用未知占位符: {{{item}}}")
-            _validate_nodes(node.body)
+            _validate_nodes(node.body, valid_names)
             if node.orelse is not None:
-                _validate_nodes(node.orelse)
+                _validate_nodes(node.orelse, valid_names)
 
 
-def _validate_expr(expr: _Expr) -> None:
-    if expr.name not in _VALID_NAMES:
+def _validate_expr(expr: _Expr, valid_names: frozenset[str]) -> None:
+    if expr.name not in valid_names:
         raise ValueError(f"路径模板在位置 {expr.pos} 使用未知占位符: {{{expr.name}}}")
     after_split = False
     for call in expr.filters:
-        _validate_filter(call, after_split)
+        _validate_filter(call, after_split, valid_names)
         after_split = call.name == "split"
     if after_split:
         raise ValueError(f"路径模板在位置 {expr.pos} 的 filter 链以 split 结尾, 链尾必须是 first 或 last")
 
 
-def _validate_filter(call: _FilterCall, after_split: bool) -> None:
+def _validate_filter(call: _FilterCall, after_split: bool, valid_names: frozenset[str]) -> None:
     if call.name not in _FILTER_NAMES:
         raise ValueError(f"路径模板在位置 {call.pos} 使用未知 filter: {call.name!r}")
     expected = _FILTER_ARITY[call.name]
@@ -660,7 +710,7 @@ def _validate_filter(call: _FilterCall, after_split: bool) -> None:
         raise ValueError(f"路径模板在位置 {call.pos} 的 filter split 的分隔符不能为空")
     for arg in call.args:
         if isinstance(arg, _Expr):
-            _validate_expr(arg)
+            _validate_expr(arg, valid_names)
 
 
 def _clip_field(value: str) -> str:
@@ -732,6 +782,21 @@ def actress_names(actors: Sequence[str], genders: Mapping[str, ActorGender] | No
     return [name for name in actors if genders.get(name, ActorGender.UNKNOWN) is not ActorGender.MALE]
 
 
+def _merge_plugin_values(
+    variables: dict[str, str],
+    metadata: Metadata,
+    file_info: FileInfo | None,
+    placeholders: Mapping[str, PluginPlaceholder],
+) -> None:
+    """插件占位符取值并入变量构造 (设计 §4.5): ``None`` → 空串 (与内置可选占位符同语义), 值经 `_safe` 段归一.
+
+    注册表只含已启用插件的贡献 (发现期已查重, 与内置占位符不可能重名), 直接写入不覆盖内置名.
+    """
+    for name, spec in placeholders.items():
+        raw = spec.value(metadata, file_info) if file_info is not None else None
+        variables[name] = (_safe(raw) or "") if raw else ""
+
+
 def _build_variables(
     metadata: Metadata,
     ext: str = "",
@@ -795,10 +860,22 @@ class TemplateContext:
     variables: dict[str, str]
     library_root: Path | None = None
     dest: Path | None = None
+    clip_names: frozenset[str] = frozenset()
+    """clip=True 的插件占位符名; 路径渲染与内置 ``_CLIP_KEYS`` 走同一截断管道, STRM 正文不参与."""
+    keep_missing_literals: bool = False
+    """注册表管线标记 (设计 §4.5): True 时渲染期模板取用而缺失的占位符名保留字面量并记 warning
+    (存量模板引用已卸载插件的占位符); False 维持缺失名 `Unknown` / 空串回退. 由调用方显式携带
+    ``placeholders`` 注册表 (含空表) 时开启."""
 
     @classmethod
-    def from_mapping(cls, variables: dict[str, str]) -> TemplateContext:
-        return cls(variables=variables)
+    def from_mapping(
+        cls,
+        variables: dict[str, str],
+        *,
+        clip_names: frozenset[str] = frozenset(),
+        keep_missing_literals: bool = False,
+    ) -> TemplateContext:
+        return cls(variables=variables, clip_names=clip_names, keep_missing_literals=keep_missing_literals)
 
     @classmethod
     def from_metadata(
@@ -811,12 +888,23 @@ class TemplateContext:
         cd: int | None = None,
         actor_genders: Mapping[str, ActorGender] | None = None,
         library_root: Path | None = None,
+        placeholders: Mapping[str, PluginPlaceholder] | None = None,
     ) -> TemplateContext:
         built = _build_variables(metadata, ext, source_path, file_info, cd, actor_genders, library_root)
         variables = cast(dict[str, str], {**built})
         # {dir} 是 {raw_dir} 的别名, 不下发 schema.
         variables["dir"] = built["raw_dir"]
-        return cls(variables=variables, library_root=library_root)
+        if placeholders:
+            _merge_plugin_values(variables, metadata, file_info, placeholders)
+        clip_names = (
+            frozenset(name for name, spec in placeholders.items() if spec.clip) if placeholders else frozenset()
+        )
+        return cls(
+            variables=variables,
+            library_root=library_root,
+            clip_names=clip_names,
+            keep_missing_literals=placeholders is not None,
+        )
 
     def apply_video(self, dest: Path, library_root: Path) -> None:
         self.dest = dest
@@ -911,7 +999,23 @@ class TemplateEngine:
     def uses(self, name: str) -> bool:
         return _nodes_use_placeholder(self.tree, name)
 
+    def _keep_unknown_literals(self, ctx: TemplateContext) -> None:
+        """注册表管线 (``keep_missing_literals``) 下, 模板取用而缺失的名字注入字面量取值并记 warning.
+
+        存量模板引用已卸载插件的占位符时渲染保留字面量, 不中断整理 (设计 §4.5); 注入写回
+        ``ctx.variables``, 同一上下文的锚判定与后续渲染复用同一处置. 非注册表管线维持
+        缺失名 `Unknown` 回退 (既有降级链语义).
+        """
+        if not ctx.keep_missing_literals:
+            return
+        variables = ctx.variables
+        missing = _used_placeholder_names(self.tree) - variables.keys()
+        if missing:
+            logger.warning("path template placeholders unavailable, rendered as literals", names=sorted(missing))
+            variables.update({name: f"{{{name}}}" for name in missing})
+
     def fill(self, ctx: TemplateContext) -> str:
+        self._keep_unknown_literals(ctx)
         return _render_nodes(self.tree, ctx.variables)
 
     def clean(self, filled: str, ctx: TemplateContext) -> str:
@@ -951,7 +1055,9 @@ class PathEngine(TemplateEngine):
     """路径输出: 填值时截断 title / actor / actors / actress / actresses, 按 Windows 创建结果规范化每个路径段, 再按库根目录 / safe_dirs 写成字面绝对路径."""
 
     def fill(self, ctx: TemplateContext) -> str:
-        variables = {name: _clip_field(value) if name in _CLIP_KEYS else value for name, value in ctx.variables.items()}
+        self._keep_unknown_literals(ctx)
+        clip_names = _CLIP_KEYS | ctx.clip_names
+        variables = {name: _clip_field(value) if name in clip_names else value for name, value in ctx.variables.items()}
         return _render_nodes(self.tree, variables)
 
     def clean(self, filled: str, ctx: TemplateContext) -> str:

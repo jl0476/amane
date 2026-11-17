@@ -6,7 +6,7 @@ effective-config 是四层合成的只读投影 (无任务层), 断言以全局�
 
 import asyncio
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from httpx2 import ASGITransport, AsyncClient
@@ -15,6 +15,7 @@ from PIL import Image
 from amane.api.routes import API_PREFIX
 from amane.config import HotSettings, MetadataConfig, NamingConfig, NfoConfig, OrganizeCommonConfig, WatermarkConfig
 from amane.db.models import MediaFileStatus
+from amane.organize.template import PluginPlaceholder
 from tests.api.conftest import make_app
 
 if TYPE_CHECKING:
@@ -538,3 +539,24 @@ async def test_watermark_library_override_end_to_end(
         painter = painted.convert("RGB")
         assert not _stamp_red(painter.getpixel((60, 20)))
         assert _stamp_red(painter.getpixel((170, 265)))
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: path-template-schema 派生包含插件占位符
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_path_template_schema_includes_plugin(app: FastAPI, client: AsyncClient) -> None:
+    """schema 端点派生包含插件占位符: 顶层清单 (含描述文本) 与两套语法变量表都含插件贡献."""
+    specs = {"plugin_field": PluginPlaceholder(description="插件提供的字段", clip=True, value=lambda m, f: None)}
+    cast("Any", app.state.runtime.factory).placeholder_specs = lambda: specs
+
+    resp = await client.get("libraries/path-template-schema")
+    assert resp.status_code == 200
+    body = resp.json()
+    placeholders = {p["name"]: p for p in body["placeholders"]}
+    assert placeholders["plugin_field"] == {"name": "plugin_field", "map_keys": [], "description": "插件提供的字段"}
+    for syntax in body["syntaxes"]:
+        variables = {p["name"]: p["variable"] for p in syntax["placeholders"]}
+        assert variables["plugin_field"] == "plugin_field"

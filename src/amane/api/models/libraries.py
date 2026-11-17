@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -32,6 +33,7 @@ from ...organize.path_templates import (
     sidecar_defaults,
 )
 from ...organize.strm_content import StrmContentTemplate
+from ...organize.template import PluginPlaceholder
 from ...parsing import ContentType
 from ...utils.model import create_partial_model, subset_of
 
@@ -180,6 +182,8 @@ class PathTemplatePlaceholder(BaseModel):
         default_factory=list,
         description="有闭合取值时列出规范 key, 供 `{name|k=v}` 映射校验与 UI 提示. 空则不校验映射 key.",
     )
+    description: str = ""
+    """插件贡献占位符的描述文本 (PlaceholderSpec.description); 内置占位符为空串."""
 
 
 class PathTemplateSyntaxVariable(BaseModel):
@@ -209,13 +213,19 @@ class PathTemplateSchemaResponse(BaseModel):
     syntaxes: list[PathTemplateSyntaxInfo]
 
 
-def path_template_schema() -> PathTemplateSchemaResponse:
+def path_template_schema(placeholders: Mapping[str, PluginPlaceholder] | None = None) -> PathTemplateSchemaResponse:
+    """占位符清单按当前可用集合 (内置 ∪ dir ∪ 插件注册表, 设计 §4.5) 派生, 两套语法变量表同步补齐."""
+    plugin_names = tuple(placeholders) if placeholders else ()
     return PathTemplateSchemaResponse(
         video_default=VIDEO_TEMPLATE_DEFAULT,
         optional_defaults=OPTIONAL_TEMPLATE_DEFAULTS,
         placeholders=[
-            PathTemplatePlaceholder(name=name, map_keys=list(PLACEHOLDER_MAP_KEYS.get(name, ())))
-            for name in (*PLACEHOLDERS, "dir")
+            PathTemplatePlaceholder(
+                name=name,
+                map_keys=list(PLACEHOLDER_MAP_KEYS.get(name, ())),
+                description=placeholders[name].description if placeholders and name in placeholders else "",
+            )
+            for name in (*PLACEHOLDERS, "dir", *plugin_names)
         ],
         subtitle_extensions_default=list(DEFAULT_SUBTITLE_EXTENSIONS),
         syntaxes=[
@@ -225,7 +235,8 @@ def path_template_schema() -> PathTemplateSchemaResponse:
                 default_optional_templates=OptionalPathTemplateDefaults(**sidecar_defaults(syntax)),
                 placeholders=[
                     PathTemplateSyntaxVariable(name=p.name, variable=p.variable) for p in described.placeholders
-                ],
+                ]
+                + [PathTemplateSyntaxVariable(name=name, variable=name) for name in plugin_names],
             )
             for syntax in SYNTAXES
             for described in (template_backend(syntax).describe(),)

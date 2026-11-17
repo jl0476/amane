@@ -36,6 +36,7 @@ from .strm_content import (
     validate_strm_content_template,
 )
 from .subtitles import SubtitleConflict, discover_subtitles, place_subtitles
+from .template import PluginPlaceholder
 
 __all__ = [
     "ALL_SIDECARS",
@@ -48,6 +49,7 @@ __all__ = [
     "OverwriteResult",
     "PathTemplate",
     "PlaceOutcome",
+    "PluginPlaceholder",
     "ResolvedPaths",
     "ResolvedSidecars",
     "StrmContentTemplate",

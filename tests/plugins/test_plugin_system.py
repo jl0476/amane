@@ -1791,3 +1791,135 @@ async def test_poster_id_in_routes_end_to_end(tmp_path: Path) -> None:
         field for field, chain in graph.field_chains.items() if any(node.site == "acme.poster" for node in chain)
     ]
     assert poster_chains == [MetadataField.POSTER_URLS]
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: 命名模板占位符 (placeholder_names 发现期校验 + 工厂占位符注册表)
+# ---------------------------------------------------------------------------
+
+
+def template_placeholder_plugin_source(
+    plugin_id: str, declared: tuple[str, ...], *, served: tuple[str, ...] | None = None
+) -> str:
+    """生成 TEMPLATE_PLACEHOLDER 扩展贡献的插件源码.
+
+    ``served`` 为 provider.placeholders() 运行期返回的名字集合 (缺省与声明一致); 取值函数读
+    metadata.studio, 仅在渲染期被调用.
+    """
+    served_value = repr(declared) if served is None else repr(served)
+    return f"""
+from amane.plugin import ExtensionDescriptor, PlaceholderSpec, TemplatePlaceholderExtension, TemplatePlaceholderProvider
+
+
+class _Provider(TemplatePlaceholderProvider):
+    def placeholders(self):
+        return tuple(
+            PlaceholderSpec(
+                name=name,
+                description="plugin placeholder",
+                value=lambda metadata, file_info, name=name: metadata.studio,
+            )
+            for name in {served_value}
+        )
+
+
+class Plugin(TemplatePlaceholderExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id={plugin_id!r},
+                version="0.1.0",
+                kind="template_placeholder",
+                summary="test placeholders",
+                placeholder_names={declared!r},
+            ),
+        )
+
+    def build_placeholders(self, context, config):
+        return _Provider()
+"""
+
+
+@pytest.mark.parametrize("name", ["Title", "9field", "field?", "a-b", ""])
+def test_placeholder_name_pattern_rejected(tmp_path: Path, name: str) -> None:
+    """违反 ^[a-z][a-z0-9_]*$ 的占位符名 (含 ? 结尾 / 大写 / 数字开头) → 发现失败; 合法名照常加载."""
+    write_plugin(tmp_path, "acme.ph", body=template_placeholder_plugin_source("acme.ph", (name,)))
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.ph")
+    assert manager.failures
+
+    write_plugin(tmp_path, "acme.valid", body=template_placeholder_plugin_source("acme.valid", ("field_one",)))
+    assert PluginManager.discover(tmp_path).has_plugin("acme.valid")
+
+
+def test_placeholder_name_conflict_rejected(tmp_path: Path) -> None:
+    """占位符名与内置占位符 / dir 别名 / 其它插件重名 → 发现失败; 无冲突的插件照常加载."""
+    write_plugin(tmp_path, "acme.builtin", body=template_placeholder_plugin_source("acme.builtin", ("title",)))
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.builtin")
+    assert any("title" in failure.error for failure in manager.failures)
+
+    write_plugin(tmp_path, "acme.alias", body=template_placeholder_plugin_source("acme.alias", ("dir",)))
+    assert not PluginManager.discover(tmp_path).has_plugin("acme.alias")
+
+    write_plugin(tmp_path, "acme.a", body=template_placeholder_plugin_source("acme.a", ("field",)))
+    write_plugin(tmp_path, "acme.b", body=template_placeholder_plugin_source("acme.b", ("field",)))
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_plugin("acme.a")
+    assert not manager.has_plugin("acme.b")
+    assert any("field" in failure.error and "acme.a" in failure.error for failure in manager.failures)
+
+
+def test_placeholder_names_only_on_template_placeholder_kind() -> None:
+    """placeholder_names 声明面: 仅 template_placeholder 扩展可非空; 同一描述符内不得重复."""
+    descriptor = ExtensionDescriptor(id="acme.ph", kind="template_placeholder", placeholder_names=("field",))
+    assert descriptor.placeholder_names == ("field",)
+    assert ExtensionDescriptor(id="acme.ph", kind="template_placeholder").placeholder_names == ()
+    with pytest.raises(ValidationError, match="placeholder_names"):
+        ExtensionDescriptor(id="acme.det", kind="face_detector", placeholder_names=("field",))
+    with pytest.raises(ValidationError, match="more than once"):
+        ExtensionDescriptor(id="acme.ph", kind="template_placeholder", placeholder_names=("field", "field"))
+
+
+def test_crawler_factory_placeholder_specs(tmp_path: Path) -> None:
+    """工厂占位符注册表: 已启用插件的声明命中 → build_placeholders 构建注册表并随工厂缓存; 未启用 → 空."""
+    write_plugin(tmp_path, "acme.ph", body=template_placeholder_plugin_source("acme.ph", ("field", "other_field")))
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.ph": PluginConfig()},
+    )
+    specs = factory.placeholder_specs()
+    assert set(specs) == {"field", "other_field"}
+    assert factory.placeholder_specs() is specs  # 注册表随工厂实例缓存
+
+    disabled = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.ph": PluginConfig(enabled=False)},
+    )
+    assert disabled.placeholder_specs() == {}
+
+
+def test_plugin_undeclared_runtime_placeholder_warned(tmp_path: Path) -> None:
+    """provider.placeholders() 返回超出声明的名字 → warning 忽略; 注册表按声明集合收敛."""
+    write_plugin(
+        tmp_path,
+        "acme.ph",
+        body=template_placeholder_plugin_source("acme.ph", ("field",), served=("field", "ghost")),
+    )
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.ph": PluginConfig()},
+    )
+    with capture_logs() as logs:
+        specs = factory.placeholder_specs()
+    assert set(specs) == {"field"}
+    assert any("not declared" in event["event"] for event in logs)

@@ -103,6 +103,8 @@ class PluginManager:
         failures: list[PluginLoadFailure] = []
         # WATERMARK_STYLE 样式名 → 首个声明它的插件 id: 样式名全局唯一, 冲突在发现期拒绝.
         claimed_styles: dict[str, str] = {}
+        # TEMPLATE_PLACEHOLDER 占位符名 → 首个声明它的插件 id: 占位符名全局唯一, 冲突在发现期拒绝.
+        claimed_placeholders: dict[str, str] = {}
         builtin_ids = {str(site) for site in FILM_METADATA_SITES}
         root = sources_root(data_dir)
         root.mkdir(parents=True, exist_ok=True)
@@ -155,6 +157,22 @@ class PluginManager:
                         f"watermark style {conflict!r} is already contributed by plugin {claimed_styles[conflict]!r}"
                     )
                 claimed_styles.update(dict.fromkeys(style_names, plugin_id))
+                placeholder_extension = next(
+                    (
+                        extension
+                        for extension in extensions[plugin_id]
+                        if extension.kind == ExtensionKind.TEMPLATE_PLACEHOLDER.value
+                    ),
+                    None,
+                )
+                placeholder_names = placeholder_extension.placeholder_names if placeholder_extension else ()
+                conflict = next((name for name in placeholder_names if name in claimed_placeholders), None)
+                if conflict is not None:
+                    raise ValueError(
+                        f"template placeholder {conflict!r} is already contributed by plugin "
+                        f"{claimed_placeholders[conflict]!r}"
+                    )
+                claimed_placeholders.update(dict.fromkeys(placeholder_names, plugin_id))
                 plugins[plugin_id] = plugin
                 origins[plugin_id] = PluginOrigin(plugin_id=plugin_id, path=str(child), module=module_name(plugin_id))
             except Exception as exc:

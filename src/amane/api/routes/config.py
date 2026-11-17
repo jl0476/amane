@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
@@ -8,6 +9,7 @@ from ...config import HotSettings, NamingConfig
 from ...config.overrides import ConfigResolver
 from ...events import Event, EventType
 from ...organize.path_templates import NAMING_TEMPLATE_FIELDS, validate_naming_templates
+from ...organize.template import PluginPlaceholder
 from ..deps import ConfigDep, PluginManagerDep, RuntimeDep
 
 logger = structlog.get_logger()
@@ -20,14 +22,21 @@ async def get_config(config: ConfigDep) -> HotSettings:
     return config.hot
 
 
-async def _validate_naming_patch(req: dict[str, Any], old: NamingConfig, settings: HotSettings, repo: Any) -> None:
+async def _validate_naming_patch(
+    req: dict[str, Any],
+    old: NamingConfig,
+    settings: HotSettings,
+    repo: Any,
+    placeholders: Mapping[str, PluginPlaceholder],
+) -> None:
     """naming 节写入的语法感知校验 (规格 3.2.3), 与库级覆盖端点同一错误形态.
 
     语法切换或模板字段有写入时, 对合并后的生效模板集 (旧值 ∪ 本次写入) 做保存校验加渲染探针,
     残留即拒绝: 全局层是运行时分派语法的源头, 放行会让继承全局模板的库经另一语法后端渲染出字面量.
     语法切换时还须校验**所有库**的生效配置 (联合审核 P2): 名单内钉住库行模板的库不受全局模板
     默认影响, 但 ``syntax`` 继承全局 —— 库行模板是另一语法形态时按错误后端渲染; 任一库校验
-    失败即拒绝保存并指出库名与模板.
+    失败即拒绝保存并指出库名与模板. ``placeholders`` 是已启用插件占位符注册表 (设计 §4.5),
+    白名单与探针变量集按其派生.
     """
     new = settings.naming
     patch = req.get("naming")
@@ -35,7 +44,12 @@ async def _validate_naming_patch(req: dict[str, Any], old: NamingConfig, setting
         return
     if new.syntax == old.syntax and not (set(NAMING_TEMPLATE_FIELDS) & patch.keys()):
         return
-    validate_naming_templates(new.syntax, {field: getattr(new, field) for field in NAMING_TEMPLATE_FIELDS}, probe=True)
+    validate_naming_templates(
+        new.syntax,
+        {field: getattr(new, field) for field in NAMING_TEMPLATE_FIELDS},
+        probe=True,
+        placeholders=placeholders,
+    )
     if new.syntax == old.syntax:
         return
     resolver = ConfigResolver(settings, repo)
@@ -46,7 +60,10 @@ async def _validate_naming_patch(req: dict[str, Any], old: NamingConfig, setting
         naming = await resolver.resolve(NamingConfig, scope=library, library=library)
         try:
             validate_naming_templates(
-                naming.syntax, {field: getattr(naming, field) for field in NAMING_TEMPLATE_FIELDS}, probe=True
+                naming.syntax,
+                {field: getattr(naming, field) for field in NAMING_TEMPLATE_FIELDS},
+                probe=True,
+                placeholders=placeholders,
             )
         except ValueError as e:
             failures.append(f"库「{library.name}」(id={library.id}): {e}")
@@ -62,7 +79,7 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
 
     try:
         preview = config.preview(req)
-        await _validate_naming_patch(req, config.hot.naming, preview, runtime.repo)
+        await _validate_naming_patch(req, config.hot.naming, preview, runtime.repo, runtime.factory.placeholder_specs())
         if runtime.plugin_manager is not None:
             runtime.plugin_manager.validate_hot_settings(preview, require_available=False)
         config.update(req)

@@ -32,6 +32,7 @@ from amane.organize.template import (
     PATH_FIELD_ELLIPSIS,
     PATH_FIELD_MAX_BYTES,
     PathEngine,
+    PluginPlaceholder,
     TemplateContext,
     actress_names,
 )
@@ -1664,3 +1665,39 @@ def test_sidecar_naming_selects_template_syntax(media: Path) -> None:
         naming=naming,
     )
     assert sidecars.nfo == media / "ABC-123" / "ABC-123.nfo"
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: 插件占位符经 resolve_paths 进入整理渲染管线
+# ---------------------------------------------------------------------------
+
+
+def _plugin_spec(raw: str | None) -> PluginPlaceholder:
+    return PluginPlaceholder(description="plugin placeholder", clip=True, value=lambda metadata, file_info: raw)
+
+
+def test_resolve_paths_merges_plugin_placeholder(media: Path) -> None:
+    """resolve_paths 把插件占位符并入渲染: 视频/附属/链接模板取到插件值, 整理管线不中断."""
+    library = Library(name="t", path=str(media), video_template="{studio}/{plugin_field}/{number}.{ext}")
+    result = resolve_paths(
+        library,
+        _meta(),
+        ext="mp4",
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec("P!")},
+    )
+    assert result.video == media / "StudioX" / "P!" / "ABC-123.mp4"
+    assert result.thumb == media / "StudioX" / "P!" / "thumb.jpg"
+
+
+def test_resolve_paths_none_value_keeps_optional_group(media: Path) -> None:
+    """插件占位符取 None 时可选组照常判定: 值并入后与内置可选占位符同语义."""
+    library = Library(name="t", path=str(media), video_template="{number}[-{plugin_field}].{ext}")
+    result = resolve_paths(
+        library,
+        _meta(),
+        ext="mp4",
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec(None)},
+    )
+    assert result.video == media / "ABC-123.mp4"

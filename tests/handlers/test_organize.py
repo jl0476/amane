@@ -20,6 +20,8 @@ from amane.handlers.models import ORGANIZE_CONFLICT_LIMIT
 from amane.library import DeleteOutcome, InventoryStore, LibraryScan, scan_inventory
 from amane.media import apply_cover_watermarks_from_info
 from amane.observability.models import OrganizeConflict, OrganizeConflictReason
+from amane.organize import resolve_paths
+from amane.organize.template import PluginPlaceholder
 from amane.utils.oshash import compute_oshash
 
 if TYPE_CHECKING:
@@ -1605,3 +1607,40 @@ async def test_retry_after_failed_takeover_recovers_before_prune(repo, tmp_path:
     assert result.result is not None and result.result.organized == 1
     assert target_path.read_bytes() == content * 8
     assert target_path.read_bytes() == content * 8
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 6: 整理链透传插件占位符注册表
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_organize_passes_placeholders_to_resolve_paths(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """整理链把插件占位符注册表回调传入渲染 (宿主注入, 随热重载换新): resolve_paths 收到注册表映射."""
+    lib_root = tmp_path / "lib"
+    src_dir = lib_root / "incoming"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "MIDV-123.mp4"
+    src.write_bytes(b"video")
+    lib = await repo.create_library(name="t", path=str(lib_root))
+    assert lib.id is not None
+    meta = await repo.upsert_metadata(number="MIDV-123", studio="Studio")
+    assert meta.id is not None
+    source = await repo.create_media_file(
+        lib.id,
+        path=str(src),
+        number="MIDV-123",
+        status=MediaFileStatus.SCRAPED,
+        metadata_id=meta.id,
+    )
+    assert source.id is not None
+
+    specs = {"plugin_field": PluginPlaceholder(description="d", clip=True, value=lambda m, f: m.studio)}
+    with patch("amane.handlers.file.resolve_paths", wraps=resolve_paths) as resolve:
+        org = OrganizeHandler(repo, HotSettings(), resource_store, placeholder_specs=lambda: specs)
+        result = await org.handle(OrganizePayload(library_id=lib.id, path=str(src_dir)))
+    assert result.success is True
+    assert resolve.call_args_list
+    assert all(call.kwargs.get("placeholders") == specs for call in resolve.call_args_list)

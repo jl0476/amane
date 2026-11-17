@@ -1,5 +1,5 @@
 import shutil
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -41,6 +41,7 @@ from ..organize import (
     MoveMode,
     OverwriteResult,
     PlaceOutcome,
+    PluginPlaceholder,
     ResolvedPaths,
     SubtitleConflict,
     TargetState,
@@ -188,6 +189,7 @@ async def execute_file_operations(
     task_id: int | None = None,
     detector_builder: DetectorBuilder | None = None,
     style_builder: StyleStampBuilder | None = None,
+    placeholders: Mapping[str, PluginPlaceholder] | None = None,
 ) -> FileOperationsResult:
     """``file_info`` 由渲染路径的那一次 ``parse_file_info`` 产出, 必须带上 ``has_external_subtitle``.
 
@@ -199,7 +201,8 @@ async def execute_file_operations(
     ``watermark_cfg`` 是任务入口解析的库级生效 WatermarkConfig, 驱动水印分派 (规格 §3.4);
     None 时回全局 ``config.watermark``. ``data_dir`` 是水印查找链的 data_dir 根 (章图第 2/3 级),
     与 ``watermark_cfg.custom_folder`` 双来源 (media/images.py::apply_cover_watermarks);
-    ``style_builder`` 是插件样式解析回调 (宿主注入, 查找链第 3 级).
+    ``style_builder`` 是插件样式解析回调 (宿主注入, 查找链第 3 级). ``placeholders`` 是插件占位符
+    注册表 (宿主注入, 设计 §4.5), 随模板渲染下传.
     ``overwrite_video`` / ``overwrite_image`` 是覆写策略开关:
     ``overwrite_video`` 接入 OCCUPIED 分派 (False 维持冲突跳过, True 进入覆写协议, 规格 3.4.2),
     ``overwrite_image`` 接入图片写入. 覆写协议需要 ``repo`` (journal 与索引接管) 与 ``library``
@@ -331,6 +334,7 @@ async def execute_file_operations(
                     link=paths.link,
                     actor_genders=actor_genders,
                     syntax=naming.syntax if naming is not None else "native",
+                    placeholders=placeholders,
                 )
             except ValueError as e:
                 return FileOperationsResult(outcome=PlaceOutcome.FAILED, dest=org_result.dest, error=str(e))
@@ -364,6 +368,7 @@ async def execute_file_operations(
             link_name=paths.link.stem if paths.link is not None else None,
             actor_genders=actor_genders,
             naming=naming,
+            placeholders=placeholders,
         )
 
     if org_result.outcome is PlaceOutcome.PLACED:
@@ -410,6 +415,7 @@ async def apply_file_operations(
     rules: ParseRuleSet | None = None,
     detector_builder: DetectorBuilder | None = None,
     style_builder: StyleStampBuilder | None = None,
+    placeholders: Mapping[str, PluginPlaceholder] | None = None,
 ) -> FileOperationsResult | None:
     """缺少 media_file_id 或对应记录时返回 None (跳过, 不视为失败).
     Library 由 MediaFile.library_id 派生.
@@ -417,7 +423,7 @@ async def apply_file_operations(
     ``naming`` / ``nfo_options`` / ``metadata_cfg`` / ``watermark_cfg`` / 覆写开关是任务入口解析好的
     生效配置, 原样下传, 不在此回读库行. ``data_dir`` 是水印查找链的 data_dir 根 (应用数据目录).
     ``rules`` 是该库的识别词集 (调用方注入). ``detector_builder`` 是 face 检测后端的插件构建回调,
-    ``style_builder`` 是插件样式解析回调 (宿主注入).
+    ``style_builder`` 是插件样式解析回调 (宿主注入), ``placeholders`` 是插件占位符注册表 (宿主注入).
     """
     if media_file_id is None:
         return None
@@ -442,6 +448,7 @@ async def apply_file_operations(
         actor_genders=actor_genders,
         naming=naming,
         move_mode=library.move_mode,
+        placeholders=placeholders,
     )
     return await execute_file_operations(
         media_file,
@@ -469,6 +476,7 @@ async def apply_file_operations(
         task_id=task_id,
         detector_builder=detector_builder,
         style_builder=style_builder,
+        placeholders=placeholders,
     )
 
 
@@ -1095,6 +1103,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         parse_rules: ParseRuleProvider | None = None,
         detector_builder: DetectorBuilder | None = None,
         style_builder: StyleStampBuilder | None = None,
+        placeholder_specs: Callable[[], Mapping[str, PluginPlaceholder]] | None = None,
     ):
         super().__init__(payload_t=OrganizePayload, result_t=OrganizeResult)
         self._repo = repo
@@ -1109,6 +1118,9 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         self._detector_builder = detector_builder
         # 插件样式解析回调 (宿主侧注入, 随热重载换新); None 时插件样式级一律跳过.
         self._style_builder = style_builder
+        # 插件占位符注册表回调 (宿主侧注入, 随热重载换新); None 时模板只按内置占位符渲染.
+        # 回调首次调用后由工厂缓存注册表, 与 detector/style 回调同为懒构建.
+        self._placeholder_specs = placeholder_specs
 
     async def _load_scope(self, payload: OrganizePayload, library: Library) -> list[MediaFile]:
         assert library.id is not None
@@ -1254,6 +1266,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                     rules=rules,
                     detector_builder=self._detector_builder,
                     style_builder=self._style_builder,
+                    placeholders=self._placeholder_specs() if self._placeholder_specs is not None else None,
                 )
                 if fop_result is None:
                     skipped += 1
