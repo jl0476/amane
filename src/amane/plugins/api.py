@@ -558,6 +558,8 @@ class OrganizePlacement(BaseModel):
     """插件策略的落位决定; ``None`` 返回 = 交还宿主默认流程 (设计 §4.6).
 
     ``mode`` 不含 ``INPLACE`` —— 整理策略不改变「源文件不动」的特殊形态。
+    ``dest`` 必须是绝对路径, 且仍受宿主逃逸防护约束 (须落在库根/safe_dirs 内):
+    相对路径或越界路径由宿主记 warning 后交还默认流程, 不中断整理。
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)

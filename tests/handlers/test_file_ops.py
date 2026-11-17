@@ -2958,16 +2958,28 @@ async def test_strategy_dest_occupancy_triggers_overwrite(
     assert await repo.get_media_file(occupant.id) is None
 
 
+@pytest.mark.parametrize(
+    ("outside_kind", "escaped_dest"),
+    [
+        ("absolute", None),
+        ("relative", "vault/kept.mp4"),
+    ],
+)
 @pytest.mark.asyncio(loop_scope="function")
 async def test_strategy_dest_escape_reverts_to_default(
-    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path, outside_kind: str, escaped_dest: str | None
 ) -> None:
-    """越界 dest → warning + 交还默认流程, 整理不中断."""
+    """越界 dest (库外绝对路径 / 相对路径) → warning + 交还默认流程, 整理不中断.
+
+    相对 dest 宿主不解释锚定 (按 CWD 落盘会出库), 一律交还默认: 落盘必须仍在库内默认位置,
+    CWD 下不得出现按相对路径写出的文件.
+    """
     lib, _src, _media = await _seed_strategy_library(repo, tmp_path)
     assert lib.id is not None
     outside = tmp_path / "outside" / "NSFS-039.mp4"
+    placement_dest = outside if outside_kind == "absolute" else Path(escaped_dest or "")
 
-    strategy = _ScriptedStrategy(OrganizePlacement(dest=outside, mode=MoveMode.MOVE))
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=placement_dest, mode=MoveMode.MOVE))
     handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(strategy))
     with capture_logs() as logs:
         result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(tmp_path / "lib" / "incoming")))
@@ -2976,7 +2988,11 @@ async def test_strategy_dest_escape_reverts_to_default(
     assert result.result.organized == 1
     assert result.result.failed == 0
     assert (tmp_path / "lib" / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
-    assert not outside.exists()
+    if outside_kind == "absolute":
+        assert not outside.exists()
+    else:
+        # 相对 dest 不得按 CWD 解释落盘 (回归探针: 校验 A 路径、落盘 B 路径的旧缺陷).
+        assert not (Path.cwd() / "vault" / "kept.mp4").exists()
     assert any(log["event"] == "organize strategy dest escaped" for log in logs)
     assert any(log["log_level"] == "warning" for log in logs)
 

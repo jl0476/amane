@@ -438,20 +438,24 @@ def _overwrite_precondition(target: Path, library: Library | None) -> str | None
 
 
 def _placement_dest_allowed(dest: Path, *, library: Library | None, safe_dirs: Sequence[Path] | None) -> bool:
-    """插件 dest 逃逸防护 (设计 §4.6), 边界规则与模板渲染 (resolve_rendered) 一致:
+    """插件 dest 逃逸防护 (设计 §4.6): dest 必须是绝对路径, 且落在库根或 safe_dirs 任一目录之下.
 
-    绝对路径须落在库根或 safe_dirs 任一目录之下 (safe_dirs=None 不限制); 相对路径相对库根
-    解析且须留在库内. 无库上下文时仅按 safe_dirs 判定 (无可用边界 → 不放行).
+    相对 dest 一律不放行 (交还默认流程): 宿主不解释相对路径的锚定 (库根 / 视频目录 / CWD
+    均无契约约定), 落盘层按 CWD 解释会把文件写到库外. ``safe_dirs=None`` 不限制, 与模板
+    语义一致 (resolve_paths); 无库上下文时仅按 safe_dirs 判定 (无可用边界 → 不放行).
+
+    包含判定经 ``is_any_descendant``: realpath 语义 (解析符号链接, 解析失败按字面路径,
+    normcase 消除 Windows 大小写). 与模板侧 ``resolve_rendered`` 的差异: 后者先对渲染字符串
+    做 ``.``/``..`` 的 lexical 折叠再比较, 本函数直接对插件给定的 Path 比较, 不做字符串级
+    预归一 — 插件 dest 里的 ``..`` 段由 realpath 比较兜住.
     """
-    if dest.is_absolute():
-        if safe_dirs is None:
-            return True
-        roots = [Path(library.path)] if library is not None else []
-        roots.extend(Path(p) for p in safe_dirs)
-        return bool(roots) and is_any_descendant(dest, *roots)
-    if library is None:
+    if not dest.is_absolute():
         return False
-    return is_descendant(Path(library.path) / dest, Path(library.path))
+    if safe_dirs is None:
+        return True
+    roots = [Path(library.path)] if library is not None else []
+    roots.extend(Path(p) for p in safe_dirs)
+    return bool(roots) and is_any_descendant(dest, *roots)
 
 
 def _resolve_organize_placement(
@@ -471,8 +475,8 @@ def _resolve_organize_placement(
     """解析插件整理策略 (设计 §4.6); 返回 None = 交还宿主默认流程.
 
     引用失效 (未注册/已禁用 → 构建回调返回 None, 含宿主未注入回调)、构建/apply 异常、
-    dest 越界、mode=INPLACE 一律 warning 后交还默认, 不中断整理 (设计 §5 宿主保留不变量);
-    skip=True 时 dest 不参与判定, 直接生效.
+    dest 非法 (相对路径不解释锚定, 或越出库根/safe_dirs 边界)、mode=INPLACE 一律 warning
+    后交还默认, 不中断整理 (设计 §5 宿主保留不变量); skip=True 时 dest 不参与判定, 直接生效.
     """
     if not strategy:
         return None
