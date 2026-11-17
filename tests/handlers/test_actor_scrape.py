@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from amane.config import ActorScrapingConfig, HotSettings, MediaServerConfig
+from amane.config import ActorScrapingConfig, HotSettings, MediaServerConfig, PluginConfig
 from amane.crawlers.actor import ActorFetcher, ActorMetadata
 from amane.crawlers.block import FailureReason
 from amane.db.models import FacetKind, Task, TaskStatus, TaskType
@@ -22,6 +22,7 @@ from amane.media.resource_store import RESOURCE_URL_PREFIX
 from amane.net.errors import SourceError
 from amane.observability.models import SiteOutcomeKind
 from amane.observability.recorder import Recorder
+from amane.plugin import SourceCapability, SourceDescriptor
 
 if TYPE_CHECKING:
     from amane.db.repository import Repository
@@ -80,9 +81,7 @@ class _ScriptedActorCrawler:
 @pytest.fixture
 def hot() -> HotSettings:
     return HotSettings(
-        actor_scraping=ActorScrapingConfig(
-            profile_sites=[SiteName.MINNANO], image_sites=[SiteName.GFRIENDS], download_images=False
-        )
+        actor_scraping=ActorScrapingConfig(profile_sites=["minnano"], image_sites=["gfriends"], download_images=False)
     )
 
 
@@ -431,8 +430,8 @@ async def test_actor_scrape_invalid_raw_falls_through_to_fetch(repo: Repository,
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_actor_scrape_male_skips_female_only_sites_and_raw(repo: Repository, hot: HotSettings) -> None:
-    hot.actor_scraping.profile_sites = [SiteName.MINNANO, SiteName.WIKIPEDIA]
-    hot.actor_scraping.image_sites = [SiteName.GFRIENDS]
+    hot.actor_scraping.profile_sites = ["minnano", "wikipedia"]
+    hot.actor_scraping.image_sites = ["gfriends"]
     actor_id = await _actor_id(repo, "MaleActor", gender=ActorGender.MALE)
     actor = await repo.get_actor(actor_id)
     assert actor is not None
@@ -464,8 +463,8 @@ async def test_actor_scrape_male_skips_female_only_sites_and_raw(repo: Repositor
 @pytest.mark.asyncio(loop_scope="function")
 async def test_actor_scrape_learned_male_keeps_gated_sites_unqueried(repo: Repository, hot: HotSettings) -> None:
     """第一段学到男性: 只覆盖女性的站不再请求, 其 raw 快照也不参与本次合并."""
-    hot.actor_scraping.profile_sites = [SiteName.MINNANO, SiteName.WIKIPEDIA]
-    hot.actor_scraping.image_sites = [SiteName.GFRIENDS]
+    hot.actor_scraping.profile_sites = ["minnano", "wikipedia"]
+    hot.actor_scraping.image_sites = ["gfriends"]
     actor_id = await _actor_id(repo, "Unk", gender=ActorGender.UNKNOWN)
     actor = await repo.get_actor(actor_id)
     assert actor is not None
@@ -830,4 +829,197 @@ async def test_actor_scrape_skips_push_when_unconfigured(repo: Repository, hot: 
     result = await handler.handle(ActorScrapePayload(actor_id=actor_id))
 
     assert result.success
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 4: 插件演员源 (descriptor 能力分类 + 优先级 + 性别过滤 + 禁用跳过)
+# ---------------------------------------------------------------------------
+
+
+def _plugin_descriptor(
+    plugin_id: str,
+    capability: SourceCapability,
+    genders: frozenset[ActorGender] | None = None,
+) -> SourceDescriptor:
+    return SourceDescriptor(
+        id=plugin_id,
+        name=plugin_id,
+        version="0.1.0",
+        capabilities=frozenset({capability}),
+        genders=genders,
+    )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_actor_plugin_dispatched_via_handler(repo: Repository, hot: HotSettings) -> None:
+    """真实 handler 入口: 插件站点按 descriptor 能力分类参与抓取, 而非落 ignored."""
+    hot.actor_scraping.profile_sites = ["acme.actor"]
+    hot.actor_scraping.image_sites = []
+    actor_id = await _actor_id(repo, "PluginAlice")
+    plugin = _FakeActorCrawler({"PluginAlice": ActorMetadata(name="PluginAlice", height=155)})
+    factory = _FakeFactory({"acme.actor": plugin})
+    handler = ActorScrapeHandler(
+        repo,
+        factory,
+        AsyncMock(),
+        hot,
+        web_client=None,
+        descriptors=[_plugin_descriptor("acme.actor", SourceCapability.ACTOR_PROFILE)],
+    )
+
+    result = await handler.handle(ActorScrapePayload(actor_id=actor_id))
+
+    assert result.success
+    assert plugin.calls == ["PluginAlice"]
+    assert result.result is not None
+    assert result.result.field_sources.get("height") == "acme.actor"
+    saved = await repo.get_actor(actor_id)
+    assert saved is not None
+    assert saved.height == 155
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_actor_plugin_priority_follows_config(repo: Repository, hot: HotSettings) -> None:
+    """profile_sites 列表序决定聚合顺序: 同字段先到先得, 后站只补空."""
+    hot.actor_scraping.profile_sites = ["acme.first", "acme.second"]
+    hot.actor_scraping.image_sites = []
+    actor_id = await _actor_id(repo, "Ranked")
+    first = _FakeActorCrawler({"Ranked": ActorMetadata(name="Ranked", birthday="2001-01-01", overview="first")})
+    second = _FakeActorCrawler({"Ranked": ActorMetadata(name="Ranked", birthday="2002-02-02", height=150)})
+    factory = _FakeFactory({"acme.first": first, "acme.second": second})
+    handler = ActorScrapeHandler(
+        repo,
+        factory,
+        AsyncMock(),
+        hot,
+        web_client=None,
+        descriptors=[
+            _plugin_descriptor("acme.first", SourceCapability.ACTOR_PROFILE),
+            _plugin_descriptor("acme.second", SourceCapability.ACTOR_PROFILE),
+        ],
+    )
+
+    result = await handler.handle(ActorScrapePayload(actor_id=actor_id))
+
+    assert result.success
+    assert result.result is not None
+    assert result.result.field_sources["birthday"] == "acme.first"
+    assert result.result.field_sources["height"] == "acme.second"
+    saved = await repo.get_actor(actor_id)
+    assert saved is not None
+    assert saved.birthday == "2001-01-01"
+    assert saved.height == 150
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("learned_gender", "female_only_called"),
+    [
+        (ActorGender.MALE, False),
+        (ActorGender.FEMALE, True),
+    ],
+    ids=["male-cuts-female-only", "female-queries-female-only"],
+)
+async def test_gender_filter_applies_to_plugin(
+    repo: Repository, hot: HotSettings, learned_gender: ActorGender, female_only_called: bool
+) -> None:
+    """插件源性别过滤走 descriptor 评估: genders=None 恒参与 (含 UNKNOWN), 声明后按内置 UNKNOWN 规则裁剪与补查."""
+    hot.actor_scraping.profile_sites = ["acme.open", "acme.both", "acme.femaleonly"]
+    hot.actor_scraping.image_sites = []
+    actor_id = await _actor_id(repo, "Gendered", gender=ActorGender.UNKNOWN)
+    open_crawler = _FakeActorCrawler(
+        {"Gendered": ActorMetadata(name="Gendered", gender=learned_gender, overview="open")}
+    )
+    both_crawler = _FakeActorCrawler({"Gendered": ActorMetadata(name="Gendered", height=170)})
+    female_only = _FakeActorCrawler({"Gendered": ActorMetadata(name="Gendered", overview="femaleonly")})
+    factory = _FakeFactory({"acme.open": open_crawler, "acme.both": both_crawler, "acme.femaleonly": female_only})
+    handler = ActorScrapeHandler(
+        repo,
+        factory,
+        AsyncMock(),
+        hot,
+        web_client=None,
+        descriptors=[
+            # acme.open 未声明 genders: v2 语义下 UNKNOWN 请求也参与.
+            _plugin_descriptor("acme.open", SourceCapability.ACTOR_PROFILE),
+            _plugin_descriptor(
+                "acme.both", SourceCapability.ACTOR_PROFILE, frozenset({ActorGender.FEMALE, ActorGender.MALE})
+            ),
+            _plugin_descriptor("acme.femaleonly", SourceCapability.ACTOR_PROFILE, frozenset({ActorGender.FEMALE})),
+        ],
+    )
+
+    result = await handler.handle(ActorScrapePayload(actor_id=actor_id))
+
+    assert result.success
+    assert open_crawler.calls == ["Gendered"]
+    assert both_crawler.calls == ["Gendered"]
+    assert female_only.calls == (["Gendered"] if female_only_called else [])
+    saved = await repo.get_actor(actor_id)
+    assert saved is not None
+    assert saved.gender == learned_gender
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_actor_image_only_plugin(repo: Repository, hot: HotSettings) -> None:
+    """纯 ACTOR_IMAGE 插件源: image_urls 进聚合, 标量字段不参与填空."""
+    hot.actor_scraping.profile_sites = []
+    hot.actor_scraping.image_sites = ["acme.img"]
+    actor_id = await _actor_id(repo, "Imaged")
+    plugin = _FakeActorCrawler(
+        {"Imaged": ActorMetadata(name="Imaged", height=199, image_urls=["https://img.example/p.jpg"])}
+    )
+    factory = _FakeFactory({"acme.img": plugin})
+    handler = ActorScrapeHandler(
+        repo,
+        factory,
+        AsyncMock(),
+        hot,
+        web_client=None,
+        descriptors=[_plugin_descriptor("acme.img", SourceCapability.ACTOR_IMAGE)],
+    )
+
+    result = await handler.handle(ActorScrapePayload(actor_id=actor_id))
+
+    assert result.success
+    assert plugin.calls == ["Imaged"]
+    assert result.result is not None
+    assert result.result.image_count == 1
+    assert result.result.field_sources.get("image_urls") == "acme.img"
+    saved = await repo.get_actor(actor_id)
+    assert saved is not None
+    assert saved.image_urls == ["https://img.example/p.jpg"]
+    assert saved.height is None  # 纯头像源即便返回了标量字段也不参与填空
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_disabled_actor_plugin_skipped(repo: Repository, hot: HotSettings) -> None:
+    """已禁用插件站点不调度: 不发请求、不落失败, 其余站点照常."""
+    hot.actor_scraping.profile_sites = ["acme.actor", "minnano"]
+    hot.actor_scraping.image_sites = []
+    hot.plugins["acme.actor"] = PluginConfig(enabled=False)
+    actor_id = await _actor_id(repo, "Skipped")
+    plugin = _FakeActorCrawler({"Skipped": ActorMetadata(name="Skipped", overview="plugin")})
+    minnano = _FakeActorCrawler({"Skipped": ActorMetadata(name="Skipped", overview="minnano")})
+    factory = _FakeFactory({"acme.actor": plugin, "minnano": minnano})
+    handler = ActorScrapeHandler(
+        repo,
+        factory,
+        AsyncMock(),
+        hot,
+        web_client=None,
+        descriptors=[_plugin_descriptor("acme.actor", SourceCapability.ACTOR_PROFILE)],
+    )
+
+    result = await handler.handle(ActorScrapePayload(actor_id=actor_id))
+
+    assert result.success
+    assert plugin.calls == []
+    assert minnano.calls == ["Skipped"]
+    assert result.result is not None
+    assert "acme.actor" not in result.result.failed_sites
+    assert all(outcome.site != "acme.actor" for outcome in result.result.outcomes)
+    saved = await repo.get_actor(actor_id)
+    assert saved is not None
+    assert saved.overview == "minnano"
     assert result.followups == []

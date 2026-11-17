@@ -6,7 +6,7 @@ from structlog.contextvars import bind_contextvars
 
 from ..aggregate import first_known_gender, merge_actor_metadata, merge_actor_scrape_result
 from ..crawlers.actor import ActorFetcher, ActorMetadata, filter_sites_for_gender
-from ..crawlers.site_roles import is_actor_image_site, is_actor_profile_site
+from ..crawlers.site_roles import actor_capabilities_from_descriptors, actor_site_capabilities
 from ..db.actor_person import (
     actor_to_aggregated,
     apply_aggregated_to_actor,
@@ -14,10 +14,11 @@ from ..db.actor_person import (
     locked_fields_of,
 )
 from ..db.models import TaskType
-from ..enums import ActorGender, SiteName
+from ..enums import ActorGender
 from ..net.errors import FailureReason, SourceError
 from ..observability import current, invoke_source
 from ..observability.models import SiteOutcomeKind
+from ..plugins.models import PluginConfig, SourceCapability, SourceDescriptor, is_external_source_id
 from .models import ActorPushPayload, ActorScrapePayload, ActorScrapeResult, CacheKind
 from .protocol import FollowupTask, TaskHandler, TaskResult
 
@@ -42,6 +43,8 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
     """按 Actor 查找名顺序访问资料来源 / 头像来源, 以本次结果写回.
 
     站点之间并发, 站内按查找名串行; 性别未知时被性别裁掉的站暂缓, 由第一段学到的性别决定是否补查.
+    站点分类走「静态内置集合 ∪ 插件 descriptor 能力」的合并判定: 内置站以 actor_registry 的冻结
+    集合为准, 插件 id 按 descriptor 能力参与; 已禁用插件不调度 (同影片源的跳过语义).
     """
 
     def __init__(
@@ -51,6 +54,7 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
         resource_store: ResourceStore,
         pipeline_config: HotSettings,
         web_client: WebClient | None = None,
+        descriptors: Sequence[SourceDescriptor] | None = None,
     ):
         super().__init__(payload_t=ActorScrapePayload, result_t=ActorScrapeResult)
         self._repo = repo
@@ -58,6 +62,20 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
         self._config = pipeline_config
         self._resource_store = resource_store
         self._web_client = web_client
+        # 来源目录里的插件演员声明: 分类与性别过滤的插件侧输入 (内置站不经 descriptor).
+        self._plugin_capabilities = actor_capabilities_from_descriptors(descriptors or ())
+        self._plugin_descriptors = {
+            descriptor.id: descriptor
+            for descriptor in (descriptors or ())
+            if descriptor.id in self._plugin_capabilities
+        }
+
+    def _capabilities_of(self, site: str) -> frozenset[SourceCapability]:
+        return actor_site_capabilities(site, self._plugin_capabilities)
+
+    def _plugin_enabled(self, site: str) -> bool:
+        """namespaced id 按插件配置判定启用; 内置站恒参与."""
+        return not is_external_source_id(site) or self._config.plugins.get(site, PluginConfig()).enabled
 
     def failure_result(self, payload: ActorScrapePayload) -> ActorScrapeResult | None:
         """抓取之后崩掉时, 站点明细仍要能看到."""
@@ -87,21 +105,32 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
 
         bind_contextvars(actor_name=actor.name)
         cfg = self._config.actor_scraping
-        all_profile_sites = [s for s in cfg.profile_sites if is_actor_profile_site(s)]
-        all_image_sites = [s for s in cfg.image_sites if is_actor_image_site(s)]
-        ignored = [
-            *[s for s in cfg.profile_sites if not is_actor_profile_site(s)],
-            *[s for s in cfg.image_sites if not is_actor_image_site(s)],
-        ]
+        all_profile_sites: list[str] = []
+        all_image_sites: list[str] = []
+        ignored: list[str] = []
+        disabled: list[str] = []
+        for candidates, capability, accepted in (
+            ([str(s) for s in cfg.profile_sites], SourceCapability.ACTOR_PROFILE, all_profile_sites),
+            ([str(s) for s in cfg.image_sites], SourceCapability.ACTOR_IMAGE, all_image_sites),
+        ):
+            for site in candidates:
+                if capability not in self._capabilities_of(site):
+                    ignored.append(site)
+                elif not self._plugin_enabled(site):
+                    disabled.append(site)
+                else:
+                    accepted.append(site)
         if ignored:
-            rec.warning("actor scrape ignored sites lacking capability", sites=list(ignored))
+            rec.warning("actor scrape ignored sites lacking capability", sites=ignored)
+        if disabled:
+            rec.warning("actor scrape skips disabled plugin sources", sites=disabled)
         configured = _unique_sites([*all_profile_sites, *all_image_sites])
         if not configured:
             return TaskResult(success=False, error="尚未配置演员刮削站点")
 
         gender = actor.gender
         # 性别已知时按该性别裁站; unknown 时其余站暂缓, 由第一段学到的性别决定是否补查.
-        sites, gated = filter_sites_for_gender(configured, gender)
+        sites, gated = filter_sites_for_gender(configured, gender, descriptors=self._plugin_descriptors)
         deferred = gated if gender is ActorGender.UNKNOWN else []
 
         if not sites:
@@ -121,7 +150,7 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
             use_cache=sorted(payload.use_cache),
         )
 
-        results: dict[SiteName, ActorMetadata | None] = {}
+        results: dict[str, ActorMetadata | None] = {}
         failed_sites: list[str] = []
         rec.update_summary(eligible_sites=list(sites), sites_queried=list(sites))
 
@@ -129,11 +158,11 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
         progress_total = len(sites) + len(deferred) + 2
         done = 0
 
-        async def _fetch_phase(phase: Sequence[SiteName]) -> None:
+        async def _fetch_phase(phase: Sequence[str]) -> None:
             nonlocal done
             crawlers = await self._factory.get_actor_crawlers(phase)
 
-            async def _one(site: SiteName) -> tuple[SiteName, ActorMetadata | None]:
+            async def _one(site: str) -> tuple[str, ActorMetadata | None]:
                 nonlocal done
                 meta, cache_hit = await _fetch_site(site, crawlers.get(site), names, raw_cache)
                 done += 1
@@ -149,10 +178,10 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
         await _fetch_phase(sites)
 
         # 段间: 用第一段学到的性别重判暂缓站; 未取得性别则维持不查.
-        second: list[SiteName] = []
+        second: list[str] = []
         learned = first_known_gender(results, profile_sites=all_profile_sites)
         if deferred and learned is not None:
-            second, _ = filter_sites_for_gender(deferred, learned)
+            second, _ = filter_sites_for_gender(deferred, learned, descriptors=self._plugin_descriptors)
         if second:
             rec.info("actor scrape second phase", gender=learned, sites=list(second))
             rec.update_summary(eligible_sites=[*sites, *second], sites_queried=[*sites, *second])
@@ -225,7 +254,7 @@ class ActorScrapeHandler(TaskHandler[ActorScrapePayload, ActorScrapeResult]):
 
 
 async def _fetch_site(
-    site: SiteName,
+    site: str,
     crawler: ActorFetcher | None,
     names: Sequence[str],
     raw_cache: Mapping[str, object],
@@ -272,9 +301,9 @@ def _actor_from_raw(payload: object) -> ActorMetadata | None:
         return None
 
 
-def _unique_sites(sites: list[SiteName]) -> list[SiteName]:
-    seen: set[SiteName] = set()
-    out: list[SiteName] = []
+def _unique_sites(sites: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
     for site in sites:
         if site in seen:
             continue

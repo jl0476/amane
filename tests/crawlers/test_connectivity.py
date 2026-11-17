@@ -35,7 +35,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
-    from amane.enums import SiteName
     from amane.net.http import WebClient
 
 
@@ -202,10 +201,7 @@ def _factory(web: _FakeWeb) -> CrawlerFactory:
 
 
 def _hot(
-    *,
-    routes: list[str],
-    profile_sites: list[SiteName] | None = None,
-    image_sites: list[SiteName] | None = None,
+    *, routes: list[str], profile_sites: list[str] | None = None, image_sites: list[str] | None = None
 ) -> HotSettings:
     hot = HotSettings()
     for chain in hot.scraping.content_routes.values():
@@ -284,7 +280,7 @@ async def test_checker_scope(
     source_ids: list[str] | None, expected_ids: list[str], expected_kinds: list[SourceKind]
 ) -> None:
     web = _FakeWeb({_URL: _Resp("<html>ok</html>")})
-    hot = _hot(routes=["probe_film", "probe_actor", "probe_film"], profile_sites=[cast("SiteName", "probe_actor")])
+    hot = _hot(routes=["probe_film", "probe_actor", "probe_film"], profile_sites=["probe_actor"])
     checker = ConnectivityChecker(_factory(web), hot)
 
     checks = await checker.check(source_ids)

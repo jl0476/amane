@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from ..crawlers.actor import ActorMetadata
-from ..enums import ActorGender, SiteName
+from ..enums import ActorGender
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -65,12 +65,12 @@ def _dedupe_preserve(items: list[str]) -> list[str]:
     return out
 
 
-def merge_actor_metadata(
-    results: Mapping[SiteName, ActorMetadata | None], *, profile_sites: list[SiteName], image_sites: list[SiteName]
+def merge_actor_metadata[S: str](
+    results: Mapping[S, ActorMetadata | None], *, profile_sites: Sequence[S], image_sites: Sequence[S]
 ) -> AggregatedActor:
     """单源字段按 profile_sites 填空. aliases 为各站 name + aliases 并集, 站点显示名不当身份.
 
-    image_urls: image_sites 优先, 再资料来源附图, 去重保序.
+    站点键为内置站名或插件 id; image_urls: image_sites 优先, 再资料来源附图, 去重保序.
     """
     out = AggregatedActor()
 
@@ -118,8 +118,8 @@ def merge_actor_metadata(
     return out
 
 
-def first_known_gender(
-    results: Mapping[SiteName, ActorMetadata | None], *, profile_sites: Sequence[SiteName]
+def first_known_gender[S: str](
+    results: Mapping[S, ActorMetadata | None], *, profile_sites: Sequence[S]
 ) -> ActorGender | None:
     """沿资料来源顺序取第一个非 unknown 的性别, 无则返回 None.
 

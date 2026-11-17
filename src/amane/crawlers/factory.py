@@ -12,6 +12,7 @@ from ..media.crop import DetectorBuilder, FaceDetector
 from ..media.watermarks import StyleStampBuilder, StyleStampSource
 from ..net.connectivity import ConnectivityOutcome, SkipReason, probe_get
 from ..plugins.api import (
+    ActorSourceProvider,
     FaceDetectorExtension,
     FilmSourceProvider,
     PluginContext,
@@ -20,7 +21,7 @@ from ..plugins.api import (
 )
 from ..plugins.manager import PluginManager
 from ..plugins.models import ExtensionKind, PluginConfig, SourceDescriptor
-from .actor import ActorFetcher, GFriendsActorCrawler, actor_registry
+from .actor import ActorFetcher, ActorMetadata, GFriendsActorCrawler, actor_registry
 from .base import Crawler
 from .registry import registry
 from .sites import R18DevCrawler
@@ -69,10 +70,27 @@ class _PluginProviderAdapter(FilmSourceProvider):
         return await probe_get(self._http.web_client, urls[0])
 
 
+class _PluginActorProviderAdapter(ActorSourceProvider):
+    """Validate plugin actor fetch results as ActorMetadata; errors bubble to invoke_source."""
+
+    def __init__(self, provider: ActorSourceProvider) -> None:
+        self._provider = provider
+
+    async def fetch(self, name: str) -> ActorMetadata | None:
+        result = await self._provider.fetch(name)
+        if result is None or isinstance(result, ActorMetadata):
+            return result
+        return ActorMetadata.model_validate(result)
+
+    async def check_connectivity(self) -> ConnectivityOutcome | None:
+        return await self._provider.check_connectivity()
+
+
 if TYPE_CHECKING:
     # 结构性协议没有运行期检查: 在此静态断言适配器满足工厂下游声明的协议.
     _adapter_crawler_like: type[CrawlerLike] = _PluginProviderAdapter
     _adapter_connectivity_probe: type[ConnectivityProbe] = _PluginProviderAdapter
+    _adapter_actor_fetcher: type[ActorFetcher] = _PluginActorProviderAdapter
 
 
 class CrawlerFactory:
@@ -101,7 +119,7 @@ class CrawlerFactory:
         self._plugin_manager = plugin_manager
         self._plugin_configs = plugin_configs or {}
         self._instances: dict[str, Crawler | FilmSourceProvider] = {}
-        self._actor_instances: dict[str, ActorCrawler] = {}
+        self._actor_instances: dict[str, ActorCrawler | ActorSourceProvider] = {}
         self._detector_instances: dict[str, FaceDetector] = {}
         self._style_instances: dict[str, WatermarkStyleProvider] = {}
         self._style_owners: dict[str, str] | None = None
@@ -170,33 +188,66 @@ class CrawlerFactory:
                 result[name] = crawler
         return result
 
-    async def get_actor(self, name: str) -> ActorCrawler | None:
-        if name in self._actor_instances:
-            return self._actor_instances[name]
+    async def get_actor(self, name: str) -> ActorCrawler | ActorSourceProvider | None:
+        """内置演员爬虫与插件演员 provider 共用一份实例缓存; 分派只在此处."""
+        cached = self._actor_instances.get(name)
+        if cached is not None:
+            return cached
 
         cls = actor_registry.get(name)
-        if cls is None:
+        if cls is not None:
+            site_config = self._site_configs.get(name)
+            client = self._http.for_source(name, site_config)
+            if cls is GFriendsActorCrawler:
+                instance: ActorCrawler = GFriendsActorCrawler(
+                    client=client,
+                    config=site_config,
+                    data_dir=self._data_dir,
+                    repo_url=self._gfriends_repo,
+                )
+            else:
+                instance = cls(client=client, config=site_config)
+            self._actor_instances[name] = instance
+            return instance
+
+        manager = self._plugin_manager
+        if manager is None or not manager.has_actor_plugin(name):
             logger.error("actor crawler not registered", name=name)
             return None
+        return await self._get_actor_plugin(manager, name)
 
-        site_config = self._site_configs.get(name)
-        client = self._http.for_source(name, site_config)
-        if cls is GFriendsActorCrawler:
-            instance: ActorCrawler = GFriendsActorCrawler(
-                client=client,
-                config=site_config,
-                data_dir=self._data_dir,
-                repo_url=self._gfriends_repo,
-            )
-        else:
-            instance = cls(client=client, config=site_config)
-        self._actor_instances[name] = instance
-        return instance
+    async def _get_actor_plugin(self, manager: PluginManager, name: str) -> ActorSourceProvider | None:
+        # 插件禁用返回 None; data_dir 缺失抛 RuntimeError.
+        config = self._plugin_configs.get(name, PluginConfig())
+        if not config.enabled:
+            logger.info("actor source plugin disabled", source=name)
+            return None
+        if self._data_dir is None:
+            raise RuntimeError("data_dir is required for actor source plugins")
+        plugin_dir = self._data_dir / "plugins" / name
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        provider = manager.build_actor_provider(
+            name,
+            context=PluginContext(
+                source_id=name,
+                http_client=self._http,
+                web_client=self._http.web_client,
+                data_dir=plugin_dir,
+            ),
+            config=config,
+        )
+        adapter = _PluginActorProviderAdapter(provider)
+        self._actor_instances[name] = adapter
+        return adapter
 
     async def get_actor_crawlers(self, names: Iterable[str]) -> dict[str, ActorFetcher]:
         result: dict[str, ActorFetcher] = {}
         for name in names:
-            crawler = await self.get_actor(name)
+            try:
+                crawler = await self.get_actor(name)
+            except Exception:
+                logger.exception("actor crawler construction failed", name=name)
+                crawler = None
             if crawler is not None:
                 result[name] = crawler
         return result

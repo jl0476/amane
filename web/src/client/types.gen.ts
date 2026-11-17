@@ -368,13 +368,13 @@ export type ActorScrapingConfig = {
     /**
      * Profile Sites
      *
-     * 资料来源顺序 (单源字段填空优先级); 仅演员资料来源
+     * 资料来源顺序 (单源字段填空优先级); 内置演员站名或演员源插件的 namespaced id
      */
     profile_sites?: Array<'minnano' | 'javdb' | 'wikipedia' | 'theporndb' | 'avbase'>;
     /**
      * Image Sites
      *
-     * 头像来源顺序 (优先于资料来源附图); 仅演员头像来源
+     * 头像来源顺序 (优先于资料来源附图); 内置头像站名或演员源插件的 namespaced id
      */
     image_sites?: Array<'gfriends'>;
     /**
@@ -5380,13 +5380,6 @@ export type SiteConfig = {
      */
     languages?: Array<'zh' | 'ja' | 'en'>;
 };
-
-/**
- * SiteName
- *
- * 爬虫站点名称 (影片与演员源共用).
- */
-export type SiteName = 'airav' | 'avbase' | 'avsox' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'gfriends' | 'giga' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'minnano' | 'official' | 'prestige' | 'r18dev' | 'theporndb' | 'wikipedia' | 'xcity';
 
 /**
  * SiteOutcomeKind

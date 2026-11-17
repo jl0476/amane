@@ -564,7 +564,7 @@ export const ActorScrapingConfigSchema = {
             },
             type: 'array',
             title: 'Profile Sites',
-            description: '资料来源顺序 (单源字段填空优先级); 仅演员资料来源',
+            description: '资料来源顺序 (单源字段填空优先级); 内置演员站名或演员源插件的 namespaced id',
             'x-ordered': true
         },
         image_sites: {
@@ -576,7 +576,7 @@ export const ActorScrapingConfigSchema = {
             },
             type: 'array',
             title: 'Image Sites',
-            description: '头像来源顺序 (优先于资料来源附图); 仅演员头像来源',
+            description: '头像来源顺序 (优先于资料来源附图); 内置头像站名或演员源插件的 namespaced id',
             'x-ordered': true
         },
         download_images: {
@@ -10055,41 +10055,6 @@ export const SiteConfigSchema = {
     },
     type: 'object',
     title: 'SiteConfig'
-} as const;
-
-export const SiteNameSchema = {
-    type: 'string',
-    enum: [
-        'airav',
-        'avbase',
-        'avsox',
-        'dahlia',
-        'dmm',
-        'faleno',
-        'fc2',
-        'fc2club',
-        'fc2ppvdb',
-        'freejavbt',
-        'getchu',
-        'gfriends',
-        'giga',
-        'iqqtv',
-        'jav321',
-        'javbus',
-        'javdb',
-        'javlibrary',
-        'kin8',
-        'mgstage',
-        'minnano',
-        'official',
-        'prestige',
-        'r18dev',
-        'theporndb',
-        'wikipedia',
-        'xcity'
-    ],
-    title: 'SiteName',
-    description: '爬虫站点名称 (影片与演员源共用).'
 } as const;
 
 export const SiteOutcomeKindSchema = {

@@ -617,7 +617,14 @@ def build_handlers(
             plugin_manager.descriptors() if plugin_manager is not None else None,
             detector_builder,
         ),
-        TaskType.ACTOR_SCRAPE: ActorScrapeHandler(repo, factory, resource_store, hot, web_client),
+        TaskType.ACTOR_SCRAPE: ActorScrapeHandler(
+            repo,
+            factory,
+            resource_store,
+            hot,
+            web_client,
+            plugin_manager.descriptors() if plugin_manager is not None else None,
+        ),
         TaskType.ACTOR_PUSH: ActorPushHandler(repo, resource_store, hot),
         TaskType.ORGANIZE: OrganizeHandler(
             repo,

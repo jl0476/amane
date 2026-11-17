@@ -22,6 +22,7 @@ from ..crawlers.site_roles import (
     assert_sites_allowed,
     site_list_schema,
     site_list_value_schema,
+    validate_actor_site_list,
 )
 from ..crawlers.sites.official import Manufacturer
 from ..enums import (
@@ -860,15 +861,15 @@ class MediaServerConfig(BaseModel):
 class ActorScrapingConfig(BaseModel):
     """资料来源顺序填空, 头像来源优先."""
 
-    profile_sites: list[SiteName] = Field(
-        default_factory=lambda: list(ACTOR_PROFILE_SITES),
+    profile_sites: list[str] = Field(
+        default_factory=lambda: [str(site) for site in ACTOR_PROFILE_SITES],
         json_schema_extra=site_list_schema(ACTOR_PROFILE_SITES, ordered=True),
-        description="资料来源顺序 (单源字段填空优先级); 仅演员资料来源",
+        description="资料来源顺序 (单源字段填空优先级); 内置演员站名或演员源插件的 namespaced id",
     )
-    image_sites: list[SiteName] = Field(
-        default_factory=lambda: list(ACTOR_IMAGE_SITES),
+    image_sites: list[str] = Field(
+        default_factory=lambda: [str(site) for site in ACTOR_IMAGE_SITES],
         json_schema_extra=site_list_schema(ACTOR_IMAGE_SITES, ordered=True),
-        description="头像来源顺序 (优先于资料来源附图); 仅演员头像来源",
+        description="头像来源顺序 (优先于资料来源附图); 内置头像站名或演员源插件的 namespaced id",
     )
     download_images: bool = True
     auto_scrape: bool = True
@@ -881,13 +882,13 @@ class ActorScrapingConfig(BaseModel):
 
     @field_validator("profile_sites")
     @classmethod
-    def _actor_profile_sites(cls, v: list[SiteName]) -> list[SiteName]:
-        return assert_sites_allowed(v, frozenset(ACTOR_PROFILE_SITES), field="profile_sites")
+    def _actor_profile_sites(cls, v: list[str]) -> list[str]:
+        return validate_actor_site_list(v, frozenset(ACTOR_PROFILE_SITES), field="profile_sites")
 
     @field_validator("image_sites")
     @classmethod
-    def _actor_image_sites(cls, v: list[SiteName]) -> list[SiteName]:
-        return assert_sites_allowed(v, frozenset(ACTOR_IMAGE_SITES), field="image_sites")
+    def _actor_image_sites(cls, v: list[str]) -> list[str]:
+        return validate_actor_site_list(v, frozenset(ACTOR_IMAGE_SITES), field="image_sites")
 
 
 class SemanticConfig(BaseModel):

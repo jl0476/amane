@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import copy
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from ..config.manager import HotSettings
 from ..crawlers.site_roles import FILM_METADATA_SITES, builtin_descriptors
-from ..enums import BUILTIN_FACE_DETECTOR
+from ..enums import BUILTIN_FACE_DETECTOR, SiteName
 from .api import (
+    ActorSourcePlugin,
+    ActorSourceProvider,
     FilmSourcePlugin,
     FilmSourceProvider,
     InstalledPlugin,
@@ -187,6 +190,17 @@ class PluginManager:
             and descriptor.supports(SourceCapability.PLAYBACK)
         )
 
+    def has_actor_plugin(self, plugin_id: str) -> bool:
+        plugin = self._plugins.get(plugin_id)
+        descriptor = self.descriptor(plugin_id)
+        return (
+            isinstance(plugin, ActorSourcePlugin)
+            and descriptor is not None
+            and (
+                descriptor.supports(SourceCapability.ACTOR_PROFILE) or descriptor.supports(SourceCapability.ACTOR_IMAGE)
+            )
+        )
+
     def origin(self, plugin_id: str) -> PluginOrigin | None:
         return self._origins.get(plugin_id)
 
@@ -253,6 +267,31 @@ class PluginManager:
                 if isinstance(field, dict):
                     field["enum"] = [BUILTIN_FACE_DETECTOR, *sorted(self.extension_ids(ExtensionKind.FACE_DETECTOR))]
 
+        # 演员站点 enum: 内置演员站 + 声明对应能力的插件 id (启用过滤随管理面收口, 同 face_detector 先例).
+        actor = defs.get("ActorScrapingConfig")
+        if isinstance(actor, dict):
+            actor_properties = actor.get("properties")
+            if isinstance(actor_properties, dict):
+                for field_name, capability in (
+                    ("profile_sites", SourceCapability.ACTOR_PROFILE),
+                    ("image_sites", SourceCapability.ACTOR_IMAGE),
+                ):
+                    field = actor_properties.get(field_name)
+                    if not isinstance(field, dict):
+                        continue
+                    items = field.get("items")
+                    if not isinstance(items, dict) or not isinstance(items.get("enum"), list):
+                        continue
+                    declared: list[object] = items["enum"]
+                    items["enum"] = [
+                        *declared,
+                        *sorted(
+                            descriptor.id
+                            for descriptor in self.descriptors()
+                            if descriptor.supports(capability) and descriptor.id not in declared
+                        ),
+                    ]
+
         scraping = defs.get("ScrapingConfig")
         if not isinstance(scraping, dict):
             return out
@@ -288,6 +327,7 @@ class PluginManager:
         运行期失效按各扩展点降级契约回退.
         """
         self._validate_face_detector_reference(hot, strict=strict_reference_checks)
+        self._validate_actor_site_references(hot, strict=strict_reference_checks)
         known = {descriptor.id: descriptor for descriptor in self.descriptors()}
         for content_type, route in hot.scraping.content_routes.items():
             field = f"scraping.content_routes.{content_type}"
@@ -348,6 +388,37 @@ class PluginManager:
                 raise ValueError(f"face_detector references disabled face detector {detector_id!r}")
             logger.warning("face detector %s disabled in configuration", detector_id)
 
+    def _validate_actor_site_references(self, hot: HotSettings, *, strict: bool) -> None:
+        """演员站点引用校验 (P4 设计 §4.7): 内置站名解析期已按静态集合校验, 这里只看 namespaced 插件 id.
+
+        存在性按能力注册表判定 (声明了对应演员能力的插件才算可用, 同 face_detector 的扩展注册表口径);
+        已禁用在场的插件同样违规. strict (用户显式写入) → ValueError (422 口径); 生命周期路径 →
+        warning 容忍; 运行期失效由 handler 分类跳过 (不调度).
+        """
+        capability_sites: tuple[tuple[SourceCapability, Sequence[str], str], ...] = (
+            (SourceCapability.ACTOR_PROFILE, hot.actor_scraping.profile_sites, "actor_scraping.profile_sites"),
+            (SourceCapability.ACTOR_IMAGE, hot.actor_scraping.image_sites, "actor_scraping.image_sites"),
+        )
+        for capability, sites, field in capability_sites:
+            capable = {descriptor.id for descriptor in self.descriptors() if descriptor.supports(capability)}
+            for site in sites:
+                site_id = str(site)
+                try:
+                    SiteName(site_id)
+                except ValueError:
+                    pass
+                else:
+                    continue  # 内置名
+                if site_id not in capable:
+                    if strict:
+                        raise ValueError(f"{field} references unavailable actor source plugin {site_id!r}")
+                    logger.warning("actor site %s unavailable in configuration", site_id)
+                    continue
+                if not hot.plugins.get(site_id, PluginConfig()).enabled:
+                    if strict:
+                        raise ValueError(f"{field} references disabled actor source plugin {site_id!r}")
+                    logger.warning("actor site %s disabled in configuration", site_id)
+
     @staticmethod
     def _descriptor_for_route(
         source_id: str,
@@ -394,6 +465,22 @@ class PluginManager:
         provider = plugin.build_playback(context, typed_config)
         if not isinstance(provider, PlaybackProvider):
             raise TypeError("plugin build_playback() must return a PlaybackProvider")
+        return provider
+
+    def build_actor_provider(
+        self,
+        plugin_id: str,
+        *,
+        context: PluginContext,
+        config: PluginConfig,
+    ) -> ActorSourceProvider:
+        plugin = self._plugins.get(plugin_id)
+        if plugin is None or not isinstance(plugin, ActorSourcePlugin):
+            raise KeyError(plugin_id)
+        typed_config = self.validate_plugin_config(plugin_id, config)
+        provider = plugin.build_actor(context, typed_config)
+        if not isinstance(provider, ActorSourceProvider):
+            raise TypeError("plugin build_actor() must return an ActorSourceProvider")
         return provider
 
     @staticmethod

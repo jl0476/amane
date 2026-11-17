@@ -12,8 +12,12 @@ from amane.config import HotSettings, PluginConfig
 from amane.crawlers.factory import CrawlerFactory
 from amane.crawlers.http import HttpClient
 from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
+from amane.crawlers.site_roles import ACTOR_IMAGE_SITES, ACTOR_PROFILE_SITES
 from amane.enums import ActorGender
 from amane.plugin import (
+    ActorMetadata,
+    ActorSourcePlugin,
+    ActorSourceProvider,
     ExtensionDescriptor,
     ExtensionKind,
     FaceDetectorExtension,
@@ -1314,3 +1318,206 @@ def test_plugin_undeclared_runtime_style_warned(tmp_path: Path) -> None:
         for entry in logs
     )
     assert builder("extra") is None  # 运行期多出的样式名不参与解析
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 4: 演员来源 (ACTOR_PROFILE/ACTOR_IMAGE 插件接线 + 引用校验 + schema 注入)
+# ---------------------------------------------------------------------------
+
+
+def actor_plugin_source(
+    plugin_id: str, *, capabilities: str = "SourceCapability.ACTOR_PROFILE", genders: str = "None"
+) -> str:
+    """生成演员源插件源码; capabilities / genders 为 descriptor 对应字段的字面量."""
+    return f"""
+from pydantic import BaseModel, ConfigDict
+
+from amane.plugin import (
+    ActorGender,
+    ActorMetadata,
+    ActorSourcePlugin,
+    ActorSourceProvider,
+    SourceCapability,
+    SourceDescriptor,
+)
+
+
+class _Config(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Provider(ActorSourceProvider):
+    async def fetch(self, name):
+        return ActorMetadata(name=name, overview="from {plugin_id}")
+
+
+class Plugin(ActorSourcePlugin):
+    @classmethod
+    def descriptor(cls):
+        return SourceDescriptor(
+            id={plugin_id!r},
+            name="Actor plugin",
+            version="0.1.0",
+            capabilities=frozenset({{{capabilities}}}),
+            genders={genders},
+        )
+
+    def build_actor(self, context, config):
+        return _Provider()
+"""
+
+
+class FakeActorPlugin(ActorSourcePlugin):
+    """演员源插件替身: descriptor 声明 ACTOR_PROFILE, build_actor 校验上下文并返回固定 provider."""
+
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id="acme.actor",
+            name="Actor plugin",
+            version="0.1.0",
+            capabilities=frozenset({SourceCapability.ACTOR_PROFILE}),
+        )
+
+    def build_actor(self, context: PluginContext, config: BaseModel) -> ActorSourceProvider:
+        assert context.source_id == "acme.actor"
+        assert context.data_dir.name == "acme.actor"
+        return _StaticActorProvider("from acme.actor")
+
+
+class _StaticActorProvider(ActorSourceProvider):
+    def __init__(self, overview: str) -> None:
+        self._overview = overview
+
+    async def fetch(self, name: str) -> ActorMetadata | None:
+        return ActorMetadata(name=name, overview=self._overview)
+
+
+def actor_manager() -> PluginManager:
+    return PluginManager({"acme.actor": FakeActorPlugin()}, [])
+
+
+def actor_hot(payload: dict[str, object]) -> HotSettings:
+    return HotSettings.model_validate(payload)
+
+
+@pytest.mark.asyncio
+async def test_actor_plugin_dispatched(tmp_path: Path) -> None:
+    """get_actor 命中插件 provider (实例缓存复用); 未注册与已禁用返回 None."""
+    write_plugin(tmp_path, "acme.actor", body=actor_plugin_source("acme.actor"))
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.actor": PluginConfig()},
+    )
+    crawler = await factory.get_actor("acme.actor")
+    assert crawler is not None
+    meta = await crawler.fetch("Alice")
+    assert meta is not None
+    assert meta.name == "Alice"
+    assert meta.overview == "from acme.actor"
+    assert await factory.get_actor("acme.actor") is crawler  # 实例缓存: 同一实例复用
+    assert await factory.get_actor("acme.gone") is None
+
+    disabled = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.actor": PluginConfig(enabled=False)},
+    )
+    assert await disabled.get_actor("acme.actor") is None
+
+
+def test_actor_sites_schema_includes_plugin(tmp_path: Path) -> None:
+    """augment_config_schema 的 profile_sites/image_sites enum 含内置站与声明对应能力的插件 id."""
+    write_plugin(tmp_path, "acme.actor", body=actor_plugin_source("acme.actor"))
+    write_plugin(
+        tmp_path, "acme.img", body=actor_plugin_source("acme.img", capabilities="SourceCapability.ACTOR_IMAGE")
+    )
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    defs = schema.get("$defs")
+    assert isinstance(defs, dict)
+    actor = defs.get("ActorScrapingConfig")
+    assert isinstance(actor, dict)
+    properties = actor.get("properties")
+    assert isinstance(properties, dict)
+    profile = properties.get("profile_sites")
+    assert isinstance(profile, dict)
+    profile_items = profile.get("items")
+    assert isinstance(profile_items, dict)
+    assert profile_items.get("enum") == [*list(ACTOR_PROFILE_SITES), "acme.actor"]
+    assert profile.get("x-ordered") is True
+    image = properties.get("image_sites")
+    assert isinstance(image, dict)
+    image_items = image.get("items")
+    assert isinstance(image_items, dict)
+    assert image_items.get("enum") == [*list(ACTOR_IMAGE_SITES), "acme.img"]
+
+    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema())
+    empty_defs = empty.get("$defs")
+    assert isinstance(empty_defs, dict)
+    empty_actor = empty_defs.get("ActorScrapingConfig")
+    assert isinstance(empty_actor, dict)
+    empty_properties = empty_actor.get("properties")
+    assert isinstance(empty_properties, dict)
+    empty_profile = empty_properties.get("profile_sites")
+    assert isinstance(empty_profile, dict)
+    assert empty_profile.get("items") == {"type": "string", "enum": list(ACTOR_PROFILE_SITES)}
+
+
+def test_actor_sites_unknown_rejected_on_write() -> None:
+    """显式写入引用未注册插件 → ValueError (422 口径, 非 ValidationError); 已启用的插件引用通过."""
+    manager = actor_manager()
+    hot = actor_hot({"actor_scraping": {"profile_sites": ["minnano", "acme.gone"]}})
+    with pytest.raises(ValueError, match=r"acme\.gone") as excinfo:
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    ok = actor_hot({"actor_scraping": {"profile_sites": ["minnano", "acme.actor"]}})
+    manager.validate_hot_settings(ok, require_available=False, strict_reference_checks=True)
+
+
+def test_actor_sites_disabled_rejected_on_write() -> None:
+    """显式写入引用已禁用插件 → ValueError (422 口径); 未声明演员能力的插件 id 同样按不可用拒绝."""
+    manager = actor_manager()
+    hot = actor_hot(
+        {
+            "actor_scraping": {"profile_sites": ["acme.actor"]},
+            "plugins": {"acme.actor": {"config": {}, "enabled": False}},
+        }
+    )
+    with pytest.raises(ValueError, match=r"acme\.actor") as excinfo:
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    enabled = actor_hot(
+        {
+            "actor_scraping": {"profile_sites": ["acme.actor"]},
+            "plugins": {"acme.actor": {"config": {}, "enabled": True}},
+        }
+    )
+    manager.validate_hot_settings(enabled, require_available=False, strict_reference_checks=True)
+
+    film_only = actor_hot({"actor_scraping": {"profile_sites": ["acme.fake"]}})
+    with pytest.raises(ValueError, match=r"acme\.fake"):
+        plugin_manager().validate_hot_settings(film_only, require_available=False, strict_reference_checks=True)
+
+
+def test_actor_sites_missing_tolerated_on_lifecycle(caplog: pytest.LogCaptureFixture) -> None:
+    """bootstrap/卸载路径引用失效 → warning 容忍, 不阻断 (未注册与已禁用同样容忍)."""
+    manager = actor_manager()
+    gone = actor_hot({"actor_scraping": {"profile_sites": ["acme.gone"]}})
+    disabled = actor_hot(
+        {
+            "actor_scraping": {"profile_sites": ["acme.actor"]},
+            "plugins": {"acme.actor": {"config": {}, "enabled": False}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(gone, require_available=False)
+        manager.validate_hot_settings(disabled, require_available=False)
+    assert "acme.gone" in caplog.text
+    assert "disabled" in caplog.text

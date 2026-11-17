@@ -1,11 +1,12 @@
 """由已注册爬虫的 ``profile()`` 推导站点角色与内置来源声明, 供配置 schema、运行时校验与工厂共用.
 
 不写入 HotSettings. 双料站 = 同一 ``SiteName`` 同时出现在影片 / 演员注册表, 不允许手写名单.
+演员站的插件部分由 descriptor 能力声明, 分类走「静态内置 ∪ 插件 descriptor」合并判定.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, cast, overload
 
 from pydantic.config import JsonDict
@@ -62,12 +63,67 @@ _ACTOR_PROFILE_SET = frozenset(ACTOR_PROFILE_SITES)
 _ACTOR_IMAGE_SET = frozenset(ACTOR_IMAGE_SITES)
 
 
-def is_actor_profile_site(site: SiteName) -> bool:
-    return site in _ACTOR_PROFILE_SET
+def builtin_actor_capabilities(site: str) -> frozenset[SourceCapability]:
+    """内置演员站的静态能力 (import 期从 ``actor_registry`` 冻结); 非内置名 (含插件 id) → 空集.
+
+    gfriends 等仅演员内置站不在 descriptor 目录里, 分类必须以本集合为准.
+    """
+    try:
+        name = SiteName(site)
+    except ValueError:
+        return frozenset()
+    caps: set[SourceCapability] = set()
+    if name in _ACTOR_PROFILE_SET:
+        caps.add(_ACTOR_PROFILE)
+    if name in _ACTOR_IMAGE_SET:
+        caps.add(_ACTOR_IMAGE)
+    return frozenset(caps)
 
 
-def is_actor_image_site(site: SiteName) -> bool:
-    return site in _ACTOR_IMAGE_SET
+def actor_capabilities_from_descriptors(
+    descriptors: Iterable[SourceDescriptor],
+) -> dict[str, frozenset[SourceCapability]]:
+    """插件 descriptor 声明的演员能力表 (id → ACTOR_PROFILE/ACTOR_IMAGE 集合).
+
+    内置影片 descriptor 不携带演员能力, 不会混入; 与静态内置集合的合并判定见
+    ``actor_site_capabilities``.
+    """
+    out: dict[str, frozenset[SourceCapability]] = {}
+    for descriptor in descriptors:
+        caps = frozenset(capability for capability in (_ACTOR_PROFILE, _ACTOR_IMAGE) if descriptor.supports(capability))
+        if caps:
+            out[descriptor.id] = caps
+    return out
+
+
+def actor_site_capabilities(
+    site: str, plugin_capabilities: dict[str, frozenset[SourceCapability]]
+) -> frozenset[SourceCapability]:
+    """站点演员能力的合并判定: 静态内置集合 ∪ 插件 descriptor 能力 (handlers 分类用)."""
+    return builtin_actor_capabilities(site) | plugin_capabilities.get(site, frozenset())
+
+
+def validate_actor_site_list(sites: list[str], builtin: frozenset[SiteName], *, field: str) -> list[str]:
+    """演员站点列表的解析期格式校验 (P4 设计 §4.7): 值须为内置演员站名或合法 namespaced 插件 id.
+
+    解析期运行时插件目录尚未发现, 只做格式判断, 不做存在性/启用性校验 —— 那两步由
+    ``PluginManager.validate_hot_settings`` 按调用路径分层承接.
+    """
+    bad: list[str] = []
+    for site in sites:
+        try:
+            name = SiteName(site)
+        except ValueError:
+            if not is_external_source_id(site):
+                bad.append(site)
+            continue
+        if name not in builtin:
+            bad.append(site)
+    if bad:
+        raise ValueError(
+            f"{field} contains values that are neither builtin actor sites nor namespaced plugin ids: {bad}"
+        )
+    return sites
 
 
 def site_list_schema(sites: Sequence[SiteName], *, ordered: bool = True) -> Callable[[JsonDict], None]:

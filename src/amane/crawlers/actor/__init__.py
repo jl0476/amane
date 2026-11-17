@@ -6,7 +6,7 @@
 from .base import ActorCrawler, ActorFetcher
 from .models import ActorMetadata
 from .registry import actor_registry
-from .site_coverage import filter_sites_for_gender, site_allows_actor_gender
+from .site_coverage import descriptor_allows_actor_gender, filter_sites_for_gender, site_allows_actor_gender
 from .sites import (
     AvbaseActorCrawler,
     GFriendsActorCrawler,
@@ -35,6 +35,7 @@ __all__ = [
     "ThePornDBActorCrawler",
     "WikipediaActorCrawler",
     "actor_registry",
+    "descriptor_allows_actor_gender",
     "filter_sites_for_gender",
     "site_allows_actor_gender",
 ]

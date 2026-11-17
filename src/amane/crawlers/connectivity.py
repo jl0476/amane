@@ -122,6 +122,14 @@ class ConnectivityChecker:
         return SourceKind.FILM, source_id
 
     async def _probe_for(self, source_id: str, kind: SourceKind) -> ConnectivityProbe | None:
+        """插件来源里仅声明演员能力的 id 走演员取实例路径, 其余按影片来源解析."""
+        if (
+            kind is SourceKind.PLUGIN
+            and self._plugins is not None
+            and not self._plugins.has_film_plugin(source_id)
+            and self._plugins.has_actor_plugin(source_id)
+        ):
+            return await self._factory.get_actor(source_id)
         return (
             await self._factory.get_actor(source_id) if kind is SourceKind.ACTOR else await self._factory.get(source_id)
         )
