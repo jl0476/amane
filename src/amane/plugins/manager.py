@@ -360,7 +360,7 @@ class PluginManager:
                     raise ValueError(f"source {source_id!r} cannot provide film metadata or poster URLs")
                 if descriptor.content_types and content_type not in descriptor.content_types:
                     raise ValueError(f"source {source_id!r} does not support content type {content_type!r}")
-                self._check_poster_enabled(descriptor, str(source_id), hot, field=field, strict=strict_reference_checks)
+                self._check_poster_enabled(descriptor, str(source_id), hot, field=field)
 
         for prefix, mapping in (
             ("scraping.field_priority", hot.scraping.field_priority),
@@ -380,9 +380,7 @@ class PluginManager:
                             raise ValueError(
                                 f"poster source {source_id!r} cannot provide metadata field {meta_field!r}"
                             )
-                        self._check_poster_enabled(
-                            descriptor, str(source_id), hot, field=field, strict=strict_reference_checks
-                        )
+                        self._check_poster_enabled(descriptor, str(source_id), hot, field=field)
                         continue
                     if not descriptor.supports(SourceCapability.FILM_METADATA):
                         raise ValueError(f"source {source_id!r} cannot provide film metadata")
@@ -457,18 +455,16 @@ class PluginManager:
         )
 
     def _check_poster_enabled(
-        self, descriptor: SourceDescriptor, source_id: str, hot: HotSettings, *, field: str, strict: bool
+        self, descriptor: SourceDescriptor, source_id: str, hot: HotSettings, *, field: str
     ) -> None:
-        """海报源引用的启用性校验 (P4 设计 §4.7, 与 face_detector/演员站点同构).
+        """海报源引用的启用性提示 (P4 设计 §4.7 字段链豁免).
 
-        已禁用在场的海报源: 用户显式写入 → ValueError (显式选择须先启用); 生命周期路径 →
-        warning 容忍, 运行期由工厂按禁用跳过 (来源不在 crawlers 中即不调度).
-        存在性沿用字段链引用的既有语义 (_descriptor_for_route), 不受 strict 参数约束.
+        禁用的海报源可留在路由与字段链上 (与影片源禁用语义一致): 仅记 warning, 不参与
+        ``strict_reference_checks`` 机制; 运行期由工厂按禁用跳过 (来源不在 crawlers 中即不调度).
+        存在性同样沿用字段链引用的既有语义 (``_descriptor_for_route``).
         """
         if not self._is_poster_only(descriptor) or hot.plugins.get(source_id, PluginConfig()).enabled:
             return
-        if strict:
-            raise ValueError(f"{field} references disabled poster source {source_id!r}")
         logger.warning(
             "poster source %s disabled in configuration", source_id, extra={"source": source_id, "field": field}
         )

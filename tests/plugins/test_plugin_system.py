@@ -1718,8 +1718,9 @@ def test_poster_source_route_content_type_mismatch() -> None:
         manager.validate_hot_settings(mismatch, require_available=False)
 
 
-def test_poster_source_disabled_reference_strict_vs_lifecycle(caplog: pytest.LogCaptureFixture) -> None:
-    """海报 id 引用已禁用插件: 显式写入 → ValueError; 生命周期路径 → warning 容忍."""
+def test_poster_source_disabled_reference_tolerated_with_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """禁用的海报源可留在路由与字段链 (设计 §4.7 字段链豁免, 与影片源禁用语义一致):
+    校验通过 (含显式写入口径), 仅记 warning; 运行期由工厂按禁用跳过."""
     manager = poster_manager()
     hot = HotSettings.model_validate(
         {
@@ -1730,11 +1731,12 @@ def test_poster_source_disabled_reference_strict_vs_lifecycle(caplog: pytest.Log
             "plugins": {"acme.poster": {"config": {}, "enabled": False}},
         }
     )
-    with pytest.raises(ValueError, match="disabled poster source") as excinfo:
-        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
-    assert not isinstance(excinfo.value, ValidationError)
+    # 显式写入口径 (strict_reference_checks=True) 与生命周期路径同此: 字段链引用不进 strict 机制.
+    manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    manager.validate_hot_settings(hot, require_available=False)
 
     with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
         manager.validate_hot_settings(hot, require_available=False)
     assert "disabled" in caplog.text
 
