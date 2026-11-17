@@ -9,6 +9,7 @@ from ..crawlers.site_roles import builtin_descriptors
 from ..db.models import TaskType
 from ..enums import ActorGender, MetadataField
 from ..media import materialize_images
+from ..media.crop import DetectorBuilder
 from ..observability import current
 from ..observability.models import SiteOutcomeKind
 from ..plugins.models import SourceDescriptor, SourceTrait
@@ -44,6 +45,7 @@ class ScrapeHandler(TaskHandler[ScrapePayload, ScrapeResult]):
         web_client: WebClient | None = None,
         translator: Translator | None = None,
         source_catalog: Sequence[SourceDescriptor] | None = None,
+        detector_builder: DetectorBuilder | None = None,
     ):
         super().__init__(payload_t=ScrapePayload, result_t=ScrapeResult)
         self._repo = repo
@@ -52,6 +54,8 @@ class ScrapeHandler(TaskHandler[ScrapePayload, ScrapeResult]):
         self._web_client = web_client
         self._resource_store = resource_store
         self._translator = translator
+        # face 检测后端的插件构建回调 (宿主侧注入, 随热重载换新); None 时插件 id 一律降级 right.
+        self._detector_builder = detector_builder
         # 调度事实只从来源目录读取: 内置来源的 descriptor 由 profile() 合成, 插件来源由插件声明.
         catalog = source_catalog if source_catalog is not None else builtin_descriptors()
         self._multi_language_sources = frozenset(d.id for d in catalog if SourceTrait.MULTI_LANGUAGE in d.traits)
@@ -165,6 +169,7 @@ class ScrapeHandler(TaskHandler[ScrapePayload, ScrapeResult]):
                     metadata_cfg=self._config.metadata,
                     extrafanart_urls=result.metadata.extrafanart_urls,
                     behind_scenes=[u for urls in result.metadata.behind_scenes.values() for u in urls],
+                    detector_builder=self._detector_builder,
                 )
                 poster_out = materialized.poster_urls
                 thumb_out = materialized.thumb_urls

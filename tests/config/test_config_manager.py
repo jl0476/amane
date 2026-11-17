@@ -18,6 +18,7 @@ from amane.config import (
     DownloadableResource,
     HotSettings,
     MediaServerConfig,
+    MetadataConfig,
     NamingConfig,
     NfoConfig,
     OrganizeCommonConfig,
@@ -940,3 +941,22 @@ class TestBskBackendAvailability:
 
         with pytest.raises(ValidationError, match="未找到 bsk CLI"):
             BrowserConfig(bsk_path=str(tmp_path / "absent"), backend=BrowserBackendName.BSK)
+
+
+# ---------------------------------------------------------------------------
+# 人脸检测后端选择 (P4 任务 2)
+# ---------------------------------------------------------------------------
+
+
+class TestMetadataFaceDetector:
+    def test_face_detector_default_yunet(self):
+        """face_detector 默认内置 yunet; 字面格式宽松 (点分段插件 id 放行), 非法字符在解析期拒绝."""
+        assert MetadataConfig().face_detector == "yunet"
+        assert HotSettings().metadata.face_detector == "yunet"
+
+        assert MetadataConfig(face_detector="acme.det").face_detector == "acme.det"
+        assert MetadataConfig(face_detector="acme.det-2_3").face_detector == "acme.det-2_3"
+
+        for bad in ("ACME.det", "has space", "lead/slash", ""):
+            with pytest.raises(ValidationError, match="face_detector"):
+                MetadataConfig(face_detector=bad)

@@ -1,5 +1,6 @@
 """Film source plugin API and runtime catalog tests."""
 
+import logging
 from pathlib import Path
 from typing import cast
 
@@ -14,6 +15,8 @@ from amane.enums import ActorGender
 from amane.plugin import (
     ExtensionDescriptor,
     ExtensionKind,
+    FaceDetectorExtension,
+    FaceDetectorProvider,
     FilmSourcePlugin,
     FilmSourceProvider,
     PlaybackPlugin,
@@ -979,3 +982,193 @@ class Plugin(FilmSourcePlugin, WatermarkStyleExtension):
     manager = PluginManager.discover(tmp_path)
     assert not manager.has_plugin("acme.undeclared")
     assert any("watermark_style" in failure.error for failure in manager.failures)
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 2: 人脸检测后端 (MetadataConfig.face_detector + 引用校验 + schema 注入)
+# ---------------------------------------------------------------------------
+
+
+def face_detector_plugin_source(plugin_id: str) -> str:
+    """生成仅 FACE_DETECTOR 扩展贡献的插件源码."""
+    return f"""
+from amane.plugin import ExtensionDescriptor, FaceDetectorExtension, FaceDetectorProvider
+
+
+class _Detector:
+    def setInputSize(self, size):
+        return None
+
+    def detect(self, image):
+        return 0, None
+
+
+class _Provider(FaceDetectorProvider):
+    def create(self):
+        return _Detector()
+
+
+class Plugin(FaceDetectorExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id={plugin_id!r},
+                version="0.1.0",
+                kind="face_detector",
+                summary="test face detector",
+            ),
+        )
+
+    def build_detector(self, context, config):
+        return _Provider()
+"""
+
+
+class _TrivialDetector:
+    def setInputSize(self, size: tuple[int, int]) -> None:
+        return None
+
+    def detect(self, image: object) -> tuple[int, object]:
+        return 0, None
+
+
+class _TrivialDetectorProvider(FaceDetectorProvider):
+    def __init__(self) -> None:
+        self.create_calls = 0
+
+    def create(self) -> _TrivialDetector:
+        self.create_calls += 1
+        return _TrivialDetector()
+
+
+class FakeFaceDetectorPlugin(FaceDetectorExtension):
+    """仅扩展贡献的插件替身: 声明 face_detector kind, build_detector 记录构建参数."""
+
+    def __init__(self) -> None:
+        self.provider = _TrivialDetectorProvider()
+
+    @classmethod
+    def extensions(cls) -> tuple[ExtensionDescriptor, ...]:
+        return (
+            ExtensionDescriptor(
+                id="acme.det",
+                version="0.1.0",
+                kind=ExtensionKind.FACE_DETECTOR.value,
+                summary="fake face detector",
+            ),
+        )
+
+    def build_detector(self, context: PluginContext, config: BaseModel) -> FaceDetectorProvider:
+        assert context.source_id == "acme.det"
+        assert context.data_dir.name == "acme.det"
+        return self.provider
+
+
+def face_detector_manager() -> PluginManager:
+    return PluginManager({"acme.det": FakeFaceDetectorPlugin()}, [])
+
+
+def face_detector_hot(**metadata: object) -> HotSettings:
+    return HotSettings.model_validate({"metadata": {"face_detector": "acme.det", **metadata}})
+
+
+def test_face_detector_unknown_rejected_on_write() -> None:
+    """显式写入引用未注册 id → ValueError (422 口径, 非 ValidationError)."""
+    manager = plugin_manager()
+    hot = HotSettings.model_validate({"metadata": {"face_detector": "acme.gone"}})
+    with pytest.raises(ValueError, match=r"acme\.gone") as excinfo:
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+
+def test_face_detector_disabled_rejected_on_write() -> None:
+    """显式写入引用已禁用插件 → ValueError (422 口径); 启用后 strict 校验通过."""
+    manager = face_detector_manager()
+    hot = HotSettings.model_validate(
+        {
+            "metadata": {"face_detector": "acme.det"},
+            "plugins": {"acme.det": {"config": {}, "enabled": False}},
+        }
+    )
+    with pytest.raises(ValueError, match=r"acme\.det") as excinfo:
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    enabled = HotSettings.model_validate(
+        {
+            "metadata": {"face_detector": "acme.det"},
+            "plugins": {"acme.det": {"config": {}, "enabled": True}},
+        }
+    )
+    manager.validate_hot_settings(enabled, require_available=False, strict_reference_checks=True)
+
+
+def test_face_detector_missing_tolerated_on_lifecycle(caplog: pytest.LogCaptureFixture) -> None:
+    """bootstrap/卸载路径引用失效 → warning 容忍, 不阻断 (未注册与已禁用同样容忍)."""
+    manager = face_detector_manager()
+    gone = HotSettings.model_validate({"metadata": {"face_detector": "acme.gone"}})
+    disabled = HotSettings.model_validate(
+        {
+            "metadata": {"face_detector": "acme.det"},
+            "plugins": {"acme.det": {"config": {}, "enabled": False}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(gone, require_available=False)
+        manager.validate_hot_settings(disabled, require_available=False)
+    assert "acme.gone" in caplog.text
+    assert "disabled" in caplog.text
+
+
+def test_face_detector_schema_enum_injected(tmp_path: Path) -> None:
+    """augment_config_schema 的 face_detector enum 含内置 yunet 与声明 FACE_DETECTOR 的插件 id."""
+    write_plugin(tmp_path, "acme.det", body=face_detector_plugin_source("acme.det"))
+    write_plugin(tmp_path, "acme.other", body=plugin_source("acme.other"))
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    defs = schema.get("$defs")
+    assert isinstance(defs, dict)
+    metadata = defs.get("MetadataConfig")
+    assert isinstance(metadata, dict)
+    properties = metadata.get("properties")
+    assert isinstance(properties, dict)
+    field = properties.get("face_detector")
+    assert isinstance(field, dict)
+    assert field.get("enum") == ["yunet", "acme.det"]
+
+    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema())
+    empty_defs = empty.get("$defs")
+    assert isinstance(empty_defs, dict)
+    empty_metadata = empty_defs.get("MetadataConfig")
+    assert isinstance(empty_metadata, dict)
+    empty_properties = empty_metadata.get("properties")
+    assert isinstance(empty_properties, dict)
+    empty_field = empty_properties.get("face_detector")
+    assert isinstance(empty_field, dict)
+    assert empty_field.get("enum") == ["yunet"]
+
+
+def test_crawler_factory_builds_face_detector(tmp_path: Path) -> None:
+    """工厂解析口: 插件实例经 build_detector 构建, 实例缓存复用; 禁用与未注册 id 返回 None."""
+    write_plugin(tmp_path, "acme.det", body=face_detector_plugin_source("acme.det"))
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.det": PluginConfig()},
+    )
+    builder = factory.face_detector_builder()
+    detector = builder("acme.det")
+    assert detector is not None
+    assert builder("acme.det") is detector  # 实例缓存: 同一实例复用
+    assert builder("acme.gone") is None
+
+    disabled = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.det": PluginConfig(enabled=False)},
+    )
+    assert disabled.face_detector_builder()("acme.det") is None

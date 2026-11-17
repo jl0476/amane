@@ -25,6 +25,7 @@ from ..crawlers.site_roles import (
 )
 from ..crawlers.sites.official import Manufacturer
 from ..enums import (
+    BUILTIN_FACE_DETECTOR,
     ApiType,
     BrowserBackendName,
     BrowserMode,
@@ -1004,6 +1005,13 @@ class MetadataConfig(BaseModel):
 
     crop_aspect: Literal["legacy", "emby", "full"] = "legacy"
     """海报产物宽高比: legacy 沿用 ``scraping.poster_ratio`` (含用户自定义值), emby=2/3, full=2.12/3."""
+
+    face_detector: str = Field(default=BUILTIN_FACE_DETECTOR, pattern=r"^[a-z0-9][a-z0-9._-]*$")
+    """人脸检测后端 id: 内置 ``"yunet"`` 或声明 FACE_DETECTOR 扩展的插件 id (裁剪派生键随 id 变化).
+
+    正则只约束字面格式; id 的存在性与启用性由插件注册表按调用路径分层校验
+    (显式写入 422, 生命周期容忍, 运行期失效降级, 见 plugins/manager.py::validate_hot_settings).
+    """
 
     thumb_download_strategy: Literal["priority", "quality"] = "priority"
     """缩略图候选获取: priority 沿用现状顺序优先, quality 全候选独占临时下载后择优."""

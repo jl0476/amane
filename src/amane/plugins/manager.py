@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from ..config.manager import HotSettings
 from ..crawlers.site_roles import FILM_METADATA_SITES, builtin_descriptors
+from ..enums import BUILTIN_FACE_DETECTOR
 from .api import (
     FilmSourcePlugin,
     FilmSourceProvider,
@@ -78,7 +79,12 @@ class PluginManager:
         self._plugins = plugins
         self._failures = failures
         self._origins = origins or {}
-        self._extensions = extensions or {}
+        # discover 显式传入已降级 (未知 kind 忽略) 的扩展表; 直接构造 (测试/精简组装) 从实例派生.
+        self._extensions = (
+            extensions
+            if extensions is not None
+            else {pid: _drop_unknown_extension_kinds(pid, plugin.extensions()) for pid, plugin in plugins.items()}
+        )
         self._descriptors = self._build_descriptors(plugins)
 
     @classmethod
@@ -217,6 +223,17 @@ class PluginManager:
         defs = out.get("$defs")
         if not isinstance(defs, dict):
             return out
+
+        # face_detector enum: 内置 yunet + 声明 FACE_DETECTOR 扩展的插件 id (启用过滤随管理面收口,
+        # 与 v1 路由 enum 未按启用过滤的先例一致).
+        metadata = defs.get("MetadataConfig")
+        if isinstance(metadata, dict):
+            properties = metadata.get("properties")
+            if isinstance(properties, dict):
+                field = properties.get("face_detector")
+                if isinstance(field, dict):
+                    field["enum"] = [BUILTIN_FACE_DETECTOR, *sorted(self.extension_ids(ExtensionKind.FACE_DETECTOR))]
+
         scraping = defs.get("ScrapingConfig")
         if not isinstance(scraping, dict):
             return out
@@ -240,12 +257,18 @@ class PluginManager:
             items["enum"] = source_ids
         return out
 
-    def validate_hot_settings(self, hot: HotSettings, *, require_available: bool = True) -> None:
+    def validate_hot_settings(
+        self, hot: HotSettings, *, require_available: bool = True, strict_reference_checks: bool = False
+    ) -> None:
         """Validate routes and plugin configs against the session source catalog.
 
         Disabled plugins may remain in routes; Factory skips them at scrape time.
         Missing namespaced third-party IDs are warnings when ``require_available`` is false.
+        ``strict_reference_checks`` 只约束新增引用 (face_detector 等): 用户显式写入路径传 True
+        (引用不存在或已禁用 → ValueError → 422); 生命周期路径缺省 False (warning 容忍);
+        运行期失效按各扩展点降级契约回退.
         """
+        self._validate_face_detector_reference(hot, strict=strict_reference_checks)
         known = {descriptor.id: descriptor for descriptor in self.descriptors()}
         for content_type, route in hot.scraping.content_routes.items():
             field = f"scraping.content_routes.{content_type}"
@@ -286,6 +309,25 @@ class PluginManager:
                 continue
             if config.enabled:
                 self.validate_plugin_config(plugin_id, config)
+
+    def _validate_face_detector_reference(self, hot: HotSettings, *, strict: bool) -> None:
+        """face_detector 引用校验 (P4 设计 §4.7): 只看 ``metadata.face_detector``, 内置 yunet 恒合法.
+
+        插件未注册 (或未声明 FACE_DETECTOR 扩展) / 已禁用: strict (用户显式写入) → ValueError;
+        生命周期路径 → warning 容忍, 运行期由 crop 层降级契约回退 RIGHT.
+        """
+        detector_id = hot.metadata.face_detector
+        if detector_id == BUILTIN_FACE_DETECTOR:
+            return
+        if detector_id not in self.extension_ids(ExtensionKind.FACE_DETECTOR):
+            if strict:
+                raise ValueError(f"face_detector references unavailable face detector {detector_id!r}")
+            logger.warning("face detector %s unavailable in configuration", detector_id)
+            return
+        if not hot.plugins.get(detector_id, PluginConfig()).enabled:
+            if strict:
+                raise ValueError(f"face_detector references disabled face detector {detector_id!r}")
+            logger.warning("face detector %s disabled in configuration", detector_id)
 
     @staticmethod
     def _descriptor_for_route(

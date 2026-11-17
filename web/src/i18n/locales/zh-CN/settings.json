@@ -1188,6 +1188,10 @@
           "full": "Full (2.12:3)"
         }
       },
+      "face_detector": {
+        "label": "人脸检测后端",
+        "description": "yunet 为内置 YuNet; 其余取值为已启用的 FACE_DETECTOR 插件; 更换检测器后旧 face 产物由清理任务回收"
+      },
       "thumb_download_strategy": {
         "label": "缩略图下载策略",
         "description": "priority 按顺序取首个达标候选; quality 下载全部候选后择优; 只作用于封面与海报",

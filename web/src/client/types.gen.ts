@@ -2820,6 +2820,10 @@ export type MetadataConfig = {
      */
     crop_aspect?: 'legacy' | 'emby' | 'full';
     /**
+     * Face Detector
+     */
+    face_detector?: string;
+    /**
      * Thumb Download Strategy
      */
     thumb_download_strategy?: 'priority' | 'quality';
@@ -5484,6 +5488,10 @@ export type SourceDescriptor = {
      * Rate Limit
      */
     rate_limit?: number | null;
+    /**
+     * Genders
+     */
+    genders?: Array<ActorGender> | null;
 };
 
 /**

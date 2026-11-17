@@ -13,7 +13,7 @@ from ..config import DownloadableResource
 from ..enums import CropStrategy
 from ..parsing import ContentType
 from ..sr import get_preset_meta, run_SR
-from .crop import CropPlan, acquire_face_crop, format_crop_args, resolve_crop_plan
+from .crop import CropPlan, DetectorBuilder, acquire_face_crop, format_crop_args, resolve_crop_plan
 from .images import (
     CropRotation,
     crop_box,
@@ -112,6 +112,7 @@ async def materialize_images(
     metadata_cfg: MetadataConfig,
     extrafanart_urls: dict[str, list[str]] | None = None,
     behind_scenes: list[str] | None = None,
+    detector_builder: DetectorBuilder | None = None,
 ) -> MaterializedImages:
     """仅下载集合内的类型; 未选中的保留聚合 URL.
 
@@ -120,7 +121,8 @@ async def materialize_images(
     幕后图 (规格 §3.5): 全局开关 ``metadata_cfg.extra_fanarts_behind_scenes`` 开启时并入 extrafanart
     物化集合; 关闭时仅持久化 URL, 整理期按库开关现场获取.
     海报裁切按 ``metadata_cfg`` 的策略矩阵解析 (`media/crop.py::resolve_crop_plan`);
-    ``executed=NONE`` 表示候选原样入选, 不执行像素裁剪.
+    ``executed=NONE`` 表示候选原样入选, 不执行像素裁剪. face 检测后端取 ``metadata_cfg.face_detector``
+    (内置 yunet 或插件 id), 插件实例经 ``detector_builder`` 构建; 引用失效按降级契约回退 right.
     thumb / poster 候选获取按 ``metadata_cfg.thumb_download_strategy`` 分派 (R2 PLAN-09):
     quality 先全候选独占临时择优, 胜者才是后续裁剪判定与像素执行的输入; 落库的 poster / thumb
     列表首项为胜者, 其余成功候选保持原相对顺序, 否则展示与后续读取仍取到低清候选.
@@ -218,6 +220,8 @@ async def materialize_images(
                     plan=plan,
                     aspect=metadata_cfg.crop_aspect,
                     jpeg_quality=config.scraping.jpeg_quality,
+                    detector_id=metadata_cfg.face_detector,
+                    detector_builder=detector_builder,
                 )
             else:
                 ratio = plan.ratio

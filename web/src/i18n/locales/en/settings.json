@@ -1188,6 +1188,10 @@
           "full": "Full (2.12:3)"
         }
       },
+      "face_detector": {
+        "label": "Face detector backend",
+        "description": "yunet is the built-in YuNet; other values come from enabled FACE_DETECTOR plugins; switching detectors retires old face products via cleanup"
+      },
       "thumb_download_strategy": {
         "label": "Thumb download strategy",
         "description": "priority takes the first adequate candidate in order; quality downloads all candidates and picks the best; applies to cover and poster only",

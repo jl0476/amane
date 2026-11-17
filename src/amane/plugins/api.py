@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
 from urllib.parse import urljoin
 
 import numpy as np
@@ -21,6 +21,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from ..enums import LinkMode, MoveMode
+from ..media.crop import FaceDetector as FaceDetector
 from ..net.connectivity import ConnectivityOutcome
 from ..net.errors import FailureReason, SourceError
 from ..parsing.file_info import ContentType, Mosaic
@@ -447,19 +448,8 @@ class PosterSourcePlugin(_ConfiguredPlugin):
 # ---------------------------------------------------------------------------
 
 
-class FaceDetector(Protocol):
-    """人脸检测器表面 (v1 ``media/crop.py::_FaceDetector`` 提升公开).
-
-    实现对象可由 ``cv2.FaceDetectorYN.create`` 或插件产出; 静态类型不依赖 cv2.
-    实例持有可变状态, 宿主按 detector id 互斥 (取实例 + 设定输入尺寸 + 检测
-    整体在临界区内).
-    """
-
-    def setInputSize(self, size: tuple[int, int]) -> None: ...
-
-    def detect(self, image: np.ndarray) -> tuple[int, np.ndarray | None]: ...
-
-
+#: ``FaceDetector`` Protocol 的权威定义在 ``media/crop.py`` (中立层, media 不反向依赖 plugins);
+#: 此处 re-export 供 SDK 面 (``amane.plugin``) 分发.
 #: ``detect`` 的返回: (检出数, (N, 5) 数组 [x, y, w, h, score]) 或 ``None``.
 type FaceDetection = tuple[int, "np.ndarray | None"]
 

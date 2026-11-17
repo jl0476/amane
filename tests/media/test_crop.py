@@ -22,8 +22,12 @@ from amane.enums import CropStrategy
 from amane.media import crop as crop_mod
 from amane.media import derived_locator, optional_cv2
 from amane.media.crop import (
+    CropAspect,
     CropPlan,
+    DetectorBuilder,
+    FaceDetector,
     acquire_face_crop,
+    format_crop_args,
     pick_face_box,
     resolve_crop_plan,
     resolve_face_execution,
@@ -61,6 +65,9 @@ async def _acquire_face(
     thumb_path: Path,
     src_url: str,
     plan: CropPlan | None = None,
+    *,
+    detector_id: str = "yunet",
+    detector_builder: DetectorBuilder | None = None,
 ) -> Any:
     return await acquire_face_crop(
         store,
@@ -69,6 +76,8 @@ async def _acquire_face(
         plan=plan if plan is not None else _face_plan(),
         aspect="legacy",
         jpeg_quality=95,
+        detector_id=detector_id,
+        detector_builder=detector_builder,
     )
 
 
@@ -364,8 +373,8 @@ async def test_face_detection_before_key_construction(
         # 态 1: face 检出 → face 键.
         face_res = await _acquire_face(resource_store, thumb, src_url, plan)
         assert face_res is not None
-        assert face_res.meta == {"op": "crop", "src": src_url, "args": "face:legacy:0.7000"}
-        assert face_res.url == derived_locator(src_url, "crop", "face:legacy:0.7000")
+        assert face_res.meta == {"op": "crop", "src": src_url, "args": "face:yunet:legacy:0.7000"}
+        assert face_res.url == derived_locator(src_url, "crop", "face:yunet:legacy:0.7000")
         assert _degrade_warnings(logs) == []
 
         # 态 2: 无人脸 → right 键 (预期回退, 无 warning).
@@ -374,7 +383,7 @@ async def test_face_detection_before_key_construction(
         assert res.meta == {"op": "crop", "src": plain_url, "args": "right:legacy:0.7000"}
         assert res.url == derived_locator(plain_url, "crop", "right:legacy:0.7000")
         assert _degrade_warnings(logs) == []
-    face_key_of_plain = derived_locator(plain_url, "crop", "face:legacy:0.7000")
+    face_key_of_plain = derived_locator(plain_url, "crop", "face:yunet:legacy:0.7000")
     assert await resource_store.get_by_url(face_key_of_plain) is None
 
     # 态 3: 运行期检测异常 → right 键 + warning (每任务一次标记重置后重新计数).
@@ -396,7 +405,7 @@ async def test_face_detection_before_key_construction(
         assert len(_degrade_warnings(logs)) == 1
     assert plan.executed is CropStrategy.FACE
     # face 键未被降级产物覆盖: 态 1 的 face 产物字节仍在.
-    face_record = await resource_store.get_by_url(derived_locator(src_url, "crop", "face:legacy:0.7000"))
+    face_record = await resource_store.get_by_url(derived_locator(src_url, "crop", "face:yunet:legacy:0.7000"))
     assert face_record is not None
     assert face_record.content_hash == face_res.content_hash
 
@@ -423,7 +432,7 @@ async def test_face_crop_aligns_face_window(resource_store: Any, tmp_path: Path)
             url = f"https://img.example.com/cases/{i}.jpg"
             res = await _acquire_face(resource_store, thumb, url, plan)
             assert res is not None, desc
-            assert res.meta is not None and res.meta["args"] == "face:legacy:0.7000", desc
+            assert res.meta is not None and res.meta["args"] == "face:yunet:legacy:0.7000", desc
 
             width, height = Image.open(thumb).size
             expected = _expected_window(_oracle_faces(thumb), (width, height), plan.ratio)
@@ -464,7 +473,7 @@ async def test_multi_face_largest_area_leftmost_tie(resource_store: Any, tmp_pat
     with capture_logs() as logs:
         res = await _acquire_face(resource_store, canvas_path, "https://img.example.com/covers/multi.jpg", plan)
         assert res is not None
-        assert res.meta is not None and res.meta["args"] == "face:legacy:0.7000"
+        assert res.meta is not None and res.meta["args"] == "face:yunet:legacy:0.7000"
         assert _degrade_warnings(logs) == []
 
     boxes = _oracle_faces(canvas_path)
@@ -499,7 +508,7 @@ async def test_backend_unavailable_probe_degrades_right(
 
     monkeypatch.setattr(crop_mod, "crop_poster", counting_crop_poster)
     real_cv2 = optional_cv2.cv2
-    face_key_a = derived_locator(url_a, "crop", "face:legacy:0.7000")
+    face_key_a = derived_locator(url_a, "crop", "face:yunet:legacy:0.7000")
 
     # 态 A: cv2 未安装.
     _reset_face_warn()
@@ -537,7 +546,7 @@ async def test_backend_unavailable_probe_degrades_right(
         crop_mod._load_detector.cache_clear()
     assert (
         await resource_store.get_by_url(
-            derived_locator("https://img.example.com/covers/degrade-b.jpg", "crop", "face:legacy:0.7000")
+            derived_locator("https://img.example.com/covers/degrade-b.jpg", "crop", "face:yunet:legacy:0.7000")
         )
         is None
     )
@@ -578,7 +587,7 @@ async def test_runtime_detection_exception_degrades_right_key(
         assert again is not None and again.url == res.url
         assert len(producer_calls) == 1
         assert len(_degrade_warnings(logs)) == 1
-    assert await resource_store.get_by_url(derived_locator(url, "crop", "face:legacy:0.7000")) is None
+    assert await resource_store.get_by_url(derived_locator(url, "crop", "face:yunet:legacy:0.7000")) is None
 
 
 # ---------------------------------------------------------------- 源快照一致性 (IMPL-07)
@@ -624,7 +633,9 @@ async def test_face_crop_uses_single_source_snapshot(resource_store: Any, tmp_pa
     # 检测后把源换新: 检测读到 A, 盘上此后是 B.
     real_detect = crop_mod._detect_faces
 
-    def detect_then_swap(path: Path) -> tuple[tuple[int, int], list[tuple[int, int, int, int]]]:
+    def detect_then_swap(
+        path: Path, *_args: object, **_kwargs: object
+    ) -> tuple[tuple[int, int], list[tuple[int, int, int, int]]]:
         result = real_detect(path)
         shutil.copyfile(source_b, source_a)  # 源换新
         return result
@@ -689,7 +700,7 @@ async def test_face_crop_snapshot_copy_failure_yields_no_product(
     assert res is None
 
     # 库里不得有该派生记录, 盘上不得有错配产物.
-    locator = derived_locator(src_url, "crop", "face:legacy:0.7000")
+    locator = derived_locator(src_url, "crop", "face:yunet:legacy:0.7000")
     assert await resource_store.get_by_url(locator) is None
     assert await resource_store.get_by_url(derived_locator(src_url, "crop", "right:legacy:0.7000")) is None
 
@@ -734,7 +745,7 @@ async def test_face_crop_snapshot_copy_failure_keeps_existing_product(
     assert second is None  # 本轮无新产物
 
     # 库里旧记录仍在, 字节与源版本标记未被改写.
-    locator = derived_locator(src_url, "crop", "face:legacy:0.7000")
+    locator = derived_locator(src_url, "crop", "face:yunet:legacy:0.7000")
     record = await resource_store.get_by_url(locator)
     assert record is not None
     assert record.content_hash == first_hash
@@ -824,3 +835,174 @@ def test_concurrent_cold_start_creates_single_detector(tmp_path: Path, monkeypat
 
     assert all(error is None for _, _, error in outcomes), "并发冷启动不得出现检测异常"
     assert len(created) == 1, f"并发冷启动应只创建一个实例, 实际 {len(created)} 个"
+
+
+# ---------------------------------------------------------------- 检测后端选择 (P4 任务 2)
+
+_PLUGIN_DETECTOR_ID = "acme.det"
+
+
+class _StaticBoxDetector:
+    """插件检测器替代实现: 恒返回固定伪人脸框, 记录 setInputSize 调用."""
+
+    def __init__(self) -> None:
+        self.sizes: list[tuple[int, int]] = []
+
+    def setInputSize(self, size: tuple[int, int]) -> None:
+        self.sizes.append(size)
+
+    def detect(self, image: np.ndarray) -> tuple[int, np.ndarray | None]:
+        height, width = image.shape[:2]
+        box = (width // 4, height // 4, width // 2, height // 2)
+        return 1, np.array([[box[0], box[1], box[2], box[3], 0.99]], dtype=np.float32)
+
+
+def _static_detector_builder(detector: FaceDetector | None) -> DetectorBuilder:
+    """插件检测器构建回调替代: 只服务插件 id, 其余 id 视为未注册."""
+
+    def build(detector_id: str) -> FaceDetector | None:
+        if detector_id == _PLUGIN_DETECTOR_ID:
+            return detector
+        return None
+
+    return build
+
+
+def test_face_args_encode_detector() -> None:
+    """派生键编码检测器 id: face 键为 ``face:<detector>:<aspect>:<ratio>`` 形态, right/none 键无 detector 段."""
+    assert format_crop_args(CropStrategy.FACE, "legacy", _RATIO) == "face:yunet:legacy:0.7000"
+    cases: list[tuple[CropStrategy, CropAspect, float, str, str]] = [
+        (CropStrategy.FACE, "legacy", _RATIO, _PLUGIN_DETECTOR_ID, f"face:{_PLUGIN_DETECTOR_ID}:legacy:0.7000"),
+        (CropStrategy.FACE, "emby", 2 / 3, _PLUGIN_DETECTOR_ID, f"face:{_PLUGIN_DETECTOR_ID}:emby:0.6667"),
+        (CropStrategy.RIGHT, "legacy", _RATIO, _PLUGIN_DETECTOR_ID, "right:legacy:0.7000"),
+        (CropStrategy.NONE, "legacy", _RATIO, _PLUGIN_DETECTOR_ID, "none:legacy:0.7000"),
+    ]
+    for executed, aspect, ratio, detector_id, expected in cases:
+        assert format_crop_args(executed, aspect, ratio, detector_id=detector_id) == expected
+
+
+@pytest.mark.asyncio
+async def test_face_derived_key_changes_with_detector(resource_store: Any, tmp_path: Path) -> None:
+    """换检测器 id → 派生键不同: 旧键产物不再命中, 键各自由对应后端的键构造产出."""
+    thumb = tmp_path / "thumb_det.jpg"
+    shutil.copyfile(_FACE_FIXTURE, thumb)
+    url = "https://img.example.com/covers/det.jpg"
+    plan = _face_plan()
+
+    _reset_face_warn()
+    yunet_res = await _acquire_face(resource_store, thumb, url, plan)
+    assert yunet_res is not None
+    assert yunet_res.meta is not None and yunet_res.meta["args"] == "face:yunet:legacy:0.7000"
+
+    plugin_res = await _acquire_face(
+        resource_store,
+        thumb,
+        url,
+        plan,
+        detector_id=_PLUGIN_DETECTOR_ID,
+        detector_builder=_static_detector_builder(_StaticBoxDetector()),
+    )
+    assert plugin_res is not None
+    assert plugin_res.meta is not None and plugin_res.meta["args"] == f"face:{_PLUGIN_DETECTOR_ID}:legacy:0.7000"
+    assert yunet_res.url != plugin_res.url
+    # 两个键各自落库, 互不命中.
+    assert await resource_store.get_by_url(yunet_res.url) is not None
+    assert await resource_store.get_by_url(plugin_res.url) is not None
+
+
+@pytest.mark.asyncio
+async def test_plugin_detector_used_when_selected(resource_store: Any, tmp_path: Path) -> None:
+    """选择插件后端 → 检测走插件实例: 输入尺寸传给插件实例, 裁剪窗按插件框而非内置检测框."""
+    thumb = tmp_path / "thumb_plugin_det.jpg"
+    shutil.copyfile(_FACE_FIXTURE, thumb)
+    detector = _StaticBoxDetector()
+    plan = _face_plan()
+
+    _reset_face_warn()
+    with capture_logs() as logs:
+        res = await _acquire_face(
+            resource_store,
+            thumb,
+            "https://img.example.com/covers/plugin-det.jpg",
+            plan,
+            detector_id=_PLUGIN_DETECTOR_ID,
+            detector_builder=_static_detector_builder(detector),
+        )
+        assert res is not None
+        assert res.meta is not None and res.meta["args"] == f"face:{_PLUGIN_DETECTOR_ID}:legacy:0.7000"
+        assert detector.sizes == [(512, 512)], "插件实例必须收到输入尺寸"
+        expected = _expected_window([(128, 128, 256, 256)], (512, 512), plan.ratio)
+        _assert_same_window(resource_store.full_path(res), thumb, expected)
+        assert _degrade_warnings(logs) == []
+
+
+@pytest.mark.parametrize(("case"), ["build_raises", "build_none", "detect_raises"])
+@pytest.mark.asyncio
+async def test_plugin_detector_failure_degrades_right(
+    resource_store: Any, tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """插件构建失败 / 构建返回空 / 检测异常 → right 键 + 单次告警, 告警 reason 含 detector id."""
+    thumb = tmp_path / f"thumb_plugin_fail_{case}.jpg"
+    shutil.copyfile(_FACE_FIXTURE, thumb)
+    url = f"https://img.example.com/covers/plugin-fail-{case}.jpg"
+
+    if case == "build_raises":
+
+        def build(detector_id: str) -> FaceDetector | None:
+            raise RuntimeError("plugin build exploded")
+
+        builder: DetectorBuilder = build
+    elif case == "build_none":
+        builder = _static_detector_builder(None)
+    else:
+        builder = _static_detector_builder(_ExplodingDetector())
+
+    _reset_face_warn()
+    with capture_logs() as logs:
+        res = await _acquire_face(
+            resource_store,
+            thumb,
+            url,
+            _face_plan(),
+            detector_id=_PLUGIN_DETECTOR_ID,
+            detector_builder=builder,
+        )
+        assert res is not None
+        assert res.meta == {"op": "crop", "src": url, "args": "right:legacy:0.7000"}
+        warnings = _degrade_warnings(logs)
+        assert len(warnings) == 1
+        assert _PLUGIN_DETECTOR_ID in str(warnings[0].get("reason"))
+
+    # face 键不得落降级产物.
+    assert (
+        await resource_store.get_by_url(derived_locator(url, "crop", f"face:{_PLUGIN_DETECTOR_ID}:legacy:0.7000"))
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_face_detector_missing_degrades_right(resource_store: Any, tmp_path: Path) -> None:
+    """运行期引用失效 (id 无对应实例) → right 键 + 单次告警, reason 含 detector id."""
+    thumb = tmp_path / "thumb_det_gone.jpg"
+    shutil.copyfile(_FACE_FIXTURE, thumb)
+    url = "https://img.example.com/covers/det-gone.jpg"
+
+    _reset_face_warn()
+    with capture_logs() as logs:
+        res = await _acquire_face(resource_store, thumb, url, _face_plan(), detector_id="acme.gone")
+        assert res is not None
+        assert res.meta == {"op": "crop", "src": url, "args": "right:legacy:0.7000"}
+        warnings = _degrade_warnings(logs)
+        assert len(warnings) == 1
+        assert "acme.gone" in str(warnings[0].get("reason"))
+    assert await resource_store.get_by_url(derived_locator(url, "crop", "face:yunet:legacy:0.7000")) is None
+
+
+def test_right_keys_unchanged() -> None:
+    """right/none 键不带 detector 段, 不受检测器选择影响 (降级产物落 right 键由失败用例断言)."""
+    assert format_crop_args(CropStrategy.RIGHT, "legacy", _RATIO) == "right:legacy:0.7000"
+    assert format_crop_args(CropStrategy.RIGHT, "legacy", _RATIO, detector_id=_PLUGIN_DETECTOR_ID) == (
+        "right:legacy:0.7000"
+    )
+    assert format_crop_args(CropStrategy.NONE, "emby", 2 / 3, detector_id=_PLUGIN_DETECTOR_ID) == "none:emby:0.6667"
+    assert format_crop_args(CropStrategy.NONE, "legacy", _RATIO) == "none:legacy:0.7000"

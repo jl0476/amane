@@ -27,6 +27,7 @@ from ..media.candidates import is_user_product, rebuild_poster_candidates
 from ..media.crop import (
     CropAspect,
     CropPlan,
+    DetectorBuilder,
     acquire_face_crop,
     crop_face_window,
     format_crop_args,
@@ -184,13 +185,15 @@ async def execute_file_operations(
     overwrite_image: bool = True,
     repo: Repository | None = None,
     task_id: int | None = None,
+    detector_builder: DetectorBuilder | None = None,
 ) -> FileOperationsResult:
     """``file_info`` 由渲染路径的那一次 ``parse_file_info`` 产出, 必须带上 ``has_external_subtitle``.
 
     未带库列时函数不报错, 直接少打中字角标 — 调用方负责构造.
     ``naming`` 非 None 时模板类字段 (strm 正文 / 链接模式 / 字幕扩展名 / 剧照文件名) 取自生效配置,
     不回读库行 (规格 3.1.3). ``metadata_cfg`` 是任务入口解析的库级生效 MetadataConfig, 驱动整理期
-    海报重选 (规格 §3.6); None 时本轮不重选, poster 走现状物化图复制路径.
+    海报重选 (规格 §3.6); None 时本轮不重选, poster 走现状物化图复制路径. face 检测后端取生效
+    ``metadata_cfg.face_detector``, 插件实例经 ``detector_builder`` 构建 (None 时插件 id 一律降级).
     ``watermark_cfg`` 是任务入口解析的库级生效 WatermarkConfig, 驱动水印分派 (规格 §3.4);
     None 时回全局 ``config.watermark``. ``data_dir`` 是水印查找链的 data_dir 根 (章图第 2/3 级),
     与 ``watermark_cfg.custom_folder`` 双来源 (media/images.py::apply_cover_watermarks).
@@ -265,6 +268,7 @@ async def execute_file_operations(
             metadata_cfg=metadata_cfg,
             content_type=metadata.content_type,
             kinds=kinds,
+            detector_builder=detector_builder,
         )
         skipped_images = await _download_images_via_store(
             metadata,
@@ -282,6 +286,7 @@ async def execute_file_operations(
             metadata_cfg=metadata_cfg,
             watermark_cfg=watermark_cfg,
             prepared_poster=prepared_poster,
+            detector_builder=detector_builder,
         )
 
     if overwrite_result is not None:
@@ -399,13 +404,14 @@ async def apply_file_operations(
     overwrite_image: bool = True,
     task_id: int | None = None,
     rules: ParseRuleSet | None = None,
+    detector_builder: DetectorBuilder | None = None,
 ) -> FileOperationsResult | None:
     """缺少 media_file_id 或对应记录时返回 None (跳过, 不视为失败).
     Library 由 MediaFile.library_id 派生.
 
     ``naming`` / ``nfo_options`` / ``metadata_cfg`` / ``watermark_cfg`` / 覆写开关是任务入口解析好的
     生效配置, 原样下传, 不在此回读库行. ``data_dir`` 是水印查找链的 data_dir 根 (应用数据目录).
-    ``rules`` 是该库的识别词集 (调用方注入).
+    ``rules`` 是该库的识别词集 (调用方注入). ``detector_builder`` 是 face 检测后端的插件构建回调.
     """
     if media_file_id is None:
         return None
@@ -455,6 +461,7 @@ async def apply_file_operations(
         overwrite_image=overwrite_image,
         repo=repo,
         task_id=task_id,
+        detector_builder=detector_builder,
     )
 
 
@@ -636,6 +643,7 @@ def _place_library_images(
     data_dir: Path | None = None,
     watermark_cfg: WatermarkConfig | None = None,
     overwrite_image: bool = True,
+    detector_builder: DetectorBuilder | None = None,
 ) -> int:
     """复制封面 / 海报 / 预告片 / extrafanart 到库路径, 返回因目标已有产物而跳过的张数.
 
@@ -688,7 +696,9 @@ def _place_library_images(
                 paths.poster.parent.mkdir(parents=True, exist_ok=True)
                 face_box: tuple[int, int, int, int] | None = None
                 if plan.executed is CropStrategy.FACE:
-                    face_box = resolve_face_execution(plan, paths.thumb).box
+                    face_box = resolve_face_execution(
+                        plan, paths.thumb, detector_id=crop_cfg.face_detector, detector_builder=detector_builder
+                    ).box
                 if face_box is not None:
                     crop_face_window(paths.thumb, paths.poster, face_box, jpeg_quality=config.scraping.jpeg_quality)
                 else:
@@ -764,6 +774,7 @@ async def _prepare_poster_product(
     metadata_cfg: MetadataConfig | None,
     content_type: ContentType,
     kinds: set[DownloadableResource],
+    detector_builder: DetectorBuilder | None = None,
 ) -> PreparedPoster | None:
     """整理期海报重选协调 (规格 §3.6, 决策 12/18): 候选重建 → 策略解析 → 产物执行.
 
@@ -869,6 +880,8 @@ async def _prepare_poster_product(
         plan=plan,
         aspect=crop_cfg.crop_aspect,
         jpeg_quality=scraping.jpeg_quality,
+        detector_id=crop_cfg.face_detector,
+        detector_builder=detector_builder,
     )
     if derived is None:
         logger.warning("poster crop product failed", number=metadata.number, executed=plan.executed.value)
@@ -885,15 +898,25 @@ async def _acquire_crop_product(
     plan: CropPlan,
     aspect: CropAspect,
     jpeg_quality: int,
+    detector_id: str,
+    detector_builder: DetectorBuilder | None = None,
 ) -> Path | None:
     """right / face 的派生产物获取, 派生键含实际执行策略与比例 (决策 15).
 
     face 走检测先于键构造流程 (:func:`amane.media.crop.acquire_face_crop`): 探针与检测先于派生键
-    构造, 按检测结果固化 executed, 无人脸或后端不可用降级 right 落 right 键; right 直接按 plan 裁剪.
+    构造, 按检测结果固化 executed, 无人脸或检测器不可用降级 right 落 right 键; face 键携带检测器 id.
+    right 直接按 plan 裁剪.
     """
     if plan.executed is CropStrategy.FACE:
         derived = await acquire_face_crop(
-            store, thumb_src, thumb_local, plan=plan, aspect=aspect, jpeg_quality=jpeg_quality
+            store,
+            thumb_src,
+            thumb_local,
+            plan=plan,
+            aspect=aspect,
+            jpeg_quality=jpeg_quality,
+            detector_id=detector_id,
+            detector_builder=detector_builder,
         )
     else:
         args = format_crop_args(plan.executed, aspect, plan.ratio)
@@ -950,6 +973,7 @@ async def _download_images_via_store(
     metadata_cfg: MetadataConfig | None = None,
     watermark_cfg: WatermarkConfig | None = None,
     prepared_poster: PreparedPoster | None = None,
+    detector_builder: DetectorBuilder | None = None,
 ) -> int:
     """优先用 Resource 已有文件; 缺失则现场 acquire. 返回因目标已有图片而跳过的张数.
 
@@ -1031,6 +1055,7 @@ async def _download_images_via_store(
         data_dir=data_dir,
         watermark_cfg=watermark_cfg,
         overwrite_image=overwrite_image,
+        detector_builder=detector_builder,
     )
 
 
@@ -1056,6 +1081,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         *,
         library_locks: LibraryTaskLocks | None = None,
         parse_rules: ParseRuleProvider | None = None,
+        detector_builder: DetectorBuilder | None = None,
     ):
         super().__init__(payload_t=OrganizePayload, result_t=OrganizeResult)
         self._repo = repo
@@ -1066,6 +1092,8 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         self._data_dir = data_dir
         self._library_locks = library_locks if library_locks is not None else LibraryTaskLocks()
         self._parse_rules = parse_rules
+        # face 检测后端的插件构建回调 (宿主侧注入, 随热重载换新); None 时插件 id 一律降级 right.
+        self._detector_builder = detector_builder
 
     async def _load_scope(self, payload: OrganizePayload, library: Library) -> list[MediaFile]:
         assert library.id is not None
@@ -1209,6 +1237,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                     overwrite_image=effective.common.overwrite_image,
                     task_id=task_id,
                     rules=rules,
+                    detector_builder=self._detector_builder,
                 )
                 if fop_result is None:
                     skipped += 1

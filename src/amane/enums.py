@@ -199,3 +199,8 @@ class CropStrategy(StrEnum):
 
     FACE = "face"
     """人脸对齐裁剪; 检出失败回退 right."""
+
+
+# 内置人脸检测后端 id. 定义于 enums 中立层: config 默认值、media 解析口与 plugins 校验/注入三侧均需
+# 引用, enums 不依赖任何一侧 (避免包初始化循环).
+BUILTIN_FACE_DETECTOR: str = "yunet"

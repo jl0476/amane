@@ -215,7 +215,7 @@ def _expected_face_window(thumb: Path, ratio: float) -> tuple[int, int, int, int
 @pytest.mark.asyncio(loop_scope="function")
 @pytest.mark.parametrize(
     ("thumb_case", "expected_args"),
-    [("face", "face:legacy:0.7000"), ("plain", "right:legacy:0.7000")],
+    [("face", "face:yunet:legacy:0.7000"), ("plain", "right:legacy:0.7000")],
     ids=["face_detected", "no_face_degrades_to_right"],
 )
 async def test_face_strategy_scrape_materializes_face_product(

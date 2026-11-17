@@ -3659,6 +3659,7 @@ export const HotSettingsSchema = {
                     uncensored: 'right'
                 },
                 crop_aspect: 'legacy',
+                face_detector: 'yunet',
                 thumb_download_strategy: 'priority',
                 extra_fanarts_behind_scenes: false
             }
@@ -5686,6 +5687,12 @@ export const MetadataConfigSchema = {
             ],
             title: 'Crop Aspect',
             default: 'legacy'
+        },
+        face_detector: {
+            type: 'string',
+            pattern: '^[a-z0-9][a-z0-9._-]*$',
+            title: 'Face Detector',
+            default: 'yunet'
         },
         thumb_download_strategy: {
             type: 'string',
@@ -10193,7 +10200,7 @@ export const SourceDescriptorSchema = {
         api_version: {
             type: 'string',
             title: 'Api Version',
-            default: '1'
+            default: '2'
         },
         capabilities: {
             items: {
@@ -10262,6 +10269,21 @@ export const SourceDescriptorSchema = {
                 }
             ],
             title: 'Rate Limit'
+        },
+        genders: {
+            anyOf: [
+                {
+                    items: {
+                        $ref: '#/components/schemas/ActorGender'
+                    },
+                    type: 'array',
+                    uniqueItems: true
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Genders'
         }
     },
     additionalProperties: false,

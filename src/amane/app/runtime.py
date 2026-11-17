@@ -602,6 +602,8 @@ def build_handlers(
     # 不在面板读取的存放里, 删除任务只会得到「清单不存在」.
     if inventory_store is None:
         inventory_store = InventoryStore()
+    # face 检测后端的插件构建回调: 挂在工厂上 (实例缓存随工厂重建), 两个图片入口共用.
+    detector_builder = factory.face_detector_builder()
     handlers: dict[TaskType, TaskHandler[Any, Any]] = {
         TaskType.REFRESH: RefreshHandler(repo, hot.watcher.media_extensions, inventory_store, parse_rules=parse_rules),
         TaskType.SCRAPE: ScrapeHandler(
@@ -612,6 +614,7 @@ def build_handlers(
             web_client,
             translator,
             plugin_manager.descriptors() if plugin_manager is not None else None,
+            detector_builder,
         ),
         TaskType.ACTOR_SCRAPE: ActorScrapeHandler(repo, factory, resource_store, hot, web_client),
         TaskType.ACTOR_PUSH: ActorPushHandler(repo, resource_store, hot),
@@ -624,6 +627,7 @@ def build_handlers(
             data_dir=state_dir,
             library_locks=library_locks,
             parse_rules=parse_rules,
+            detector_builder=detector_builder,
         ),
         TaskType.SCAN_INVALID: ScanInvalidHandler(repo, hot, inventory_store),
         TaskType.DELETE: DeleteHandler(repo, inventory_store, hot, library_locks=library_locks),

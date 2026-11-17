@@ -8,10 +8,11 @@ import structlog
 
 from ..crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from ..enums import SiteName
+from ..media.crop import DetectorBuilder, FaceDetector
 from ..net.connectivity import ConnectivityOutcome, SkipReason, probe_get
-from ..plugins.api import FilmSourceProvider, PluginContext
+from ..plugins.api import FaceDetectorExtension, FilmSourceProvider, PluginContext
 from ..plugins.manager import PluginManager
-from ..plugins.models import PluginConfig, SourceDescriptor
+from ..plugins.models import ExtensionKind, PluginConfig, SourceDescriptor
 from .actor import ActorFetcher, GFriendsActorCrawler, actor_registry
 from .base import Crawler
 from .registry import registry
@@ -94,6 +95,7 @@ class CrawlerFactory:
         self._plugin_configs = plugin_configs or {}
         self._instances: dict[str, Crawler | FilmSourceProvider] = {}
         self._actor_instances: dict[str, ActorCrawler] = {}
+        self._detector_instances: dict[str, FaceDetector] = {}
 
     async def get(self, name: str) -> Crawler | FilmSourceProvider | None:
         """内置来源与插件来源共用一份实例缓存; 分派只在此处, 下游只依赖结构性协议."""
@@ -189,3 +191,42 @@ class CrawlerFactory:
             if crawler is not None:
                 result[name] = crawler
         return result
+
+    def face_detector_builder(self) -> DetectorBuilder:
+        """宿主侧插件检测器构建回调 (注入 media.crop 的解析口, media 层不接触插件管理器).
+
+        实例缓存随工厂生命周期重建 (安装/卸载/重载与配置热重载都会换新工厂).
+        """
+        return self._resolve_face_detector
+
+    def _resolve_face_detector(self, detector_id: str) -> FaceDetector | None:
+        """按 id 构建 FACE_DETECTOR 插件检测器实例; 未注册 / 未声明该扩展 / 已禁用 → None."""
+        manager = self._plugin_manager
+        if manager is None:
+            return None
+        plugin = manager.extension_instances(ExtensionKind.FACE_DETECTOR).get(detector_id)
+        if plugin is None or not isinstance(plugin, FaceDetectorExtension):
+            return None
+        config = self._plugin_configs.get(detector_id, PluginConfig())
+        if not config.enabled:
+            return None
+        cached = self._detector_instances.get(detector_id)
+        if cached is not None:
+            return cached
+        if self._data_dir is None:
+            return None
+        plugin_dir = self._data_dir / "plugins" / detector_id
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        typed_config = manager.validate_plugin_config(detector_id, config)
+        provider = plugin.build_detector(
+            PluginContext(
+                source_id=detector_id,
+                http_client=self._http,
+                web_client=self._http.web_client,
+                data_dir=plugin_dir,
+            ),
+            typed_config,
+        )
+        detector = provider.create()
+        self._detector_instances[detector_id] = detector
+        return detector
