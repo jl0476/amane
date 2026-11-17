@@ -1230,6 +1230,18 @@ def test_style_name_conflict_rejected(tmp_path: Path) -> None:
     assert any("blue" in failure.error and "acme.a" in failure.error for failure in manager.failures)
 
 
+def test_style_conflict_does_not_pollute_claim_table(tmp_path: Path) -> None:
+    """多名字插件中途冲突 → 整体失败且先校验过的名字不落表: 后续插件用该名字应能正常加载."""
+    write_plugin(tmp_path, "aa.bb", body=watermark_style_plugin_source("aa.bb", ("blue",)))
+    write_plugin(tmp_path, "ac.bb", body=watermark_style_plugin_source("ac.bb", ("red", "blue")))
+    write_plugin(tmp_path, "ad.bb", body=watermark_style_plugin_source("ad.bb", ("red",)))
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_plugin("aa.bb")
+    assert not manager.has_plugin("ac.bb")
+    assert any("blue" in failure.error and "aa.bb" in failure.error for failure in manager.failures)
+    assert manager.has_plugin("ad.bb")
+
+
 @pytest.mark.parametrize("style", ["Blue", "", "a b", "old/red", "old.red", "默认"])
 def test_style_name_pattern_rejected(tmp_path: Path, style: str) -> None:
     """违反 ^[a-z0-9_-]+$ 的样式名 → 发现失败; 合法名照常加载."""

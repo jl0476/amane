@@ -141,11 +141,15 @@ class PluginManager:
                     ),
                     None,
                 )
-                for name in style_extension.style_names if style_extension else ():
-                    owner = claimed_styles.get(name)
-                    if owner is not None:
-                        raise ValueError(f"watermark style {name!r} is already contributed by plugin {owner!r}")
-                    claimed_styles[name] = plugin_id
+                style_names = style_extension.style_names if style_extension else ()
+                # 先整批校验再统一落表: 多名字插件中途冲突失败时, 已校验的名字不得残留
+                # (失败插件的声明为空, 残留会误伤后续无关插件).
+                conflict = next((name for name in style_names if name in claimed_styles), None)
+                if conflict is not None:
+                    raise ValueError(
+                        f"watermark style {conflict!r} is already contributed by plugin {claimed_styles[conflict]!r}"
+                    )
+                claimed_styles.update(dict.fromkeys(style_names, plugin_id))
                 plugins[plugin_id] = plugin
                 origins[plugin_id] = PluginOrigin(plugin_id=plugin_id, path=str(child), module=module_name(plugin_id))
             except Exception as exc:
