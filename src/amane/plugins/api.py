@@ -1,30 +1,38 @@
 """Host-side plugin contracts.
 
 Plugin authors should import these types from ``amane.plugin``, not this module.
-The first API version exposes film metadata sources and playback sources. A plugin
-does not receive the repository, task worker, or FastAPI application.
+API v2 covers film metadata sources, playback sources, actor sources, poster
+sources, face detector backends, watermark styles, template placeholders, and
+organize strategies. A plugin does not receive the repository, task worker, or
+FastAPI application.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Protocol
 from urllib.parse import urljoin
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+import numpy as np
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
+from ..enums import LinkMode, MoveMode
 from ..net.connectivity import ConnectivityOutcome
 from ..net.errors import FailureReason, SourceError
 from ..parsing.file_info import ContentType, Mosaic
-from .models import PluginConfig, SourceDescriptor
+from .models import ExtensionDescriptor, PluginConfig, SourceDescriptor
 
 if TYPE_CHECKING:
+    from ..crawlers.actor.models import ActorMetadata
     from ..crawlers.http import HttpClient
     from ..crawlers.models import FetchOptions, MediaMetadata, SearchQuery
+    from ..db.models import Metadata
     from ..net.http import WebClient
+    from ..parsing.file_info import FileInfo
 
 
 class EmptyPluginConfig(BaseModel):
@@ -321,16 +329,25 @@ class PluginContext:
     data_dir: Path
 
 
-class _ConfiguredPlugin(ABC):
-    """Shared descriptor and configuration surface for drop-in plugins."""
+class _ConfiguredPlugin(ABC):  # noqa: B024 — 抽象面在子类 (build_*), 本类只提供具体默认
+    """Shared descriptor and configuration surface for drop-in plugins.
+
+    贡献模型 (API v2): ``descriptor()`` 与 ``extensions()`` 至少贡献其一. 基类实现
+    分别以 ``NotImplementedError`` 与空元组表达「未贡献」—— 装载层把 ``descriptor()``
+    的 ``NotImplementedError`` 视作「无源贡献」, 两处皆空即发现失败.
+    """
 
     config_model: ClassVar[type[BaseModel]] = EmptyPluginConfig
 
     @classmethod
-    @abstractmethod
     def descriptor(cls) -> SourceDescriptor:
-        """Return the stable source descriptor."""
-        ...
+        """Return the stable source descriptor; extensions-only plugins omit this override."""
+        raise NotImplementedError("source plugins must implement descriptor()")
+
+    @classmethod
+    def extensions(cls) -> tuple[ExtensionDescriptor, ...]:
+        """Return contributed extensions; source-only plugins omit this override."""
+        return ()
 
     @classmethod
     def configuration_model(cls) -> type[BaseModel]:
@@ -372,4 +389,220 @@ class PlaybackPlugin(_ConfiguredPlugin):
         ...
 
 
-InstalledPlugin = FilmSourcePlugin | PlaybackPlugin
+# ---------------------------------------------------------------------------
+# API v2: 演员来源 / 海报源 (源家族 — 走 SourceDescriptor + SourceCapability)
+# ---------------------------------------------------------------------------
+
+
+class ActorSourceProvider(ABC):
+    """Runtime contract consumed by the actor scrape pipeline."""
+
+    @abstractmethod
+    async def fetch(self, name: str) -> ActorMetadata | None:
+        """Fetch actor profile / portrait data for one name; ``None`` = 未命中."""
+        ...
+
+    async def check_connectivity(self) -> ConnectivityOutcome | None:
+        """同 v1 film 源语义: ``None`` = 未声明, 宿主按 descriptor 首个 URL 探测."""
+        return None
+
+
+class ActorSourcePlugin(_ConfiguredPlugin):
+    """Base class for actor source plugins.
+
+    descriptor 须声明 ``ACTOR_PROFILE`` 或 ``ACTOR_IMAGE``（或两者）; ``genders``
+    声明支持的性别（见 ``SourceDescriptor.genders`` 的 v2 语义）.
+    """
+
+    @abstractmethod
+    def build_actor(self, context: PluginContext, config: BaseModel) -> ActorSourceProvider:
+        """Build an actor source provider using core services and validated configuration."""
+        ...
+
+
+class PosterSourceProvider(ABC):
+    """Runtime contract consumed by the aggregate engine's poster field chain."""
+
+    @abstractmethod
+    async def fetch_poster(self, query: SearchQuery, options: FetchOptions | None = None) -> tuple[str, ...]:
+        """Return poster candidate URLs (HD 优先由下载期质量择优决定); 空元组 = 未命中."""
+        ...
+
+
+class PosterSourcePlugin(_ConfiguredPlugin):
+    """Base class for poster source plugins (日亚/Tenhow 类高分辨率竖版海报).
+
+    descriptor 须声明 ``POSTER_SOURCE`` 与 ``content_types``; 输出只参与
+    ``poster_urls`` 字段链, 不提供标量字段.
+    """
+
+    @abstractmethod
+    def build_poster(self, context: PluginContext, config: BaseModel) -> PosterSourceProvider:
+        """Build a poster source provider using core services and validated configuration."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# API v2: 扩展家族 (ExtensionDescriptor + ExtensionKind, 无网络语义)
+# ---------------------------------------------------------------------------
+
+
+class FaceDetector(Protocol):
+    """人脸检测器表面 (v1 ``media/crop.py::_FaceDetector`` 提升公开).
+
+    实现对象可由 ``cv2.FaceDetectorYN.create`` 或插件产出; 静态类型不依赖 cv2.
+    实例持有可变状态, 宿主按 detector id 互斥 (取实例 + 设定输入尺寸 + 检测
+    整体在临界区内).
+    """
+
+    def setInputSize(self, size: tuple[int, int]) -> None: ...
+
+    def detect(self, image: np.ndarray) -> tuple[int, np.ndarray | None]: ...
+
+
+#: ``detect`` 的返回: (检出数, (N, 5) 数组 [x, y, w, h, score]) 或 ``None``.
+type FaceDetection = tuple[int, "np.ndarray | None"]
+
+
+class FaceDetectorProvider(ABC):
+    """Runtime contract consumed by the face crop pipeline."""
+
+    @abstractmethod
+    def create(self) -> FaceDetector:
+        """Build one detector instance; 实例缓存与互斥由宿主按 detector id 管理."""
+        ...
+
+
+class FaceDetectorExtension(_ConfiguredPlugin):
+    """Base class for face detector backend plugins."""
+
+    @abstractmethod
+    def build_detector(self, context: PluginContext, config: BaseModel) -> FaceDetectorProvider:
+        """Build a face detector provider using core services and validated configuration."""
+        ...
+
+
+class WatermarkStyleProvider(ABC):
+    """Runtime contract consumed by the watermark stamp lookup chain."""
+
+    @abstractmethod
+    def styles(self) -> tuple[str, ...]:
+        """Return the style names this provider serves (全局唯一, 见设计 §4.4)."""
+        ...
+
+    @abstractmethod
+    def stamp(self, style: str, stem: str) -> bytes | None:
+        """Return PNG bytes for one stamp; ``None`` = 本样式不提供该 stem (回退下一级)."""
+        ...
+
+
+class WatermarkStyleExtension(_ConfiguredPlugin):
+    """Base class for watermark style plugins."""
+
+    @abstractmethod
+    def build_styles(self, context: PluginContext, config: BaseModel) -> WatermarkStyleProvider:
+        """Build a watermark style provider using core services and validated configuration."""
+        ...
+
+
+class PlaceholderSpec(BaseModel):
+    """One plugin-contributed naming template placeholder (设计 §4.5).
+
+    ``value`` 收整理期渲染可用的 ``Metadata`` 行（只读约定）与 ``FileInfo``;
+    返回 ``None`` = 该条目无值（与内置可选占位符同语义）。不得有 IO/网络副作用
+    （文档约束）。``clip=True`` 时纳入 200 字节截断白名单。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    description: str = Field(min_length=1)
+    value: Callable[[object, object], str | None]
+    clip: bool = True
+
+
+class TemplatePlaceholderProvider(ABC):
+    """Runtime contract consumed by the naming template engines."""
+
+    @abstractmethod
+    def placeholders(self) -> tuple[PlaceholderSpec, ...]:
+        """Return the placeholder specs this provider contributes."""
+        ...
+
+
+class TemplatePlaceholderExtension(_ConfiguredPlugin):
+    """Base class for naming template placeholder plugins."""
+
+    @abstractmethod
+    def build_placeholders(self, context: PluginContext, config: BaseModel) -> TemplatePlaceholderProvider:
+        """Build a placeholder provider using core services and validated configuration."""
+        ...
+
+
+class OrganizeConfigSummary(BaseModel):
+    """整理策略上下文携带的生效配置摘要（常规节 + 链接模式 + 覆写开关, 设计 §4.6）."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    overwrite_video: bool = False
+    overwrite_image: bool = True
+    link_mode: LinkMode | None = None
+
+
+class OrganizeStrategyContext(BaseModel):
+    """Host-assembled snapshot passed to an organize strategy provider.
+
+    ``metadata`` 是库内 ``Metadata`` 行（只读约定）；``video_dest`` 是宿主已按模板
+    渲染的视频目标路径（插件可覆盖）；``source_path`` 是源文件当前路径。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
+
+    metadata: Metadata
+    file_info: FileInfo
+    video_dest: Path
+    source_path: Path
+    config: OrganizeConfigSummary
+
+
+class OrganizePlacement(BaseModel):
+    """插件策略的落位决定; ``None`` 返回 = 交还宿主默认流程 (设计 §4.6).
+
+    ``mode`` 不含 ``INPLACE`` —— 整理策略不改变「源文件不动」的特殊形态。
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dest: Path
+    mode: MoveMode
+    skip: bool = False
+
+    @field_validator("mode")
+    @classmethod
+    def _reject_inplace(cls, value: MoveMode) -> MoveMode:
+        if value is MoveMode.INPLACE:
+            raise ValueError("organize strategy placement cannot use the inplace move mode")
+        return value
+
+
+class OrganizeStrategyProvider(ABC):
+    """Runtime contract consumed by the organize placement pipeline."""
+
+    @abstractmethod
+    def apply(self, ctx: OrganizeStrategyContext) -> OrganizePlacement | None:
+        """Return the placement decision; ``None`` = 交还宿主默认流程."""
+        ...
+
+
+class OrganizeStrategyExtension(_ConfiguredPlugin):
+    """Base class for organize strategy plugins."""
+
+    @abstractmethod
+    def build_strategy(self, context: PluginContext, config: BaseModel) -> OrganizeStrategyProvider:
+        """Build an organize strategy provider using core services and validated configuration."""
+        ...
+
+
+#: 已安装插件的运行时类型: 全部具体插件基类的公共 ABC (v1 的窄联合在 pyright 下
+#: 无法从 ``_ConfiguredPlugin`` isinstance 收窄, 改用公共基类作装载面类型).
+type InstalledPlugin = _ConfiguredPlugin

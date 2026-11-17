@@ -10,7 +10,10 @@ from amane.config import HotSettings, PluginConfig
 from amane.crawlers.factory import CrawlerFactory
 from amane.crawlers.http import HttpClient
 from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
+from amane.enums import ActorGender
 from amane.plugin import (
+    ExtensionDescriptor,
+    ExtensionKind,
     FilmSourcePlugin,
     FilmSourceProvider,
     PlaybackPlugin,
@@ -153,7 +156,7 @@ def test_plugin_manager_discovers_dropins(tmp_path: Path) -> None:
     assert Path(origin.path).name == "acme.fake"
     names = {failure.name for failure in manager.failures}
     assert names == {"acme.broken", "acme.old", "fakesource", "plugin.squat"}
-    assert any("FilmSourcePlugin or PlaybackPlugin" in failure.error for failure in manager.failures)
+    assert any("plugin subclass named Plugin" in failure.error for failure in manager.failures)
     assert any("unsupported plugin API version" in failure.error for failure in manager.failures)
     assert any("namespace.local" in failure.error for failure in manager.failures)
     assert any("reserved" in failure.error for failure in manager.failures)
@@ -664,3 +667,315 @@ async def test_crawler_factory_skips_playback_only_plugin(tmp_path: Path) -> Non
         plugin_configs={"acme.play": PluginConfig()},
     )
     assert await factory.get("acme.play") is None
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 1: 契约底座 (双家族描述符 + v2 版本策略)
+# ---------------------------------------------------------------------------
+
+
+def extension_plugin_source(
+    plugin_id: str,
+    *,
+    kinds: str = '"watermark_style"',
+    api_version: str | None = None,
+    extension_id: str | None = None,
+    with_descriptor: bool = False,
+) -> str:
+    """生成仅扩展贡献的插件源码; kinds 传 ExtensionKind 值的字面量."""
+    id_expr = f"{extension_id!r}" if extension_id is not None else f"{plugin_id!r}"
+    version_arg = f", api_version={api_version!r}" if api_version is not None else ""
+    descriptor_block = (
+        """
+    @classmethod
+    def descriptor(cls):
+        from amane.plugin import FilmSourcePlugin  # noqa: F401
+
+        raise NotImplementedError
+"""
+        if with_descriptor
+        else ""
+    )
+    return f"""
+from amane.plugin import ExtensionDescriptor, WatermarkStyleExtension, WatermarkStyleProvider
+
+
+class _Styles(WatermarkStyleProvider):
+    def styles(self):
+        return ("{plugin_id.split(".")[0]}-test",)
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(WatermarkStyleExtension):
+{descriptor_block}
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id={id_expr},
+                version="0.1.0"{version_arg},
+                kind={kinds},
+                summary="test extension",
+            ),
+        )
+
+    def build_styles(self, context, config):
+        return _Styles()
+"""
+
+
+V1_MIXED_BODY = """
+from amane.plugin import (
+    ExtensionDescriptor,
+    FilmSourcePlugin,
+    SourceCapability,
+    SourceDescriptor,
+    WatermarkStyleProvider,
+)
+
+
+class _Styles(WatermarkStyleProvider):
+    def styles(self):
+        return ()
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(FilmSourcePlugin):
+    @classmethod
+    def descriptor(cls):
+        return SourceDescriptor(
+            id="acme.v1mixed",
+            name="Mixed",
+            api_version="1",
+            capabilities=frozenset({SourceCapability.FILM_METADATA}),
+        )
+
+    def build(self, context, config):
+        raise NotImplementedError
+
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(id="acme.v1mixed", version="0.1.0", kind="watermark_style", summary="mixed"),
+        )
+"""
+
+
+def test_api_version_v1_plugin_still_loads(tmp_path: Path) -> None:
+    """显式声明 "1" 的 v1 插件在新宿主照常加载 (双版本策略)."""
+    write_plugin(tmp_path, "acme.v1legacy", api_version="1")
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_film_plugin("acme.v1legacy")
+    assert not manager.failures
+
+
+def test_api_version_v1_rejects_new_capabilities(tmp_path: Path) -> None:
+    """v1 契约不含 actor/poster 能力: 声明即拒绝 (新契约对 "1" 插件不可见)."""
+    body = plugin_source("acme.v1poster", api_version="1").replace(
+        "SourceCapability.FILM_METADATA", "SourceCapability.POSTER_SOURCE"
+    )
+    write_plugin(tmp_path, "acme.v1poster", body=body)
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.v1poster")
+    assert any("api_version '1'" in failure.error for failure in manager.failures)
+
+
+def test_api_version_v1_rejects_extensions(tmp_path: Path) -> None:
+    """v1 契约不含扩展: descriptor 与 extensions 混合声明 "1" → 拒绝."""
+    write_plugin(tmp_path, "acme.v1mixed", body=V1_MIXED_BODY)
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.v1mixed")
+    assert any("api_version '1'" in failure.error for failure in manager.failures)
+
+
+def test_api_version_v3_rejected(tmp_path: Path) -> None:
+    write_plugin(tmp_path, "acme.future3", api_version="3")
+    manager = PluginManager.discover(tmp_path)
+    assert any("unsupported plugin API version" in failure.error for failure in manager.failures)
+
+
+def test_extension_only_plugin_loads(tmp_path: Path) -> None:
+    write_plugin(tmp_path, "acme.extonly", body=extension_plugin_source("acme.extonly"))
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_plugin("acme.extonly")
+    assert not manager.has_film_plugin("acme.extonly")
+    assert manager.extension("acme.extonly", ExtensionKind.WATERMARK_STYLE) is not None
+    assert manager.extension_ids(ExtensionKind.WATERMARK_STYLE) == frozenset({"acme.extonly"})
+    assert not manager.failures
+
+
+def test_extension_kind_duplicate_rejected(tmp_path: Path) -> None:
+    body = extension_plugin_source("acme.dup").replace(
+        "            ),\n        )\n\n    def build_styles",
+        "            ),\n            ExtensionDescriptor(\n"
+        '                id="acme.dup", version="0.1.0", kind="watermark_style", summary="dup"\n'
+        "            ),\n        )\n\n    def build_styles",
+    )
+    write_plugin(tmp_path, "acme.dup", body=body)
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.dup")
+    assert any("kind" in failure.error for failure in manager.failures)
+
+
+def test_extension_id_must_match_plugin_dir(tmp_path: Path) -> None:
+    write_plugin(tmp_path, "acme.extonly", body=extension_plugin_source("acme.extonly", extension_id="acme.other"))
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.extonly")
+    assert any("do not match directory name" in failure.error for failure in manager.failures)
+
+
+def test_plugin_must_contribute_something(tmp_path: Path) -> None:
+    """既无 descriptor 又无扩展贡献 → 发现失败."""
+    body = """
+from amane.plugin import WatermarkStyleExtension, WatermarkStyleProvider
+
+
+class _Noop(WatermarkStyleProvider):
+    def styles(self):
+        return ()
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(WatermarkStyleExtension):
+    def build_styles(self, context, config):
+        return _Noop()
+"""
+    write_plugin(tmp_path, "acme.empty", body=body)
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.empty")
+    assert any("must contribute" in failure.error for failure in manager.failures)
+
+
+def test_unknown_extension_kind_ignored(tmp_path: Path) -> None:
+    """未知 kind 只记 warning 并忽略该扩展, 插件其余贡献照常加载."""
+    body = """
+from amane.plugin import (
+    ExtensionDescriptor,
+    FilmSourcePlugin,
+    SourceCapability,
+    SourceDescriptor,
+    WatermarkStyleProvider,
+)
+
+
+class _Styles(WatermarkStyleProvider):
+    def styles(self):
+        return ()
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(FilmSourcePlugin):
+    @classmethod
+    def descriptor(cls):
+        return SourceDescriptor(
+            id="acme.holo",
+            name="Holo",
+            capabilities=frozenset({SourceCapability.FILM_METADATA}),
+        )
+
+    def build(self, context, config):
+        raise NotImplementedError
+
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(id="acme.holo", version="0.1.0", kind="holographic", summary="future"),
+        )
+"""
+    write_plugin(tmp_path, "acme.holo", body=body)
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_plugin("acme.holo")
+    assert manager.has_film_plugin("acme.holo")
+    assert manager.extension("acme.holo", ExtensionKind.WATERMARK_STYLE) is None
+    assert not manager.failures
+
+
+def test_poster_source_capability_member() -> None:
+    assert SourceCapability.POSTER_SOURCE == "poster_source"
+
+
+def test_descriptor_genders_field() -> None:
+    descriptor = SourceDescriptor(id="acme.g", name="G", genders=frozenset({ActorGender.FEMALE}))
+    assert descriptor.genders == frozenset({ActorGender.FEMALE})
+    assert SourceDescriptor(id="acme.g", name="G").genders is None
+
+
+def test_extension_descriptor_rejects_unknown_kind_shape() -> None:
+    """kind 是宿主解释的字符串字段: 模型层不限定取值 (未知值由发现期降级)."""
+    descriptor = ExtensionDescriptor(id="acme.x", version="0.1.0", kind="holographic", summary="")
+    assert descriptor.kind == "holographic"
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        pytest.param(
+            plugin_source("acme.actorcap", api_version="2").replace(
+                "SourceCapability.FILM_METADATA", "SourceCapability.ACTOR_PROFILE"
+            ),
+            "actor_profile",
+            id="actor-cap-without-actor-class",
+        ),
+        pytest.param(
+            plugin_source("acme.postercap", api_version="2").replace(
+                "SourceCapability.FILM_METADATA", "SourceCapability.POSTER_SOURCE"
+            ),
+            "poster_source",
+            id="poster-cap-without-poster-class",
+        ),
+    ],
+)
+def test_source_capability_requires_matching_class(tmp_path: Path, body: str, error: str) -> None:
+    write_plugin(tmp_path, "acme.mismatch", body=body)
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.mismatch")
+    assert any(error in failure.error for failure in manager.failures)
+
+
+def test_extension_class_requires_declared_kind(tmp_path: Path) -> None:
+    """类提供 build_styles 但 extensions() 未声明 watermark_style → 拒绝."""
+    body = """
+from amane.plugin import (
+    FilmSourcePlugin,
+    SourceCapability,
+    SourceDescriptor,
+    WatermarkStyleExtension,
+    WatermarkStyleProvider,
+)
+
+
+class _Styles(WatermarkStyleProvider):
+    def styles(self):
+        return ()
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(FilmSourcePlugin, WatermarkStyleExtension):
+    @classmethod
+    def descriptor(cls):
+        return SourceDescriptor(
+            id="acme.undeclared",
+            name="Undeclared",
+            capabilities=frozenset({SourceCapability.FILM_METADATA}),
+        )
+
+    def build(self, context, config):
+        raise NotImplementedError
+
+    def build_styles(self, context, config):
+        return _Styles()
+"""
+    write_plugin(tmp_path, "acme.undeclared", body=body)
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.undeclared")
+    assert any("watermark_style" in failure.error for failure in manager.failures)

@@ -12,8 +12,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-from .api import FilmSourcePlugin, InstalledPlugin, PlaybackPlugin
-from .models import PLUGIN_API_VERSION, SourceCapability, SourceDescriptor, validate_external_source_id
+from .api import (
+    ActorSourcePlugin,
+    FaceDetectorExtension,
+    FilmSourcePlugin,
+    InstalledPlugin,
+    OrganizeStrategyExtension,
+    PlaybackPlugin,
+    PosterSourcePlugin,
+    TemplatePlaceholderExtension,
+    WatermarkStyleExtension,
+    _ConfiguredPlugin,
+)
+from .models import (
+    _SUPPORTED_API_VERSIONS,
+    ExtensionDescriptor,
+    ExtensionKind,
+    SourceCapability,
+    SourceDescriptor,
+    validate_external_source_id,
+)
 
 PLUGIN_ENTRY = "plugin.py"
 PLUGIN_CLASS_NAME = "Plugin"
@@ -23,13 +41,48 @@ MAX_ZIP_BYTES = 20 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 _SKIP_EXTRACT_DIRS = frozenset({"__macosx", ".ds_store"})
 
+#: 扩展 kind ↔ 插件基类的双向映射: 描述符声明的 kind 必须有对应基类 (及 build 方法),
+#: 基类子类必须声明对应 kind (build 方法存在但 kind 未声明也是装载错误).
+_EXTENSION_BASES: dict[str, type[_ConfiguredPlugin]] = {
+    ExtensionKind.ORGANIZE_STRATEGY: OrganizeStrategyExtension,
+    ExtensionKind.TEMPLATE_PLACEHOLDER: TemplatePlaceholderExtension,
+    ExtensionKind.WATERMARK_STYLE: WatermarkStyleExtension,
+    ExtensionKind.FACE_DETECTOR: FaceDetectorExtension,
+}
+
+#: 源家族能力 ↔ 插件基类: 声明能力必须能构建对应 provider, 反之亦然 (actor 双能力共享同一基类).
+_SOURCE_CAPABILITY_BASES: dict[str, type[_ConfiguredPlugin]] = {
+    SourceCapability.FILM_METADATA: FilmSourcePlugin,
+    SourceCapability.PLAYBACK: PlaybackPlugin,
+    SourceCapability.ACTOR_PROFILE: ActorSourcePlugin,
+    SourceCapability.ACTOR_IMAGE: ActorSourcePlugin,
+    SourceCapability.POSTER_SOURCE: PosterSourcePlugin,
+}
+
+#: 基类 ↔ 其可声明的源能力 (类→声明方向按基类分组, actor 双能力不互相强制).
+_SOURCE_BASE_CAPABILITIES: dict[type[_ConfiguredPlugin], frozenset[str]] = {
+    FilmSourcePlugin: frozenset({SourceCapability.FILM_METADATA}),
+    PlaybackPlugin: frozenset({SourceCapability.PLAYBACK}),
+    ActorSourcePlugin: frozenset({SourceCapability.ACTOR_PROFILE, SourceCapability.ACTOR_IMAGE}),
+    PosterSourcePlugin: frozenset({SourceCapability.POSTER_SOURCE}),
+}
+
+#: v1 契约不允许声明的源能力 (新契约对 "1" 插件不可见).
+_V2_ONLY_CAPABILITIES = frozenset(
+    {SourceCapability.ACTOR_PROFILE, SourceCapability.ACTOR_IMAGE, SourceCapability.POSTER_SOURCE}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class LoadedPlugin:
-    """A plugin instance that passed the shared install / discover checks."""
+    """A plugin instance that passed the shared install / discover checks.
+
+    ``descriptor`` 为 ``None`` 表示仅扩展贡献 (API v2); ``extensions`` 为空表示仅源贡献.
+    """
 
     plugin: InstalledPlugin
-    descriptor: SourceDescriptor
+    descriptor: SourceDescriptor | None
+    extensions: tuple[ExtensionDescriptor, ...] = ()
 
 
 def sources_root(data_dir: Path) -> Path:
@@ -80,19 +133,60 @@ def load_plugin(module_id: str, directory: Path) -> LoadedPlugin:
     """
     module = load_plugin_module(module_id, directory)
     plugin = _instantiate_plugin(module.__dict__.get(PLUGIN_CLASS_NAME))
-    descriptor = plugin.descriptor()
-    if descriptor.api_version != PLUGIN_API_VERSION:
-        raise ValueError(f"unsupported plugin API version {descriptor.api_version!r}; expected {PLUGIN_API_VERSION!r}")
-    _require_matching_capabilities(plugin, descriptor)
-    validate_external_source_id(descriptor.id)
-    return LoadedPlugin(plugin=plugin, descriptor=descriptor)
+    descriptor = _optional_descriptor(plugin)
+    extensions = _declared_extensions(plugin)
+    if descriptor is None and not extensions:
+        raise ValueError(f"{PLUGIN_ENTRY} must contribute a source descriptor or extensions")
+    _require_supported_api_versions(descriptor, extensions)
+    _require_matching_capabilities(plugin, descriptor, extensions)
+    if descriptor is not None:
+        validate_external_source_id(descriptor.id)
+    for extension in extensions:
+        validate_external_source_id(extension.id)
+    return LoadedPlugin(plugin=plugin, descriptor=descriptor, extensions=extensions)
+
+
+def _optional_descriptor(plugin: _ConfiguredPlugin) -> SourceDescriptor | None:
+    """``descriptor()`` 抛 ``NotImplementedError`` = 仅扩展贡献 (基类约定); 其余异常原样上抛."""
+    try:
+        return plugin.descriptor()
+    except NotImplementedError:
+        return None
+
+
+def _declared_extensions(plugin: _ConfiguredPlugin) -> tuple[ExtensionDescriptor, ...]:
+    declared = plugin.extensions()
+    for extension in declared:
+        if not isinstance(extension, ExtensionDescriptor):
+            raise TypeError("extensions() must return ExtensionDescriptor instances")
+    ids = {extension.id for extension in declared}
+    if len(ids) > 1:
+        raise ValueError("all extension descriptors of one plugin must share the plugin id")
+    return declared
+
+
+def _require_supported_api_versions(
+    descriptor: SourceDescriptor | None, extensions: tuple[ExtensionDescriptor, ...]
+) -> None:
+    versions = {descriptor.api_version for descriptor in [descriptor] if descriptor is not None}
+    versions.update(extension.api_version for extension in extensions)
+    unsupported = sorted(versions - set(_SUPPORTED_API_VERSIONS))
+    if unsupported:
+        raise ValueError(
+            f"unsupported plugin API version {unsupported!r}; supported {sorted(_SUPPORTED_API_VERSIONS)!r}"
+        )
+    if "1" in versions and (descriptor is None or len(versions) != 1 or extensions):
+        raise ValueError("api_version '1' plugins follow the v1 contract (film_metadata/playback only, no extensions)")
 
 
 def inspect_plugin_id(directory: Path) -> str:
     """Load a staging copy of plugin.py, run the discovery checks, and return its source id."""
     staging_id = "_staging.inspect"
     try:
-        return load_plugin(staging_id, directory).descriptor.id
+        loaded = load_plugin(staging_id, directory)
+        if loaded.descriptor is not None:
+            return loaded.descriptor.id
+        return loaded.extensions[0].id
     except ImportError as exc:
         # 安装是用户操作: 插件 import 不到模块 (第三方依赖未随主机提供, 或打包版缺该标准库模块)
         # 必须当作可读的载荷错误上报, 而不是让路由给出 500.
@@ -183,33 +277,63 @@ def uninstall_plugin_tree(data_dir: Path, plugin_id: str) -> None:
 
 
 def _instantiate_plugin(candidate: object) -> InstalledPlugin:
-    if not isinstance(candidate, type) or not (
-        issubclass(candidate, FilmSourcePlugin) or issubclass(candidate, PlaybackPlugin)
-    ):
-        raise TypeError(
-            f"{PLUGIN_ENTRY} must define a FilmSourcePlugin or PlaybackPlugin subclass named {PLUGIN_CLASS_NAME}"
-        )
+    if not isinstance(candidate, type) or not issubclass(candidate, _ConfiguredPlugin):
+        raise TypeError(f"{PLUGIN_ENTRY} must define a plugin subclass named {PLUGIN_CLASS_NAME} (amane.plugin base)")
     plugin = candidate()
-    if not isinstance(plugin, FilmSourcePlugin | PlaybackPlugin):
-        raise TypeError(f"{PLUGIN_CLASS_NAME} must be a FilmSourcePlugin or PlaybackPlugin")
+    if not isinstance(plugin, _ConfiguredPlugin):
+        raise TypeError(f"{PLUGIN_CLASS_NAME} must be a plugin base subclass from amane.plugin")
     return plugin
 
 
-def _require_matching_capabilities(plugin: InstalledPlugin, descriptor: SourceDescriptor) -> None:
-    has_film = descriptor.supports(SourceCapability.FILM_METADATA)
-    has_playback = descriptor.supports(SourceCapability.PLAYBACK)
-    is_film = isinstance(plugin, FilmSourcePlugin)
-    is_playback = isinstance(plugin, PlaybackPlugin)
-    if not has_film and not has_playback:
-        raise ValueError("descriptor must advertise film_metadata or playback")
-    if has_film and not is_film:
-        raise ValueError("descriptor advertises film_metadata but Plugin is not a FilmSourcePlugin")
-    if has_playback and not is_playback:
-        raise ValueError("descriptor advertises playback but Plugin is not a PlaybackPlugin")
-    if is_film and not has_film:
-        raise ValueError("FilmSourcePlugin must advertise the film_metadata capability")
-    if is_playback and not has_playback:
-        raise ValueError("PlaybackPlugin must advertise the playback capability")
+def _require_matching_capabilities(
+    plugin: InstalledPlugin,
+    descriptor: SourceDescriptor | None,
+    extensions: tuple[ExtensionDescriptor, ...],
+) -> None:
+    """源家族能力 ↔ 类、扩展 kind ↔ 基类的双向一致校验 (API v1 思路扩展到全部契约)."""
+    if descriptor is not None:
+        _require_matching_source_capabilities(plugin, descriptor)
+    _require_matching_extension_kinds(plugin, extensions)
+
+
+def _require_matching_source_capabilities(plugin: InstalledPlugin, descriptor: SourceDescriptor) -> None:
+    declared = {value for value in descriptor.capabilities if value in _SOURCE_CAPABILITY_BASES}
+    unknown = sorted(set(descriptor.capabilities) - set(_SOURCE_CAPABILITY_BASES) - _V2_ONLY_CAPABILITIES)
+    if unknown:
+        raise ValueError(f"descriptor advertises unknown source capabilities {unknown!r}")
+    if descriptor.api_version == "1":
+        v2_only = _V2_ONLY_CAPABILITIES & set(descriptor.capabilities)
+        if v2_only:
+            raise ValueError(
+                f"api_version '1' plugins cannot declare capabilities {sorted(v2_only)!r}; declare api_version '2'"
+            )
+    if not declared:
+        raise ValueError("descriptor must advertise at least one source capability")
+    for capability in declared:
+        base = _SOURCE_CAPABILITY_BASES[capability]
+        if not isinstance(plugin, base):
+            raise ValueError(f"descriptor advertises {str(capability)!r} but Plugin does not provide it")
+    for base, capabilities in _SOURCE_BASE_CAPABILITIES.items():
+        if isinstance(plugin, base) and not (capabilities & declared):
+            raise ValueError(
+                f"plugin provides {sorted(str(item) for item in capabilities)!r} "
+                "but descriptor does not advertise any of them"
+            )
+
+
+def _require_matching_extension_kinds(plugin: InstalledPlugin, extensions: tuple[ExtensionDescriptor, ...]) -> None:
+    known = {extension.kind for extension in extensions if extension.kind in _EXTENSION_BASES}
+    if extensions and not known:
+        # 只声明未知 kind: 插件面向更新的宿主, 本宿主无可用贡献 (warning 已由发现期记录).
+        return
+    for kind, base in _EXTENSION_BASES.items():
+        if kind not in known:
+            continue
+        if not isinstance(plugin, base):
+            raise ValueError(f"extension advertises {kind!r} but Plugin does not provide it")
+    for kind, base in _EXTENSION_BASES.items():
+        if isinstance(plugin, base) and kind not in known:
+            raise ValueError(f"plugin provides the {kind!r} extension but does not declare its kind")
 
 
 def _plugin_dir_from_extract(root: Path) -> Path:

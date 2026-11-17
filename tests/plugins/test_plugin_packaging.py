@@ -98,12 +98,12 @@ _WORKING = plugin_source("acme.fake")
         ),
         pytest.param(
             _zip_bytes({PLUGIN_ENTRY: plugin_source("acme.fake", api_version="0")}),
-            r"unsupported plugin API version '0'",
+            r"unsupported plugin API version \['0'\]",
             id="api-version-mismatch",
         ),
         pytest.param(
             _zip_bytes({PLUGIN_ENTRY: playback_plugin_source("acme.fake", capabilities=None)}),
-            r"advertises film_metadata but Plugin is not a FilmSourcePlugin",
+            r"descriptor advertises 'film_metadata' but Plugin does not provide it",
             id="capability-mismatch",
         ),
         pytest.param(

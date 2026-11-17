@@ -7,16 +7,20 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ..enums import SiteName
+from ..enums import ActorGender, SiteName
 
 SourceId = str
 
-PLUGIN_API_VERSION = "1"
+PLUGIN_API_VERSION = "2"
+_SUPPORTED_API_VERSIONS = ("1", "2")
 _SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 RESERVED_SOURCE_NAMESPACES = frozenset({"amane", "plugin", "official", "builtin"})
 _BLOCKED_NAMESPACES = RESERVED_SOURCE_NAMESPACES | frozenset(SiteName)
+
+#: v1 契约面 (SourceCapability 值): 新能力 (actor/poster) 与扩展家族对声明 "1" 的插件不可见.
+_V1_CAPABILITY_VALUES = frozenset({"film_metadata", "playback"})
 
 
 def validate_external_source_id(source_id: str) -> str:
@@ -51,6 +55,21 @@ class SourceCapability(StrEnum):
     ACTOR_PROFILE = "actor_profile"
     ACTOR_IMAGE = "actor_image"
     PLAYBACK = "playback"
+    POSTER_SOURCE = "poster_source"
+
+
+class ExtensionKind(StrEnum):
+    """Non-source extension kinds (API v2).
+
+    ``ExtensionDescriptor.kind`` is a plain string so a plugin built for a newer
+    host can declare kinds this host does not know yet: discovery downgrades
+    unknown values to an ignored entry with a warning.
+    """
+
+    ORGANIZE_STRATEGY = "organize_strategy"
+    TEMPLATE_PLACEHOLDER = "template_placeholder"
+    WATERMARK_STYLE = "watermark_style"
+    FACE_DETECTOR = "face_detector"
 
 
 class SourceTrait(StrEnum):
@@ -87,6 +106,10 @@ class SourceDescriptor(BaseModel):
     traits: frozenset[str] = frozenset()
     """行为开关, 取值见 ``SourceTrait``; 未知取值被忽略, 允许插件先声明宿主后续新增的值."""
     rate_limit: float | None = Field(default=None, ge=0.1, le=100)
+    genders: frozenset[ActorGender] | None = None
+    """演员源的性别声明 (API v2). ``None``/空 = 任何性别请求都参与 (含 UNKNOWN);
+    非 None 时请求性别须在集合内, UNKNOWN 仅当同时含 FEMALE 与 MALE 才参与.
+    与 ``actor/site_coverage.py::site_allows_actor_gender`` 的现状语义不同 (见设计 §4.1)."""
 
     @field_validator("id")
     @classmethod
@@ -108,6 +131,33 @@ class SourceDescriptor(BaseModel):
     def supports(self, capability: SourceCapability) -> bool:
         """Return whether the source advertises a core capability."""
         return capability in self.capabilities
+
+
+class ExtensionDescriptor(BaseModel):
+    """Stable description of one non-source extension contributed by a plugin (API v2).
+
+    身份 = ``(id, kind)``: ``id`` 必须等于所属插件的 drop-in 目录名, 每插件每 kind 至多
+    一个. ``kind`` 是宿主解释的字符串 (取值见 ``ExtensionKind``); 未知取值由发现期
+    降级为忽略 (warning), 不阻断加载.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: SourceId = Field(description="Owning plugin id; must equal the drop-in directory name")
+    version: str = "builtin"
+    api_version: str = PLUGIN_API_VERSION
+    kind: str = Field(description="ExtensionKind value; unknown values are ignored with a warning")
+    summary: str = ""
+
+    @field_validator("id")
+    @classmethod
+    def _valid_id(cls, value: str) -> str:
+        if not _SOURCE_ID_RE.fullmatch(value):
+            raise ValueError(
+                "extension id must contain only lowercase letters, digits, '.', '_' or '-' "
+                "and start with a letter or digit"
+            )
+        return value
 
 
 class PluginConfig(BaseModel):

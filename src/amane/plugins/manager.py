@@ -19,6 +19,8 @@ from .api import (
     PluginContext,
 )
 from .models import (
+    ExtensionDescriptor,
+    ExtensionKind,
     PluginConfig,
     PluginOrigin,
     SourceCapability,
@@ -38,6 +40,17 @@ from .packaging import (
 logger = logging.getLogger(__name__)
 
 _KNOWN_TRAITS: frozenset[str] = frozenset(trait.value for trait in SourceTrait)
+_KNOWN_EXTENSION_KINDS: frozenset[str] = frozenset(kind.value for kind in ExtensionKind)
+
+
+def _drop_unknown_extension_kinds(
+    plugin_id: str, extensions: tuple[ExtensionDescriptor, ...]
+) -> tuple[ExtensionDescriptor, ...]:
+    """未知 kind 降级为 warning 忽略: 插件可能针对更新的宿主声明了本版本还不认识的扩展."""
+    unknown = sorted({extension.kind for extension in extensions} - _KNOWN_EXTENSION_KINDS)
+    if unknown:
+        logger.warning("unknown extension kinds ignored", extra={"plugin": plugin_id, "kinds": unknown})
+    return tuple(extension for extension in extensions if extension.kind in _KNOWN_EXTENSION_KINDS)
 
 
 class PluginLoadFailure(BaseModel):
@@ -60,10 +73,12 @@ class PluginManager:
         plugins: dict[str, InstalledPlugin],
         failures: list[PluginLoadFailure],
         origins: dict[str, PluginOrigin] | None = None,
+        extensions: dict[str, tuple[ExtensionDescriptor, ...]] | None = None,
     ):
         self._plugins = plugins
         self._failures = failures
         self._origins = origins or {}
+        self._extensions = extensions or {}
         self._descriptors = self._build_descriptors(plugins)
 
     @classmethod
@@ -73,6 +88,7 @@ class PluginManager:
 
         plugins: dict[str, InstalledPlugin] = {}
         origins: dict[str, PluginOrigin] = {}
+        extensions: dict[str, tuple[ExtensionDescriptor, ...]] = {}
         failures: list[PluginLoadFailure] = []
         builtin_ids = {str(site) for site in FILM_METADATA_SITES}
         root = sources_root(data_dir)
@@ -87,27 +103,36 @@ class PluginManager:
                     raise FileNotFoundError(f"missing {entry.name}")
                 loaded = load_plugin(plugin_id, child)
                 plugin, descriptor = loaded.plugin, loaded.descriptor
-                unknown_traits = sorted(trait for trait in descriptor.traits if trait not in _KNOWN_TRAITS)
+                extensions[plugin_id] = _drop_unknown_extension_kinds(plugin_id, loaded.extensions)
+                ext_ids = {extension.id for extension in extensions[plugin_id]}
+                if ext_ids and ext_ids != {plugin_id}:
+                    raise ValueError(f"extension ids {sorted(ext_ids)!r} do not match directory name {plugin_id!r}")
+                known_kinds = [extension.kind for extension in extensions[plugin_id]]
+                if len(known_kinds) != len(set(known_kinds)):
+                    raise ValueError(f"extension kind declared more than once: {known_kinds!r}")
+                unknown_traits = (
+                    sorted(trait for trait in descriptor.traits if trait not in _KNOWN_TRAITS) if descriptor else []
+                )
                 if unknown_traits:
                     # 未知取值降级为忽略: 插件可能针对更新的宿主声明了本版本还不认识的 trait.
                     logger.warning(
                         "unknown source traits ignored",
                         extra={"plugin": plugin_id, "traits": unknown_traits},
                     )
-                if descriptor.id != plugin_id:
+                if descriptor is not None and descriptor.id != plugin_id:
                     raise ValueError(f"descriptor id {descriptor.id!r} does not match directory name {plugin_id!r}")
-                if descriptor.id in builtin_ids or descriptor.id in plugins:
+                if descriptor is not None and (descriptor.id in builtin_ids or descriptor.id in plugins):
                     raise ValueError(f"source id {descriptor.id!r} is already registered")
-                plugins[descriptor.id] = plugin
-                origins[descriptor.id] = PluginOrigin(
-                    plugin_id=descriptor.id, path=str(child), module=module_name(descriptor.id)
-                )
+                if plugin_id in plugins:
+                    raise ValueError(f"plugin id {plugin_id!r} is already registered")
+                plugins[plugin_id] = plugin
+                origins[plugin_id] = PluginOrigin(plugin_id=plugin_id, path=str(child), module=module_name(plugin_id))
             except Exception as exc:
                 failure = PluginLoadFailure(name=child.name, value=str(entry), error=str(exc))
                 failures.append(failure)
                 logger.exception("source plugin load failed", extra={"plugin": child.name})
 
-        return cls(plugins, failures, origins)
+        return cls(plugins, failures, origins, extensions)
 
     @property
     def failures(self) -> tuple[PluginLoadFailure, ...]:
@@ -155,6 +180,24 @@ class PluginManager:
 
     def descriptor(self, source_id: str) -> SourceDescriptor | None:
         return next((item for item in self._descriptors if item.id == source_id), None)
+
+    def extensions(self, plugin_id: str) -> tuple[ExtensionDescriptor, ...]:
+        """Return the extension descriptors contributed by one plugin (未知 kind 已被忽略)."""
+        return self._extensions.get(plugin_id, ())
+
+    def extension(self, plugin_id: str, kind: ExtensionKind) -> ExtensionDescriptor | None:
+        """Return the plugin's extension descriptor for one kind; 未声明 → ``None``."""
+        return next((item for item in self.extensions(plugin_id) if item.kind == kind.value), None)
+
+    def extension_ids(self, kind: ExtensionKind) -> frozenset[str]:
+        """Return plugin ids that declare one extension kind (启用与否由调用方按配置过滤)."""
+        return frozenset(
+            plugin_id for plugin_id, items in self._extensions.items() if any(item.kind == kind.value for item in items)
+        )
+
+    def extension_instances(self, kind: ExtensionKind) -> dict[str, InstalledPlugin]:
+        """Return plugin instances declaring one kind (含禁用插件; 调用方按配置跳过)."""
+        return {plugin_id: self._plugins[plugin_id] for plugin_id in self.extension_ids(kind)}
 
     def plugin_config_schema(self, plugin_id: str) -> dict[str, object]:
         plugin = self._plugins.get(plugin_id)
@@ -294,5 +337,10 @@ class PluginManager:
 
     @staticmethod
     def _build_descriptors(plugins: dict[str, InstalledPlugin]) -> tuple[SourceDescriptor, ...]:
-        external = [plugin.descriptor() for plugin in plugins.values()]
+        external = []
+        for plugin in plugins.values():
+            try:
+                external.append(plugin.descriptor())
+            except NotImplementedError:
+                continue  # 仅扩展贡献的插件 (API v2): 无源描述符.
         return tuple(sorted([*builtin_descriptors(), *external], key=lambda item: item.id))
