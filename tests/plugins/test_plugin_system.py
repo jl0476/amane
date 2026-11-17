@@ -8,12 +8,14 @@ import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 from structlog.testing import capture_logs
 
+from amane.aggregate import build_graph, compile_priority
 from amane.config import HotSettings, PluginConfig
 from amane.crawlers.factory import CrawlerFactory
 from amane.crawlers.http import HttpClient
 from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from amane.crawlers.site_roles import ACTOR_IMAGE_SITES, ACTOR_PROFILE_SITES
-from amane.enums import ActorGender
+from amane.enums import ActorGender, MetadataField
+from amane.parsing import ContentType
 from amane.plugin import (
     ActorMetadata,
     ActorSourcePlugin,
@@ -27,6 +29,8 @@ from amane.plugin import (
     PlaybackPlugin,
     PlaybackProvider,
     PluginContext,
+    PosterSourcePlugin,
+    PosterSourceProvider,
     SourceCapability,
     SourceDescriptor,
     SourceTrait,
@@ -1521,3 +1525,267 @@ def test_actor_sites_missing_tolerated_on_lifecycle(caplog: pytest.LogCaptureFix
         manager.validate_hot_settings(disabled, require_available=False)
     assert "acme.gone" in caplog.text
     assert "disabled" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 5: 海报源 (POSTER_SOURCE 接入聚合 + 校验面 + schema 注入)
+# ---------------------------------------------------------------------------
+
+
+def poster_plugin_source(
+    plugin_id: str, *, urls: str = '("https://poster.example/a.jpg", "https://poster.example/b.jpg")'
+) -> str:
+    """生成海报源插件源码; urls 为 provider.fetch_poster 返回值的字面量."""
+    return f"""
+from pydantic import BaseModel, ConfigDict
+
+from amane.plugin import (
+    PluginContext,
+    PosterSourcePlugin,
+    PosterSourceProvider,
+    SearchQuery,
+    SourceCapability,
+    SourceDescriptor,
+)
+
+
+class _Config(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Provider(PosterSourceProvider):
+    async def fetch_poster(self, query: SearchQuery, options=None) -> tuple[str, ...]:
+        return {urls}
+
+
+class Plugin(PosterSourcePlugin):
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id={plugin_id!r},
+            name="Poster plugin",
+            version="0.1.0",
+            capabilities=frozenset({{SourceCapability.POSTER_SOURCE}}),
+            content_types=frozenset({{"censored"}}),
+            urls=("https://poster.example",),
+        )
+
+    def build_poster(self, context: PluginContext, config: BaseModel) -> PosterSourceProvider:
+        assert context.source_id == {plugin_id!r}
+        assert context.data_dir.name == {plugin_id!r}
+        return _Provider()
+"""
+
+
+class FakePosterProvider(PosterSourceProvider):
+    def __init__(self, urls: tuple[str, ...]) -> None:
+        self._urls = urls
+
+    async def fetch_poster(self, query: SearchQuery, options: FetchOptions | None = None) -> tuple[str, ...]:
+        return self._urls
+
+
+class FakePosterPlugin(PosterSourcePlugin):
+    """海报源插件替身: descriptor 声明 POSTER_SOURCE, build_poster 校验上下文并返回固定 provider."""
+
+    def __init__(self, urls: tuple[str, ...] = ("https://poster.example/a.jpg",)) -> None:
+        self._urls = urls
+
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id="acme.poster",
+            name="Poster plugin",
+            version="0.1.0",
+            capabilities=frozenset({SourceCapability.POSTER_SOURCE}),
+            content_types=frozenset({"censored"}),
+            urls=("https://poster.example",),
+        )
+
+    def build_poster(self, context: PluginContext, config: BaseModel) -> PosterSourceProvider:
+        assert context.source_id == "acme.poster"
+        assert context.data_dir.name == "acme.poster"
+        return FakePosterProvider(self._urls)
+
+
+def poster_manager(urls: tuple[str, ...] = ("https://poster.example/a.jpg",)) -> PluginManager:
+    return PluginManager({"acme.poster": FakePosterPlugin(urls)}, [])
+
+
+@pytest.mark.asyncio
+async def test_poster_source_plugin_dispatched(tmp_path: Path) -> None:
+    """工厂按 POSTER_SOURCE 能力构建海报源实例: fetch 产物仅含 poster_urls; 实例缓存复用; 禁用返回 None."""
+    write_plugin(tmp_path, "acme.poster", body=poster_plugin_source("acme.poster"))
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_poster_plugin("acme.poster")
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.poster": PluginConfig()},
+    )
+    crawler = await factory.get("acme.poster")
+    assert crawler is not None
+    result = await crawler.fetch(SearchQuery("TEST-001"))
+    assert result is not None
+    assert result.poster_urls == ["https://poster.example/a.jpg", "https://poster.example/b.jpg"]
+    assert result.title is None  # 海报源不产出标量字段
+    assert await factory.get("acme.poster") is crawler  # 实例缓存: 同一实例复用
+
+    disabled = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.poster": PluginConfig(enabled=False)},
+    )
+    assert await disabled.get("acme.poster") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("urls", "expect"),
+    [
+        pytest.param("()", None, id="empty-tuple-is-miss"),
+        pytest.param('("https://poster.example/a.jpg",)', ["https://poster.example/a.jpg"], id="urls-kept"),
+        pytest.param('"https://poster.example/a.jpg"', "raise", id="non-tuple-rejected"),
+    ],
+)
+async def test_poster_source_empty_tuple_no_hit(tmp_path: Path, urls: str, expect: object) -> None:
+    """空元组 = 未命中: 适配器转为 None (引擎按未命中处理, 链继续); 非元组返回类型直接抛出."""
+    write_plugin(tmp_path, "acme.poster", body=poster_plugin_source("acme.poster", urls=urls))
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.poster": PluginConfig()},
+    )
+    crawler = await factory.get("acme.poster")
+    assert crawler is not None
+    if expect == "raise":
+        with pytest.raises(TypeError):
+            await crawler.fetch(SearchQuery("TEST-001"))
+        return
+    if expect is None:
+        assert await crawler.fetch(SearchQuery("TEST-001")) is None
+        return
+    result = await crawler.fetch(SearchQuery("TEST-001"))
+    assert result is not None
+    assert result.poster_urls == expect
+
+
+def test_poster_id_accepted_in_field_chain() -> None:
+    """海报 id 写入 content_routes 与 poster_urls 字段链 → 显式写入口径 (strict) 校验通过."""
+    manager = poster_manager()
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {
+                "content_routes": {"censored": ["javdb", "acme.poster"]},
+                "field_priority": {"poster_urls": ["acme.poster", "javdb"]},
+            }
+        }
+    )
+    manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+
+    blacklist = HotSettings.model_validate({"scraping": {"field_blacklist": {"poster_urls": ["acme.poster"]}}})
+    manager.validate_hot_settings(blacklist, require_available=False, strict_reference_checks=True)
+
+
+@pytest.mark.parametrize(
+    ("mapping", "field"),
+    [
+        pytest.param("field_priority", "title", id="priority-title"),
+        pytest.param("field_priority", "thumb_urls", id="priority-thumb"),
+        pytest.param("field_blacklist", "title", id="blacklist-title"),
+        pytest.param("field_blacklist", "trailer_urls", id="blacklist-trailer"),
+    ],
+)
+def test_poster_id_rejected_in_non_poster_field(mapping: str, field: str) -> None:
+    """海报 id 出现在 poster_urls 以外的字段链 → ValueError (该源提供不了该字段)."""
+    manager = poster_manager()
+    hot = HotSettings.model_validate({"scraping": {mapping: {field: ["acme.poster"]}}})
+    with pytest.raises(ValueError, match=r"acme\.poster"):
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+
+
+def test_poster_source_route_content_type_mismatch() -> None:
+    """海报源只进其声明 content_types 的路由; 未声明类型 → ValueError."""
+    manager = poster_manager()
+    ok = HotSettings.model_validate({"scraping": {"content_routes": {"censored": ["acme.poster"]}}})
+    manager.validate_hot_settings(ok, require_available=False, strict_reference_checks=True)
+    mismatch = HotSettings.model_validate({"scraping": {"content_routes": {"western": ["acme.poster"]}}})
+    with pytest.raises(ValueError, match="does not support content type"):
+        manager.validate_hot_settings(mismatch, require_available=False)
+
+
+def test_poster_source_disabled_reference_strict_vs_lifecycle(caplog: pytest.LogCaptureFixture) -> None:
+    """海报 id 引用已禁用插件: 显式写入 → ValueError; 生命周期路径 → warning 容忍."""
+    manager = poster_manager()
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {
+                "content_routes": {"censored": ["acme.poster"]},
+                "field_priority": {"poster_urls": ["acme.poster"]},
+            },
+            "plugins": {"acme.poster": {"config": {}, "enabled": False}},
+        }
+    )
+    with pytest.raises(ValueError, match="disabled poster source") as excinfo:
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(hot, require_available=False)
+    assert "disabled" in caplog.text
+
+
+def test_poster_id_in_route_schema(tmp_path: Path) -> None:
+    """content_routes/field_priority/field_blacklist 的 enum 注入海报源 id (与 FILM_METADATA id 合一)."""
+    write_plugin(tmp_path, "acme.poster", body=poster_plugin_source("acme.poster"))
+    write_plugin(tmp_path, "acme.play", body=playback_plugin_source("acme.play"))
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    defs = schema.get("$defs")
+    assert isinstance(defs, dict)
+    scraping = defs.get("ScrapingConfig")
+    assert isinstance(scraping, dict)
+    properties = scraping.get("properties")
+    assert isinstance(properties, dict)
+    for field_name in ("content_routes", "field_priority", "field_blacklist"):
+        field = properties.get(field_name)
+        assert isinstance(field, dict)
+        additional = field.get("additionalProperties")
+        assert isinstance(additional, dict)
+        items = additional.get("items")
+        assert isinstance(items, dict)
+        enum = items.get("enum")
+        assert isinstance(enum, list)
+        assert "acme.poster" in enum, field_name
+        assert "acme.play" not in enum, field_name
+
+
+@pytest.mark.asyncio
+async def test_poster_id_in_routes_end_to_end(tmp_path: Path) -> None:
+    """启用海报插件: 含海报 id 的 content_routes/field_priority 通过显式写入校验, 聚合链含该节点."""
+    write_plugin(tmp_path, "acme.poster", body=poster_plugin_source("acme.poster"))
+    manager = PluginManager.discover(tmp_path)
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {
+                "content_routes": {"censored": ["javdb", "acme.poster"]},
+                "field_priority": {"poster_urls": ["acme.poster", "javdb"]},
+            }
+        }
+    )
+    # PATCH /config 预览校验口径 (调用点接线归任务 8): require_available=False + strict_reference_checks=True.
+    manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+
+    fp = compile_priority(
+        hot.scraping.content_routes[ContentType.CENSORED], hot.scraping.field_priority, hot.scraping.field_blacklist
+    )
+    graph = build_graph(fp, {}, poster_sites=frozenset({"acme.poster"}))
+    assert [node.site for node in graph.field_chains[MetadataField.POSTER_URLS]] == ["acme.poster", "javdb"]
+    poster_chains = [
+        field for field, chain in graph.field_chains.items() if any(node.site == "acme.poster" for node in chain)
+    ]
+    assert poster_chains == [MetadataField.POSTER_URLS]

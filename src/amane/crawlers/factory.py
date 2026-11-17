@@ -16,6 +16,7 @@ from ..plugins.api import (
     FaceDetectorExtension,
     FilmSourceProvider,
     PluginContext,
+    PosterSourceProvider,
     WatermarkStyleExtension,
     WatermarkStyleProvider,
 )
@@ -86,11 +87,47 @@ class _PluginActorProviderAdapter(ActorSourceProvider):
         return await self._provider.check_connectivity()
 
 
+class _PluginPosterProviderAdapter(FilmSourceProvider):
+    """海报源 provider 适配为聚合引擎的取数协议: fetch_poster 的 URL 元组转成仅含 poster_urls 的快照.
+
+    输出只进入 poster_urls 候选序列 (引擎按 descriptor 能力裁剪字段链), 不产出标量字段.
+    空元组 = 未命中 → None (与影片源 None 同语义: 记 failed, 不写 raw 快照, 链继续);
+    非元组返回类型属插件侧缺陷, 抛 TypeError 交由 invoke_source 记失败.
+    """
+
+    def __init__(
+        self,
+        provider: PosterSourceProvider,
+        *,
+        http_client: HttpClient,
+        descriptor: SourceDescriptor | None = None,
+    ) -> None:
+        self._provider = provider
+        self._http = http_client
+        self._descriptor = descriptor
+
+    async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -> MediaMetadata | None:
+        result = await self._provider.fetch_poster(query, options)
+        if not isinstance(result, tuple):
+            raise TypeError("poster provider must return tuple[str, ...]")
+        if not result:
+            return None
+        return MediaMetadata(number=query.number, poster_urls=list(result))
+
+    async def check_connectivity(self) -> ConnectivityOutcome:
+        """海报源 provider 不声明自定探测: 按 descriptor 的首个 URL 探测 (与影片插件同款)."""
+        urls = self._descriptor.urls if self._descriptor is not None else ()
+        if not urls:
+            return ConnectivityOutcome.skipped(SkipReason.NO_URL)
+        return await probe_get(self._http.web_client, urls[0])
+
+
 if TYPE_CHECKING:
     # 结构性协议没有运行期检查: 在此静态断言适配器满足工厂下游声明的协议.
     _adapter_crawler_like: type[CrawlerLike] = _PluginProviderAdapter
     _adapter_connectivity_probe: type[ConnectivityProbe] = _PluginProviderAdapter
     _adapter_actor_fetcher: type[ActorFetcher] = _PluginActorProviderAdapter
+    _adapter_poster_crawler_like: type[CrawlerLike] = _PluginPosterProviderAdapter
 
 
 class CrawlerFactory:
@@ -143,10 +180,15 @@ class CrawlerFactory:
             return instance
 
         manager = self._plugin_manager
-        if manager is None or not manager.has_film_plugin(name):
+        if manager is None:
             logger.error("crawler not registered", name=name)
             return None
-        return await self._get_plugin(manager, name)
+        if manager.has_film_plugin(name):
+            return await self._get_plugin(manager, name)
+        if manager.has_poster_plugin(name):
+            return await self._get_poster_plugin(manager, name)
+        logger.error("crawler not registered", name=name)
+        return None
 
     async def _get_plugin(self, manager: PluginManager, name: str) -> FilmSourceProvider | None:
         # 插件禁用返回 None; data_dir 缺失抛 RuntimeError.
@@ -169,6 +211,34 @@ class CrawlerFactory:
             config=config,
         )
         adapter = _PluginProviderAdapter(
+            provider,
+            http_client=self._http,
+            descriptor=manager.descriptor(name),
+        )
+        self._instances[name] = adapter
+        return adapter
+
+    async def _get_poster_plugin(self, manager: PluginManager, name: str) -> FilmSourceProvider | None:
+        """构建海报源插件实例; 与影片源共用一份实例缓存, 禁用返回 None (data_dir 缺失抛 RuntimeError)."""
+        config = self._plugin_configs.get(name, PluginConfig())
+        if not config.enabled:
+            logger.info("poster source plugin disabled", source=name)
+            return None
+        if self._data_dir is None:
+            raise RuntimeError("data_dir is required for poster source plugins")
+        plugin_dir = self._data_dir / "plugins" / name
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        provider = manager.build_poster_provider(
+            name,
+            context=PluginContext(
+                source_id=name,
+                http_client=self._http,
+                web_client=self._http.web_client,
+                data_dir=plugin_dir,
+            ),
+            config=config,
+        )
+        adapter = _PluginPosterProviderAdapter(
             provider,
             http_client=self._http,
             descriptor=manager.descriptor(name),

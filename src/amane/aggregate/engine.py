@@ -5,6 +5,8 @@
 执行: 未声明依赖的节点并发请求, 声明 ``SourceTrait.NEEDS_PARTIAL`` 的来源在第二段并发请求;
 段间把已定值的单源字段与第一段已抓到的图片地址交给第二段 (只读). 单源字段沿链取第一个非空值, 链上存在未处理节点时中断该字段.
 不在 crawlers 映射中的站点标成已处理空结果, 不写入 failed / sites_queried, 也不调用 invoke_source.
+海报源 (``POSTER_SOURCE``) 节点只进 ``poster_urls`` 字段链: 输出按链序并入候选序列, 不参与标量字段;
+被 blacklist 从该链剔除时整源不运行.
 """
 
 import asyncio
@@ -124,11 +126,12 @@ async def aggregate(
     on_progress: ProgressCallback | None = None,
     multi_lang_sites: frozenset[SourceName] = MULTI_LANGUAGE_SOURCE_IDS,
     deferred_sites: frozenset[SourceName] = frozenset(),
+    poster_sites: frozenset[SourceName] = frozenset(),
 ) -> AggregateResult:
     fl = field_language or {}
     snapshots = cache or {}
 
-    graph = build_graph(field_priority, fl, multi_lang_sites=multi_lang_sites)
+    graph = build_graph(field_priority, fl, multi_lang_sites=multi_lang_sites, poster_sites=poster_sites)
     current().debug("fetch graph built", graph=str(graph))
     state = await execute_graph(
         graph, crawlers, query, snapshots, on_progress=on_progress, deferred_sites=deferred_sites
@@ -315,20 +318,30 @@ def build_graph(
     field_language: FieldLanguage,
     multi_lang_fields: frozenset[MetadataField] = LANG_METADATA_FIELD_SET,
     multi_lang_sites: frozenset[SourceName] = MULTI_LANGUAGE_SOURCE_IDS,
+    poster_sites: frozenset[SourceName] = frozenset(),
 ) -> FetchGraph:
+    # 海报源节点只进 poster_urls 字段链: 其输出是 URL 候选序列, 不参与标量字段 (P4 设计 §4.2).
+    poster = {str(site) for site in poster_sites}
+    chains: dict[MetadataField, Sequence[SourceName]] = {
+        field: field_priority[field]
+        if field == MetadataField.POSTER_URLS
+        else [site for site in field_priority[field] if str(site) not in poster]
+        for field in ALL_FIELDS
+    }
+
     # 节点集合由字段链的并集推导: 被全部字段排除的站点不产生节点.
     # 登记顺序 = 字段与优先级链上的首次出现顺序, 该顺序决定 sites_queried / failed 的写入顺序.
     # 站点只要在任一字段上需要语言, 该站统一用带语言节点 (一次请求同时满足两类字段).
     site_langs: dict[str, set[Language]] = defaultdict(set)
     for field in ALL_FIELDS:
-        for site in field_priority[field]:
+        for site in chains[field]:
             lang = _resolve_lang(str(site), field, field_language, multi_lang_fields, multi_lang_sites)
             if lang is not None:
                 site_langs[str(site)].add(lang)
 
     registry: dict[SourceKey, FetchNode] = {}
     for field in ALL_FIELDS:
-        for site in field_priority[field]:
+        for site in chains[field]:
             name = str(site)
             langs: list[Language | None] = [lang for lang in Language if lang in site_langs[name]] or [None]
             for lang in langs:
@@ -341,7 +354,7 @@ def build_graph(
     for field in ALL_FIELDS:
         chain: list[FetchNode] = []
         seen: set[SourceKey] = set()
-        for site in field_priority[field]:
+        for site in chains[field]:
             field_lang = _resolve_lang(str(site), field, field_language, multi_lang_fields, multi_lang_sites)
             node = _find_best_node(str(site), field_lang, registry)
             if node and node.cache_key not in seen:

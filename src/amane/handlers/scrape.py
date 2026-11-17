@@ -12,7 +12,7 @@ from ..media import materialize_images
 from ..media.crop import DetectorBuilder
 from ..observability import current
 from ..observability.models import SiteOutcomeKind
-from ..plugins.models import SourceDescriptor, SourceTrait
+from ..plugins.models import SourceCapability, SourceDescriptor, SourceTrait
 from ._common import ensure_oshash, finalize_media_file
 from .models import ActorScrapePayload, CacheKind, OrganizePayload, ScrapePayload, ScrapeResult
 from .protocol import FollowupTask, TaskHandler, TaskResult
@@ -61,6 +61,12 @@ class ScrapeHandler(TaskHandler[ScrapePayload, ScrapeResult]):
         self._multi_language_sources = frozenset(d.id for d in catalog if SourceTrait.MULTI_LANGUAGE in d.traits)
         self._partial_sources = frozenset(d.id for d in catalog if SourceTrait.NEEDS_PARTIAL in d.traits)
         self._file_hash_sources = frozenset(d.id for d in catalog if SourceTrait.USES_FILE_HASH in d.traits)
+        # 仅海报能力的来源交给引擎裁剪字段链; 兼具影片能力的来源按影片源参与全部字段.
+        self._poster_sources = frozenset(
+            d.id
+            for d in catalog
+            if d.supports(SourceCapability.POSTER_SOURCE) and not d.supports(SourceCapability.FILM_METADATA)
+        )
 
     async def handle(self, payload: ScrapePayload) -> TaskResult[ScrapeResult]:
         bind_contextvars(number=payload.number)
@@ -125,6 +131,7 @@ class ScrapeHandler(TaskHandler[ScrapePayload, ScrapeResult]):
             on_progress=_on_fetch_progress,
             multi_lang_sites=self._multi_language_sources,
             deferred_sites=frozenset(name for name in crawlers if name in self._partial_sources),
+            poster_sites=self._poster_sources,
         )
 
         # 站点结果已由引擎 _fetch_one 逐条上报到 summary.outcomes; 这里只记录调度顺序.

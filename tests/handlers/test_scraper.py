@@ -58,6 +58,18 @@ class EmptySearchCrawler:
         return None
 
 
+class PosterAdapterCrawler:
+    """海报源替身: fetch 产物与宿主海报适配器一致 (仅 poster_urls 有值)."""
+
+    def __init__(self, urls: list[str]):
+        self._urls = urls
+
+    async def fetch(self, query, options=None) -> MediaMetadata | None:
+        if not self._urls:
+            return None
+        return MediaMetadata(number=query.number, poster_urls=list(self._urls))
+
+
 class FakeFactory:
     """伪造的 CrawlerFactory, 返回预配置的爬虫实例"""
 
@@ -534,6 +546,107 @@ class TestContentRoutesFiltering:
         assert metadata.title == "FromDMM"
         assert metadata.studio == "StudioJavDB"
         assert set(factory.requested) == {SiteName.JAVDB, SiteName.DMM}
+
+
+class TestPosterSource:
+    """P4 任务 5: 海报源插件经路由调度, URL 经 ResourceStore 统一通道下载."""
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_poster_source_content_types_gate(self, repo: Repository, resource_store):
+        """content_types 不匹配的番号不调度海报源: 调度资格真值是 content_routes."""
+        catalog = (
+            SourceDescriptor(
+                id="acme.poster",
+                name="poster",
+                capabilities=frozenset({"poster_source"}),
+                content_types=frozenset({"censored"}),
+            ),
+        )
+        factory = RecordingFactory(
+            {"javdb": MockCrawler(), "acme.poster": PosterAdapterCrawler(["https://poster.example/p.jpg"])}
+        )
+        config = _config_with(
+            {
+                ContentType.CENSORED: [SiteName.JAVDB, "acme.poster"],
+                ContentType.WESTERN: [SiteName.JAVDB],
+            }
+        )
+        h = ScrapeHandler(
+            repo=repo,
+            factory=factory,
+            resource_store=resource_store,
+            pipeline_config=config,
+            source_catalog=catalog,
+        )
+        media = await repo.create_media_file(library_id=1, path="/media/GATE-001.mp4")
+
+        result = await h.handle(
+            ScrapePayload(media_file_id=media.id, number="GATE-001", content_type=ContentType.WESTERN)
+        )
+        assert result.success is True
+        assert factory.requested == [SiteName.JAVDB]  # 海报源未声明该类型: 不调度
+
+        result = await h.handle(
+            ScrapePayload(media_file_id=media.id, number="GATE-001", content_type=ContentType.CENSORED)
+        )
+        assert result.success is True
+        assert factory.requested == [SiteName.JAVDB, "acme.poster"]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_poster_source_download_via_store(self, repo: Repository, resource_store):
+        """海报源 URL 与其它来源同池物化: 经 ResourceStore 统一通道下载落盘."""
+        from typing import cast
+
+        from PIL import Image
+
+        from amane.net.http import WebClient
+
+        class FakeWebClient:
+            def __init__(self):
+                self.downloaded: list[str] = []
+
+            async def download(self, url, dest, **kwargs) -> bool:
+                self.downloaded.append(url)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (600, 900), "blue").save(dest)
+                return True
+
+            async def get_filesize(self, url, **kwargs):
+                return None
+
+            async def resolve_final_url(self, url, **kwargs) -> str:
+                return url
+
+        catalog = (
+            SourceDescriptor(
+                id="acme.poster",
+                name="poster",
+                capabilities=frozenset({"poster_source"}),
+                content_types=frozenset({"censored"}),
+            ),
+        )
+        config = _config_with({ContentType.CENSORED: ["acme.poster"]})
+        client = FakeWebClient()
+        h = ScrapeHandler(
+            repo=repo,
+            factory=FakeFactory({"acme.poster": PosterAdapterCrawler(["https://poster.example/p.jpg"])}),
+            resource_store=resource_store,
+            pipeline_config=config,
+            web_client=cast("WebClient", client),
+            source_catalog=catalog,
+        )
+        media = await repo.create_media_file(library_id=1, path="/media/POSTER-100.mp4")
+        result = await h.handle(
+            ScrapePayload(media_file_id=media.id, number="POSTER-100", content_type=ContentType.CENSORED)
+        )
+
+        assert result.success is True
+        metadata = await repo.get_metadata_by_number("POSTER-100")
+        assert metadata is not None
+        assert metadata.poster_urls == ["https://poster.example/p.jpg"]
+        assert client.downloaded == ["https://poster.example/p.jpg"]
+        stored = await resource_store.get_by_url("https://poster.example/p.jpg")
+        assert stored is not None
 
 
 class TestRawCacheWriteback:

@@ -1307,3 +1307,137 @@ class TestWebsite:
 
         assert state.result.field_sources["title"] == "avsox:jp"
         assert state.result.website == "http://avsox.click/ja/1"
+
+
+# ============================================================
+# P4 任务 5: 海报源 (POSTER_SOURCE 节点只进 poster_urls 字段链)
+# ============================================================
+
+POSTER = "acme.poster"
+
+
+class PosterMock:
+    """海报源替身: fetch 产物与宿主海报适配器一致 (仅 poster_urls 有值的 MediaMetadata)."""
+
+    def __init__(self, urls: tuple[str, ...]):
+        self._urls = urls
+        self.fetch_calls = 0
+
+    async def fetch(self, query, options=None) -> MediaMetadata | None:
+        self.fetch_calls += 1
+        if not self._urls:
+            return None
+        return MediaMetadata(number=query.number, poster_urls=list(self._urls))
+
+
+class RecordingPoster:
+    """记录收到的 partial_result 的海报源替身 (验证两段执行)."""
+
+    def __init__(self, urls: tuple[str, ...]):
+        self._urls = urls
+        self.partials: list[AggregatedMetadata | None] = []
+
+    async def fetch(self, query, options=None) -> MediaMetadata | None:
+        self.partials.append(query.partial_result)
+        return MediaMetadata(number=query.number, poster_urls=list(self._urls))
+
+
+class TestPosterSource:
+    @pytest.mark.asyncio
+    async def test_poster_source_urls_enter_chain(self):
+        """海报源输出按 field_priority 并入 poster_urls 链, 与 FILM_METADATA 来源同链交错去重."""
+        fp = compile_priority([DB, POSTER, DMM], {MetadataField.POSTER_URLS: [POSTER, DMM]})
+        crawlers = {
+            K1: MockCrawler(MediaMetadata(number="X", title="T", poster_urls=["http://db/p.jpg"])),
+            K2: MockCrawler(MediaMetadata(number="X", poster_urls=["http://dmm/p.jpg", "http://shared/p.jpg"])),
+            POSTER: PosterMock(("http://poster/a.jpg", "http://dmm/p.jpg")),
+        }
+
+        result = await aggregate(SearchQuery("X"), crawlers, fp, {}, poster_sites=frozenset({POSTER}))
+
+        # 链序 [POSTER, DMM, DB]: 三方输出按链序拼接, 相同地址只保留首次出现.
+        assert result.metadata.poster_urls == [
+            "http://poster/a.jpg",
+            "http://dmm/p.jpg",
+            "http://shared/p.jpg",
+            "http://db/p.jpg",
+        ]
+        # 海报源不产出标量字段: 标量仍由影片源定值.
+        assert result.metadata.title == "T"
+        assert result.field_sources["title"] == K1
+
+    @pytest.mark.asyncio
+    async def test_poster_source_skips_scalar_fields(self):
+        """路由内的海报源被引擎从标量字段链裁剪, 只保留在 poster_urls 链上."""
+        fp = defaultdict(lambda: [POSTER, DB])
+        graph = build_graph(fp, {}, poster_sites=frozenset({POSTER}))
+
+        for field, chain in graph.field_chains.items():
+            sites = [node.site for node in chain]
+            if field == MetadataField.POSTER_URLS:
+                assert POSTER in sites
+            else:
+                assert POSTER not in sites, field
+
+        state = await execute_graph(
+            graph,
+            {K1: MockCrawler(_full_metadata(number="X")), POSTER: PosterMock(("http://poster/a.jpg",))},
+            SearchQuery("X"),
+        )
+        assert state.result.title == "T"
+        # 链序 [POSTER, DB]: 海报源输出在链首.
+        assert state.result.poster_urls == ["http://poster/a.jpg", "http://p.jpg"]
+        assert POSTER in state.sites_queried
+
+    @pytest.mark.asyncio
+    async def test_poster_source_respects_blacklist(self):
+        """poster_urls 链排除海报源: 节点不入图, 整源不运行, 不写 failed / sites_queried."""
+        fp = compile_priority([DB, POSTER], {}, {MetadataField.POSTER_URLS: [POSTER]})
+        graph = build_graph(fp, {}, poster_sites=frozenset({POSTER}))
+
+        poster = PosterMock(("http://poster/a.jpg",))
+        state = await execute_graph(
+            graph,
+            {K1: MockCrawler(_full_metadata(number="X")), POSTER: poster},
+            SearchQuery("X"),
+        )
+
+        assert all(node.site != POSTER for node in graph.nodes)
+        assert poster.fetch_calls == 0
+        assert state.result.poster_urls == ["http://p.jpg"]
+        assert POSTER not in state.sites_queried
+        assert POSTER not in state.failed
+
+    @pytest.mark.asyncio
+    async def test_poster_source_empty_tuple_no_hit(self):
+        """海报源未命中 (空元组经适配器转 None) → 记 failed, poster_urls 链继续由影片源补位."""
+        fp = compile_priority([DB, POSTER], {})
+        state = await execute_graph(
+            build_graph(fp, {}, poster_sites=frozenset({POSTER})),
+            {K1: MockCrawler(_full_metadata(number="X")), POSTER: PosterMock(())},
+            SearchQuery("X"),
+        )
+
+        assert state.result.poster_urls == ["http://p.jpg"]
+        assert POSTER in state.failed
+
+    @pytest.mark.asyncio
+    async def test_needs_partial_trait_works_for_poster(self):
+        """声明 needs_partial 的海报源进入第二段, 拿到含第一段图片地址的 partial_result."""
+        fp = compile_priority([DB, POSTER], {})
+        graph = build_graph(fp, {}, poster_sites=frozenset({POSTER}))
+
+        first = RecordingCrawler(_full_metadata(number="X", poster_urls=["http://p1.jpg"]))
+        poster = RecordingPoster(("http://poster/a.jpg",))
+        state = await execute_graph(
+            graph,
+            {K1: first, POSTER: poster},
+            SearchQuery("X"),
+            deferred_sites=frozenset({POSTER}),
+        )
+
+        assert first.partials == [None]
+        assert len(poster.partials) == 1
+        assert poster.partials[0] is not None
+        assert poster.partials[0].poster_urls == ["http://p1.jpg"]
+        assert state.result.poster_urls == ["http://p1.jpg", "http://poster/a.jpg"]

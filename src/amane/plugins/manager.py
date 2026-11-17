@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from ..config.manager import HotSettings
 from ..crawlers.site_roles import FILM_METADATA_SITES, builtin_descriptors
-from ..enums import BUILTIN_FACE_DETECTOR, SiteName
+from ..enums import BUILTIN_FACE_DETECTOR, MetadataField, SiteName
 from .api import (
     ActorSourcePlugin,
     ActorSourceProvider,
@@ -21,6 +21,8 @@ from .api import (
     PlaybackPlugin,
     PlaybackProvider,
     PluginContext,
+    PosterSourcePlugin,
+    PosterSourceProvider,
 )
 from .models import (
     ExtensionDescriptor,
@@ -201,6 +203,15 @@ class PluginManager:
             )
         )
 
+    def has_poster_plugin(self, plugin_id: str) -> bool:
+        plugin = self._plugins.get(plugin_id)
+        descriptor = self.descriptor(plugin_id)
+        return (
+            isinstance(plugin, PosterSourcePlugin)
+            and descriptor is not None
+            and descriptor.supports(SourceCapability.POSTER_SOURCE)
+        )
+
     def origin(self, plugin_id: str) -> PluginOrigin | None:
         return self._origins.get(plugin_id)
 
@@ -299,8 +310,13 @@ class PluginManager:
         if not isinstance(properties, dict):
             return out
 
+        # 字段链 enum: FILM_METADATA 与 POSTER_SOURCE 来源合一 (海报 id 合法出现在
+        # content_routes 与 poster_urls 链上, 细粒度限制由 validate_hot_settings 承接, 设计 §4.2).
         source_ids = [
-            descriptor.id for descriptor in self.descriptors() if descriptor.supports(SourceCapability.FILM_METADATA)
+            descriptor.id
+            for descriptor in self.descriptors()
+            if descriptor.supports(SourceCapability.FILM_METADATA)
+            or descriptor.supports(SourceCapability.POSTER_SOURCE)
         ]
         for field_name in ("content_routes", "field_priority", "field_blacklist"):
             field = properties.get(field_name)
@@ -337,10 +353,14 @@ class PluginManager:
                 )
                 if descriptor is None:
                     continue
-                if not descriptor.supports(SourceCapability.FILM_METADATA):
-                    raise ValueError(f"source {source_id!r} cannot provide film metadata")
+                if not (
+                    descriptor.supports(SourceCapability.FILM_METADATA)
+                    or descriptor.supports(SourceCapability.POSTER_SOURCE)
+                ):
+                    raise ValueError(f"source {source_id!r} cannot provide film metadata or poster URLs")
                 if descriptor.content_types and content_type not in descriptor.content_types:
                     raise ValueError(f"source {source_id!r} does not support content type {content_type!r}")
+                self._check_poster_enabled(descriptor, str(source_id), hot, field=field, strict=strict_reference_checks)
 
         for prefix, mapping in (
             ("scraping.field_priority", hot.scraping.field_priority),
@@ -353,6 +373,16 @@ class PluginManager:
                         str(source_id), known, require_available=require_available, field=field
                     )
                     if descriptor is None:
+                        continue
+                    if self._is_poster_only(descriptor):
+                        # 海报源只提供 poster_urls: 其它字段链 → ValueError (设计 §4.2 校验面).
+                        if meta_field != MetadataField.POSTER_URLS:
+                            raise ValueError(
+                                f"poster source {source_id!r} cannot provide metadata field {meta_field!r}"
+                            )
+                        self._check_poster_enabled(
+                            descriptor, str(source_id), hot, field=field, strict=strict_reference_checks
+                        )
                         continue
                     if not descriptor.supports(SourceCapability.FILM_METADATA):
                         raise ValueError(f"source {source_id!r} cannot provide film metadata")
@@ -420,6 +450,30 @@ class PluginManager:
                     logger.warning("actor site %s disabled in configuration", site_id)
 
     @staticmethod
+    def _is_poster_only(descriptor: SourceDescriptor) -> bool:
+        """仅声明 POSTER_SOURCE 的来源: 字段链限制按海报源判定; 同时声明 FILM_METADATA 的来源按影片源判定."""
+        return descriptor.supports(SourceCapability.POSTER_SOURCE) and not descriptor.supports(
+            SourceCapability.FILM_METADATA
+        )
+
+    def _check_poster_enabled(
+        self, descriptor: SourceDescriptor, source_id: str, hot: HotSettings, *, field: str, strict: bool
+    ) -> None:
+        """海报源引用的启用性校验 (P4 设计 §4.7, 与 face_detector/演员站点同构).
+
+        已禁用在场的海报源: 用户显式写入 → ValueError (显式选择须先启用); 生命周期路径 →
+        warning 容忍, 运行期由工厂按禁用跳过 (来源不在 crawlers 中即不调度).
+        存在性沿用字段链引用的既有语义 (_descriptor_for_route), 不受 strict 参数约束.
+        """
+        if not self._is_poster_only(descriptor) or hot.plugins.get(source_id, PluginConfig()).enabled:
+            return
+        if strict:
+            raise ValueError(f"{field} references disabled poster source {source_id!r}")
+        logger.warning(
+            "poster source %s disabled in configuration", source_id, extra={"source": source_id, "field": field}
+        )
+
+    @staticmethod
     def _descriptor_for_route(
         source_id: str,
         known: dict[str, SourceDescriptor],
@@ -481,6 +535,22 @@ class PluginManager:
         provider = plugin.build_actor(context, typed_config)
         if not isinstance(provider, ActorSourceProvider):
             raise TypeError("plugin build_actor() must return an ActorSourceProvider")
+        return provider
+
+    def build_poster_provider(
+        self,
+        plugin_id: str,
+        *,
+        context: PluginContext,
+        config: PluginConfig,
+    ) -> PosterSourceProvider:
+        plugin = self._plugins.get(plugin_id)
+        if plugin is None or not isinstance(plugin, PosterSourcePlugin):
+            raise KeyError(plugin_id)
+        typed_config = self.validate_plugin_config(plugin_id, config)
+        provider = plugin.build_poster(context, typed_config)
+        if not isinstance(provider, PosterSourceProvider):
+            raise TypeError("plugin build_poster() must return a PosterSourceProvider")
         return provider
 
     @staticmethod
