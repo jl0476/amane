@@ -913,6 +913,15 @@ class OrganizeCommonConfig(BaseModel):
     显式设 False 才转为「目标已存在则跳过」.
     """
 
+    strategy: str = ""
+    """整理落位策略插件 id; 空 = 内置默认 (设计 §4.6).
+
+    合法值 = 空 ∪ 已启用 ORGANIZE_STRATEGY 扩展插件 id: 用户显式写入按
+    plugins/manager.py::validate_hot_settings 的 strict 机制校验; 库级覆盖存
+    config_overrides 表, 不经该机制 —— 覆盖值引用失效属运行期失效, warning 后
+    交还默认流程, 不阻断整理 (handlers/file.py::_resolve_organize_placement).
+    """
+
 
 class NamingConfig(BaseModel):
     """命名模板与语法. 字段与 Library 行的模板类字段一一对应."""

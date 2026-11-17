@@ -18,7 +18,7 @@ from amane.config import HotSettings, MetadataConfig, ScrapingConfig, WatermarkC
 from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from amane.db.models import Library, MediaFile, MediaFileStatus, Metadata
 from amane.db.repo_types import WriteMode
-from amane.enums import CropStrategy, DownloadableResource
+from amane.enums import CropStrategy, DownloadableResource, LinkMode
 from amane.handlers import OrganizeHandler, OrganizePayload, ScrapeHandler, ScrapePayload
 from amane.handlers.file import (
     FileOperationsResult,
@@ -32,6 +32,12 @@ from amane.media import crop as crop_mod
 from amane.media.resource_store import TMP_MARK, internal_url_hash
 from amane.organize import MoveMode, PlaceOutcome, ResolvedPaths, resolve_paths
 from amane.parsing import ContentType, parse_file_info
+from amane.plugins.api import (
+    OrganizeConfigSummary,
+    OrganizePlacement,
+    OrganizeStrategyContext,
+    OrganizeStrategyProvider,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -2708,3 +2714,416 @@ async def test_acquire_candidates_local_edge_cases(resource_store: ResourceStore
     assert got_internal is not None
     with Image.open(got_internal) as img:
         assert img.size == (376, 538)
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 7: 整理策略 (插件覆盖视频落点与落位模式, 设计 §4.6)
+# ---------------------------------------------------------------------------
+
+
+class _ScriptedStrategy(OrganizeStrategyProvider):
+    """脚本化策略替身: 返回预置 placement 或抛错, 记录收到的 ctx."""
+
+    def __init__(self, placement: OrganizePlacement | None = None, *, error: Exception | None = None) -> None:
+        self.placement = placement
+        self.error = error
+        self.contexts: list[OrganizeStrategyContext] = []
+
+    def apply(self, ctx: OrganizeStrategyContext) -> OrganizePlacement | None:
+        self.contexts.append(ctx)
+        if self.error is not None:
+            raise self.error
+        return self.placement
+
+
+class _ScriptedStrategyBuilder:
+    """策略构建回调替身: 返回预置 provider (None = 未注册/已禁用的运行期汇点), 记录请求的 id.
+
+    ``known_ids`` 非 None 时按注册表语义解析: 不在集合内的 id 返回 None (引用失效).
+    """
+
+    def __init__(self, provider: OrganizeStrategyProvider | None, *, known_ids: set[str] | None = None) -> None:
+        self.provider = provider
+        self.known_ids = known_ids
+        self.requested: list[str] = []
+
+    def __call__(self, strategy_id: str) -> OrganizeStrategyProvider | None:
+        self.requested.append(strategy_id)
+        if self.known_ids is not None and strategy_id not in self.known_ids:
+            return None
+        return self.provider
+
+
+async def _seed_strategy_library(
+    repo: Repository, tmp_path: Path, name: str = "t", root_name: str = "lib"
+) -> tuple[Library, Path, MediaFile]:
+    """建库 + incoming 源文件 + 元数据 + 索引行; strategy 覆盖指向 acme.strategy."""
+    lib_root = tmp_path / root_name
+    src_dir = lib_root / "incoming"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "NSFS-039.mp4"
+    src.write_bytes(b"video")
+    lib = await repo.create_library(name=name, path=str(lib_root), write_nfo=False)
+    assert lib.id is not None
+    await repo.upsert_config_override(lib.id, "common", {"strategy": "acme.strategy"})
+    meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta.id is not None
+    media = await repo.create_media_file(
+        lib.id, path=str(src), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+    assert media.id is not None
+    return lib, src, media
+
+
+@pytest.mark.asyncio
+async def test_strategy_overrides_dest(resource_store: ResourceStore, tmp_path: Path) -> None:
+    """插件 dest 生效: 视频落到插件返回的路径, 模板渲染路径不再落盘."""
+    lib_root = tmp_path / "lib"
+    src = lib_root / "incoming" / "MIDV-123.mp4"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"movie")
+    plugin_dest = lib_root / "vault" / "kept.mp4"
+
+    info = parse_file_info(src)
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=plugin_dest, mode=MoveMode.MOVE))
+    builder = _ScriptedStrategyBuilder(strategy)
+    paths = _paths(lib_root)
+    result = await execute_file_operations(
+        media_file=MediaFile(path=str(src), library_id=1),
+        metadata=Metadata(number="MIDV-123"),
+        paths=paths,
+        move_mode=MoveMode.MOVE,
+        resource_store=resource_store,
+        file_info=info,
+        config=HotSettings(),
+        library=Library(name="t", path=str(lib_root)),
+        write_nfo=False,
+        strategy="acme.strategy",
+        strategy_builder=builder,
+    )
+
+    assert result.outcome is PlaceOutcome.PLACED
+    assert result.dest == plugin_dest
+    assert plugin_dest.read_bytes() == b"movie"
+    assert not src.exists()
+    assert not paths.video.exists()
+    assert builder.requested == ["acme.strategy"]
+    # ctx 快照: 宿主已渲染的目标 / 源路径 / 元数据行 / 生效配置摘要.
+    assert len(strategy.contexts) == 1
+    ctx = strategy.contexts[0]
+    assert ctx.video_dest == paths.video
+    assert ctx.source_path == src
+    assert ctx.metadata.number == "MIDV-123"
+    assert ctx.file_info is info
+    assert ctx.config == OrganizeConfigSummary(overwrite_video=False, overwrite_image=True, link_mode=LinkMode.STRM)
+
+
+@pytest.mark.parametrize("placement_mode", [MoveMode.MOVE, MoveMode.COPY, MoveMode.HARDLINK, MoveMode.SYMLINK])
+@pytest.mark.asyncio
+async def test_strategy_overrides_mode(resource_store: ResourceStore, tmp_path: Path, placement_mode: MoveMode) -> None:
+    """placement.mode 生效: 宿主 INPLACE 下插件声明仍决定视频落位方式."""
+    lib_root = tmp_path / "lib"
+    src = lib_root / "incoming" / "MIDV-123.mp4"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"movie")
+    plugin_dest = lib_root / "vault" / "kept.mp4"
+
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=plugin_dest, mode=placement_mode))
+    result = await execute_file_operations(
+        media_file=MediaFile(path=str(src), library_id=1),
+        metadata=Metadata(number="MIDV-123"),
+        paths=_paths(lib_root),
+        move_mode=MoveMode.INPLACE,
+        resource_store=resource_store,
+        file_info=parse_file_info(src),
+        config=HotSettings(),
+        library=Library(name="t", path=str(lib_root)),
+        write_nfo=False,
+        strategy="acme.strategy",
+        strategy_builder=_ScriptedStrategyBuilder(strategy),
+    )
+
+    assert result.outcome is PlaceOutcome.PLACED
+    assert result.dest == plugin_dest
+    assert plugin_dest.read_bytes() == b"movie"
+    match placement_mode:
+        case MoveMode.MOVE:
+            assert not src.exists()
+        case MoveMode.COPY:
+            assert src.read_bytes() == b"movie"
+        case MoveMode.HARDLINK:
+            assert src.exists()
+            assert plugin_dest.samefile(src)
+            assert not plugin_dest.is_symlink()
+        case MoveMode.SYMLINK:
+            assert plugin_dest.is_symlink()
+            assert plugin_dest.resolve() == src.resolve()
+
+
+@pytest.mark.asyncio
+async def test_strategy_none_uses_default(resource_store: ResourceStore, tmp_path: Path) -> None:
+    """provider 返回 None = 交还宿主默认: 视频按模板渲染路径落盘."""
+    lib_root = tmp_path / "lib"
+    src = lib_root / "incoming" / "MIDV-123.mp4"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"movie")
+
+    strategy = _ScriptedStrategy(None)
+    paths = _paths(lib_root)
+    result = await execute_file_operations(
+        media_file=MediaFile(path=str(src), library_id=1),
+        metadata=Metadata(number="MIDV-123"),
+        paths=paths,
+        move_mode=MoveMode.MOVE,
+        resource_store=resource_store,
+        file_info=parse_file_info(src),
+        config=HotSettings(),
+        library=Library(name="t", path=str(lib_root)),
+        write_nfo=False,
+        strategy="acme.strategy",
+        strategy_builder=_ScriptedStrategyBuilder(strategy),
+    )
+
+    assert result.outcome is PlaceOutcome.PLACED
+    assert result.dest == paths.video
+    assert paths.video.read_bytes() == b"movie"
+    assert not src.exists()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_strategy_skip_counts_skipped(repo: Repository, resource_store: ResourceStore, tmp_path: Path) -> None:
+    """skip=True: 本条目不落盘不写索引, 任务计入口径为 skipped (视为完成)."""
+    lib, src, media = await _seed_strategy_library(repo, tmp_path)
+    assert lib.id is not None
+
+    placement = OrganizePlacement(dest=tmp_path / "lib" / "vault" / "kept.mp4", mode=MoveMode.MOVE, skip=True)
+    strategy = _ScriptedStrategy(placement)
+    handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(strategy))
+    result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(tmp_path / "lib" / "incoming")))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.skipped == 1
+    assert result.result.organized == 0
+    assert result.result.failed == 0
+    assert src.exists()
+    assert not (tmp_path / "lib" / "vault").exists()
+    media_id = media.id
+    assert media_id is not None
+    updated = await repo.get_media_file(media_id)
+    assert updated is not None and updated.path == str(src)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_strategy_dest_occupancy_triggers_overwrite(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """插件 dest 被占用: 占用判定与覆写协议照常执行, 与默认路径同一语义."""
+    lib_root = tmp_path / "lib"
+    src_dir = lib_root / "incoming"
+    src = src_dir / "NSFS-039.mp4"
+    src_dir.mkdir(parents=True)
+    src.write_bytes(OVERWRITE_SOURCE * 8)
+    vault = lib_root / "vault"
+    vault.mkdir()
+    target = vault / "kept.mp4"
+    target.write_bytes(OVERWRITE_OCCUPANT * 8)
+
+    lib = await repo.create_library(name="t", path=str(lib_root), write_nfo=False)
+    assert lib.id is not None
+    await repo.upsert_config_override(lib.id, "common", {"strategy": "acme.strategy", "overwrite_video": True})
+    meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta.id is not None
+    media = await repo.create_media_file(
+        lib.id, path=str(src), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+    assert media.id is not None
+    occupant = await repo.create_media_file(
+        lib.id, path=str(target), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+    assert occupant.id is not None
+
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=target, mode=MoveMode.MOVE))
+    handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(strategy))
+    result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(src_dir)))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.overwritten == 1
+    assert result.result.conflicted == 0
+    assert result.result.failed == 0
+    assert target.read_bytes() == OVERWRITE_SOURCE * 8
+    assert not src.exists()
+    assert await repo.list_organize_journals() == []
+    updated = await repo.get_media_file(media.id)
+    assert updated is not None and updated.path == str(target)
+    assert await repo.get_media_file(occupant.id) is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_strategy_dest_escape_reverts_to_default(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """越界 dest → warning + 交还默认流程, 整理不中断."""
+    lib, _src, _media = await _seed_strategy_library(repo, tmp_path)
+    assert lib.id is not None
+    outside = tmp_path / "outside" / "NSFS-039.mp4"
+
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=outside, mode=MoveMode.MOVE))
+    handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(strategy))
+    with capture_logs() as logs:
+        result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(tmp_path / "lib" / "incoming")))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.organized == 1
+    assert result.result.failed == 0
+    assert (tmp_path / "lib" / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
+    assert not outside.exists()
+    assert any(log["event"] == "organize strategy dest escaped" for log in logs)
+    assert any(log["log_level"] == "warning" for log in logs)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_strategy_exception_reverts_to_default(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """策略抛异常 → warning + 交还默认流程, 整理不中断."""
+    lib, _src, _media = await _seed_strategy_library(repo, tmp_path)
+    assert lib.id is not None
+
+    strategy = _ScriptedStrategy(error=RuntimeError("strategy boom"))
+    handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(strategy))
+    with capture_logs() as logs:
+        result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(tmp_path / "lib" / "incoming")))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.organized == 1
+    assert result.result.failed == 0
+    assert (tmp_path / "lib" / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
+    assert any(log["event"] == "organize strategy apply failed" for log in logs)
+    assert any(log["log_level"] == "warning" for log in logs)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_strategy_missing_plugin_reverts_to_default(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """运行期引用失效 (不存在/已禁用 → 构建回调返回 None) → warning + 交还默认流程."""
+    lib, _src, _media = await _seed_strategy_library(repo, tmp_path)
+    assert lib.id is not None
+    await repo.upsert_config_override(lib.id, "common", {"strategy": "acme.gone"})
+
+    handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(None))
+    with capture_logs() as logs:
+        result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(tmp_path / "lib" / "incoming")))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.organized == 1
+    assert result.result.failed == 0
+    assert (tmp_path / "lib" / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
+    assert any(log["event"] == "organize strategy unavailable" for log in logs)
+    assert any(log["log_level"] == "warning" for log in logs)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_sidecar_paths_unaffected(repo: Repository, resource_store: ResourceStore, tmp_path: Path) -> None:
+    """附属产物路径仍按模板渲染: NFO 与字幕不随插件 dest 派生."""
+    lib_root = tmp_path / "lib"
+    src_dir = lib_root / "incoming"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "NSFS-039.mp4"
+    src.write_bytes(b"video")
+    (src_dir / "NSFS-039.srt").write_text("sub", encoding="utf-8")
+
+    lib = await repo.create_library(name="t", path=str(lib_root), write_nfo=True, subtitle_extensions=["srt"])
+    assert lib.id is not None
+    await repo.upsert_config_override(
+        lib.id,
+        "naming",
+        {"nfo_template": "{video_dir}/info-{number}.nfo", "subtitle_template": "{video_dir}/subs-{number}.{ext}"},
+    )
+    await repo.upsert_config_override(lib.id, "common", {"strategy": "acme.strategy"})
+    meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta.id is not None
+    await repo.create_media_file(
+        lib.id, path=str(src), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+
+    plugin_dest = lib_root / "vault" / "kept.mp4"
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=plugin_dest, mode=MoveMode.MOVE))
+    handler = OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=_ScriptedStrategyBuilder(strategy))
+    result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(src_dir)))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.failed == 0
+
+    # 视频按插件 dest 落盘; 宿主模板渲染的视频路径不再出现.
+    assert plugin_dest.exists()
+    assert not (lib_root / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
+    # NFO/字幕按模板渲染在宿主视频路径侧, 不进插件目录.
+    assert (lib_root / "Studio" / "NSFS-039" / "info-NSFS-039.nfo").exists()
+    assert (lib_root / "Studio" / "NSFS-039" / "subs-NSFS-039.srt").read_text(encoding="utf-8") == "sub"
+    assert not (lib_root / "vault" / "info-NSFS-039.nfo").exists()
+    assert not (lib_root / "vault" / "subs-NSFS-039.srt").exists()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_strategy_per_library_override(repo: Repository, resource_store: ResourceStore, tmp_path: Path) -> None:
+    """organize 覆盖节 (common) 可按库选择策略; 覆盖值引用失效运行期降级默认流程."""
+    builder_provider_dest = tmp_path / "lib-a" / "vault" / "kept.mp4"
+    strategy = _ScriptedStrategy(OrganizePlacement(dest=builder_provider_dest, mode=MoveMode.MOVE))
+    builder = _ScriptedStrategyBuilder(strategy, known_ids={"acme.strategy"})
+
+    # 库 A: 覆盖选择 acme.strategy → 插件 dest 生效.
+    lib_a, _src_a, _media_a = await _seed_strategy_library(repo, tmp_path, name="a", root_name="lib-a")
+    assert lib_a.id is not None
+    # 库 B: 无覆盖 → 内置默认.
+    lib_b_root = tmp_path / "lib-b"
+    (lib_b_root / "incoming").mkdir(parents=True)
+    (lib_b_root / "incoming" / "NSFS-039.mp4").write_bytes(b"video")
+    lib_b = await repo.create_library(name="b", path=str(lib_b_root), write_nfo=False)
+    assert lib_b.id is not None
+    meta_b = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta_b.id is not None
+    await repo.create_media_file(
+        lib_b.id,
+        path=str(lib_b_root / "incoming" / "NSFS-039.mp4"),
+        number="NSFS-039",
+        status=MediaFileStatus.SCRAPED,
+        metadata_id=meta_b.id,
+    )
+    # 库 C: 覆盖引用不存在的插件 → 运行期失效, 降级默认流程.
+    lib_c_root = tmp_path / "lib-c"
+    (lib_c_root / "incoming").mkdir(parents=True)
+    (lib_c_root / "incoming" / "NSFS-039.mp4").write_bytes(b"video")
+    lib_c = await repo.create_library(name="c", path=str(lib_c_root), write_nfo=False)
+    assert lib_c.id is not None
+    await repo.upsert_config_override(lib_c.id, "common", {"strategy": "acme.gone"})
+    meta_c = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta_c.id is not None
+    await repo.create_media_file(
+        lib_c.id,
+        path=str(lib_c_root / "incoming" / "NSFS-039.mp4"),
+        number="NSFS-039",
+        status=MediaFileStatus.SCRAPED,
+        metadata_id=meta_c.id,
+    )
+
+    with capture_logs() as logs:
+        result_a = await OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=builder).handle(
+            OrganizePayload(library_id=lib_a.id, path=str(tmp_path / "lib-a" / "incoming"))
+        )
+        result_b = await OrganizeHandler(repo, HotSettings(), resource_store).handle(
+            OrganizePayload(library_id=lib_b.id, path=str(lib_b_root / "incoming"))
+        )
+        result_c = await OrganizeHandler(repo, HotSettings(), resource_store, strategy_builder=builder).handle(
+            OrganizePayload(library_id=lib_c.id, path=str(lib_c_root / "incoming"))
+        )
+
+    assert result_a.success and result_b.success and result_c.success
+    assert result_a.result is not None and result_a.result.organized == 1
+    assert builder_provider_dest.exists()
+    assert result_b.result is not None and result_b.result.organized == 1
+    assert (lib_b_root / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
+    assert result_c.result is not None and result_c.result.organized == 1
+    assert result_c.result.failed == 0
+    assert (lib_c_root / "Studio" / "NSFS-039" / "NSFS-039.mp4").exists()
+    assert any(log["event"] == "organize strategy unavailable" for log in logs)

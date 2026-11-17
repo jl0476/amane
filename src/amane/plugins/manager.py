@@ -296,6 +296,16 @@ class PluginManager:
                 if isinstance(field, dict):
                     field["enum"] = [BUILTIN_FACE_DETECTOR, *sorted(self.extension_ids(ExtensionKind.FACE_DETECTOR))]
 
+        # 整理策略 enum: 空串 (内置默认) + 声明 ORGANIZE_STRATEGY 扩展的插件 id
+        # (启用过滤随管理面收口, 同 face_detector 先例).
+        organize = defs.get("OrganizeCommonConfig")
+        if isinstance(organize, dict):
+            organize_properties = organize.get("properties")
+            if isinstance(organize_properties, dict):
+                field = organize_properties.get("strategy")
+                if isinstance(field, dict):
+                    field["enum"] = ["", *sorted(self.extension_ids(ExtensionKind.ORGANIZE_STRATEGY))]
+
         # 演员站点 enum: 内置演员站 + 声明对应能力的插件 id (启用过滤随管理面收口, 同 face_detector 先例).
         actor = defs.get("ActorScrapingConfig")
         if isinstance(actor, dict):
@@ -362,6 +372,7 @@ class PluginManager:
         """
         self._validate_face_detector_reference(hot, strict=strict_reference_checks)
         self._validate_actor_site_references(hot, strict=strict_reference_checks)
+        self._validate_strategy_reference(hot, strict=strict_reference_checks)
         known = {descriptor.id: descriptor for descriptor in self.descriptors()}
         for content_type, route in hot.scraping.content_routes.items():
             field = f"scraping.content_routes.{content_type}"
@@ -464,6 +475,26 @@ class PluginManager:
                     if strict:
                         raise ValueError(f"{field} references disabled actor source plugin {site_id!r}")
                     logger.warning("actor site %s disabled in configuration", site_id)
+
+    def _validate_strategy_reference(self, hot: HotSettings, *, strict: bool) -> None:
+        """整理策略引用校验 (P4 设计 §4.6/§4.7): 只看 ``common.strategy``, 空串 = 内置默认恒合法.
+
+        插件未注册 (或未声明 ORGANIZE_STRATEGY 扩展) / 已禁用: strict (用户显式写入) → ValueError;
+        生命周期路径 → warning 容忍. 库级覆盖存 config_overrides 表不经本校验, 运行期失效由
+        handlers/file.py::_resolve_organize_placement 降级默认流程.
+        """
+        strategy_id = hot.common.strategy
+        if not strategy_id:
+            return
+        if strategy_id not in self.extension_ids(ExtensionKind.ORGANIZE_STRATEGY):
+            if strict:
+                raise ValueError(f"organize.strategy references unavailable organize strategy plugin {strategy_id!r}")
+            logger.warning("organize strategy %s unavailable in configuration", strategy_id)
+            return
+        if not hot.plugins.get(strategy_id, PluginConfig()).enabled:
+            if strict:
+                raise ValueError(f"organize.strategy references disabled organize strategy plugin {strategy_id!r}")
+            logger.warning("organize strategy %s disabled in configuration", strategy_id)
 
     @staticmethod
     def _is_poster_only(descriptor: SourceDescriptor) -> bool:

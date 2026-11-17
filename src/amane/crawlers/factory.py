@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +16,8 @@ from ..plugins.api import (
     ActorSourceProvider,
     FaceDetectorExtension,
     FilmSourceProvider,
+    OrganizeStrategyExtension,
+    OrganizeStrategyProvider,
     PlaceholderSpec,
     PluginContext,
     PosterSourceProvider,
@@ -163,6 +165,7 @@ class CrawlerFactory:
         self._actor_instances: dict[str, ActorCrawler | ActorSourceProvider] = {}
         self._detector_instances: dict[str, FaceDetector] = {}
         self._style_instances: dict[str, WatermarkStyleProvider] = {}
+        self._strategy_instances: dict[str, OrganizeStrategyProvider] = {}
         self._style_owners: dict[str, str] | None = None
         self._placeholder_specs: dict[str, PluginPlaceholder] | None = None
 
@@ -365,6 +368,45 @@ class CrawlerFactory:
         detector = provider.create()
         self._detector_instances[detector_id] = detector
         return detector
+
+    def organize_strategy_builder(self) -> Callable[[str], OrganizeStrategyProvider | None]:
+        """宿主侧插件整理策略构建回调 (注入 handlers/file.py 的解析口, handlers 层不接触插件管理器).
+
+        provider 实例缓存随工厂生命周期重建 (安装/卸载/重载与配置热重载都会换新工厂);
+        未注册 / 未声明该扩展 / 已禁用 → None, 由宿主按失效语义交还默认流程.
+        """
+        return self._resolve_organize_strategy
+
+    def _resolve_organize_strategy(self, strategy_id: str) -> OrganizeStrategyProvider | None:
+        """按 id 构建 ORGANIZE_STRATEGY 插件 provider; 未注册 / 未声明该扩展 / 已禁用 → None."""
+        manager = self._plugin_manager
+        if manager is None:
+            return None
+        plugin = manager.extension_instances(ExtensionKind.ORGANIZE_STRATEGY).get(strategy_id)
+        if plugin is None or not isinstance(plugin, OrganizeStrategyExtension):
+            return None
+        config = self._plugin_configs.get(strategy_id, PluginConfig())
+        if not config.enabled:
+            return None
+        cached = self._strategy_instances.get(strategy_id)
+        if cached is not None:
+            return cached
+        if self._data_dir is None:
+            return None
+        plugin_dir = self._data_dir / "plugins" / strategy_id
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        typed_config = manager.validate_plugin_config(strategy_id, config)
+        provider = plugin.build_strategy(
+            PluginContext(
+                source_id=strategy_id,
+                http_client=self._http,
+                web_client=self._http.web_client,
+                data_dir=plugin_dir,
+            ),
+            typed_config,
+        )
+        self._strategy_instances[strategy_id] = provider
+        return provider
 
     def watermark_style_builder(self) -> StyleStampBuilder:
         """宿主侧插件样式解析回调 (注入 media.watermarks 查找链第 3 级, media 层不接触插件管理器).

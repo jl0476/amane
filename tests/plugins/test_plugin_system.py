@@ -26,6 +26,8 @@ from amane.plugin import (
     FaceDetectorProvider,
     FilmSourcePlugin,
     FilmSourceProvider,
+    OrganizeStrategyExtension,
+    OrganizeStrategyProvider,
     PlaybackPlugin,
     PlaybackProvider,
     PluginContext,
@@ -1992,3 +1994,106 @@ def test_placeholder_provider_failure_degraded(tmp_path: Path, mode: str) -> Non
     else:
         assert set(specs) == {"field"}
     assert any(event["log_level"] == "warning" for event in logs)
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 7: 整理策略 (organize.strategy 引用校验分层 + schema 注入, 设计 §4.6/§4.7)
+# ---------------------------------------------------------------------------
+
+
+class FakeOrganizeStrategyPlugin(OrganizeStrategyExtension):
+    """仅扩展贡献的插件替身: 声明 organize_strategy kind, 校验类测试不构建 provider."""
+
+    @classmethod
+    def extensions(cls) -> tuple[ExtensionDescriptor, ...]:
+        return (
+            ExtensionDescriptor(
+                id="acme.strategy",
+                version="0.1.0",
+                kind=ExtensionKind.ORGANIZE_STRATEGY.value,
+                summary="fake organize strategy",
+            ),
+        )
+
+    def build_strategy(self, context: PluginContext, config: BaseModel) -> OrganizeStrategyProvider:
+        raise AssertionError("validation tests never build a strategy provider")
+
+
+def organize_strategy_plugin_source(plugin_id: str) -> str:
+    """生成仅 ORGANIZE_STRATEGY 扩展贡献的插件源码."""
+    return f"""
+from amane.plugin import ExtensionDescriptor, OrganizeStrategyExtension, OrganizeStrategyProvider
+
+
+class _Provider(OrganizeStrategyProvider):
+    def apply(self, ctx):
+        return None
+
+
+class Plugin(OrganizeStrategyExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id={plugin_id!r},
+                version="0.1.0",
+                kind="organize_strategy",
+                summary="test organize strategy",
+            ),
+        )
+
+    def build_strategy(self, context, config):
+        return _Provider()
+"""
+
+
+def test_strategy_unknown_rejected_on_write() -> None:
+    """显式写入 organize.strategy 引用未注册/已禁用插件 → ValueError (422 口径); 启用后通过; 生命周期容忍."""
+    manager = PluginManager({"acme.strategy": FakeOrganizeStrategyPlugin()}, [])
+    gone = HotSettings.model_validate({"common": {"strategy": "acme.gone"}})
+    with pytest.raises(ValueError, match=r"acme\.gone") as excinfo:
+        manager.validate_hot_settings(gone, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    disabled = HotSettings.model_validate(
+        {"common": {"strategy": "acme.strategy"}, "plugins": {"acme.strategy": {"config": {}, "enabled": False}}}
+    )
+    with pytest.raises(ValueError, match=r"acme\.strategy") as excinfo:
+        manager.validate_hot_settings(disabled, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    enabled = HotSettings.model_validate(
+        {"common": {"strategy": "acme.strategy"}, "plugins": {"acme.strategy": {"config": {}, "enabled": True}}}
+    )
+    manager.validate_hot_settings(enabled, require_available=False, strict_reference_checks=True)
+
+    # 生命周期路径 (bootstrap / 卸载重建): strict 缺省 → 引用失效 warning 容忍, 不阻断.
+    manager.validate_hot_settings(gone, require_available=False)
+    manager.validate_hot_settings(disabled, require_available=False)
+
+
+def test_strategy_schema_enum_injected(tmp_path: Path) -> None:
+    """augment_config_schema 的 strategy enum 含空串 (内置默认) 与声明 ORGANIZE_STRATEGY 的插件 id."""
+    write_plugin(tmp_path, "acme.strategy", body=organize_strategy_plugin_source("acme.strategy"))
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    defs = schema.get("$defs")
+    assert isinstance(defs, dict)
+    organize = defs.get("OrganizeCommonConfig")
+    assert isinstance(organize, dict)
+    properties = organize.get("properties")
+    assert isinstance(properties, dict)
+    field = properties.get("strategy")
+    assert isinstance(field, dict)
+    assert field.get("enum") == ["", "acme.strategy"]
+
+    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema())
+    empty_defs = empty.get("$defs")
+    assert isinstance(empty_defs, dict)
+    empty_organize = empty_defs.get("OrganizeCommonConfig")
+    assert isinstance(empty_organize, dict)
+    empty_properties = empty_organize.get("properties")
+    assert isinstance(empty_properties, dict)
+    empty_field = empty_properties.get("strategy")
+    assert isinstance(empty_field, dict)
+    assert empty_field.get("enum") == [""]

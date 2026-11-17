@@ -606,6 +606,8 @@ def build_handlers(
     detector_builder = factory.face_detector_builder()
     style_builder = factory.watermark_style_builder()
     placeholder_specs = factory.placeholder_specs
+    # 插件整理策略构建回调: 同挂工厂上, 随热重载换新 (设计 §4.6).
+    strategy_builder = factory.organize_strategy_builder()
     handlers: dict[TaskType, TaskHandler[Any, Any]] = {
         TaskType.REFRESH: RefreshHandler(repo, hot.watcher.media_extensions, inventory_store, parse_rules=parse_rules),
         TaskType.SCRAPE: ScrapeHandler(
@@ -639,6 +641,7 @@ def build_handlers(
             detector_builder=detector_builder,
             style_builder=style_builder,
             placeholder_specs=placeholder_specs,
+            strategy_builder=strategy_builder,
         ),
         TaskType.SCAN_INVALID: ScanInvalidHandler(repo, hot, inventory_store),
         TaskType.DELETE: DeleteHandler(repo, inventory_store, hot, library_locks=library_locks),

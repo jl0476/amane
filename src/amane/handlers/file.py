@@ -63,8 +63,14 @@ from ..organize import (
 )
 from ..organize.link import create_video_link
 from ..parsing import ContentType, FileInfo, ParseRuleSet, parse_file_info
+from ..plugins.api import (
+    OrganizeConfigSummary,
+    OrganizePlacement,
+    OrganizeStrategyContext,
+    OrganizeStrategyProvider,
+)
 from ..utils.path import existing_disk_path as existing_disk_path_sync
-from ..utils.path import is_descendant, nfc_path, path_is_under
+from ..utils.path import is_any_descendant, is_descendant, nfc_path, path_is_under
 from ..utils.threads import existing_disk_path, in_thread, path_is_dir
 from ._common import LibraryTaskLocks, refresh_external_subtitle
 from .models import (
@@ -85,6 +91,9 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger()
 
+type StrategyBuilder = Callable[[str], OrganizeStrategyProvider | None]
+"""宿主侧插件整理策略构建回调 (工厂注入, 设计 §4.6): 按 id 解析 provider, 失效返回 None."""
+
 
 @dataclass
 class FileOperationsResult:
@@ -99,6 +108,8 @@ class FileOperationsResult:
     """PLACED 且经覆写协议落盘; 索引接管已在覆写协议内完成, 常规提交对该行是同值幂等重写."""
     skipped_images: int = 0
     """overwrite_image=False 时目标已有图片而跳过的张数."""
+    strategy_skipped: bool = False
+    """整理策略返回 skip=True: 本条目不落盘不写索引, 任务计入口径为 skipped (设计 §4.6)."""
 
 
 @dataclass
@@ -190,6 +201,8 @@ async def execute_file_operations(
     detector_builder: DetectorBuilder | None = None,
     style_builder: StyleStampBuilder | None = None,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    strategy: str = "",
+    strategy_builder: StrategyBuilder | None = None,
 ) -> FileOperationsResult:
     """``file_info`` 由渲染路径的那一次 ``parse_file_info`` 产出, 必须带上 ``has_external_subtitle``.
 
@@ -203,6 +216,10 @@ async def execute_file_operations(
     与 ``watermark_cfg.custom_folder`` 双来源 (media/images.py::apply_cover_watermarks);
     ``style_builder`` 是插件样式解析回调 (宿主注入, 查找链第 3 级). ``placeholders`` 是插件占位符
     注册表 (宿主注入, 设计 §4.5), 随模板渲染下传.
+    ``strategy`` 是生效整理策略插件 id (空 = 内置默认), provider 经 ``strategy_builder`` 解析
+    (设计 §4.6): 命中时插件决定视频落点与落位模式, 占用判定/覆写协议/逃逸防护照常; 策略失效
+    (引用失效/异常/越界/非法 mode) warning 后交还默认流程, skip=True 本条目不落盘计入 skipped;
+    附属产物路径仍按模板渲染, 不随插件 dest 派生.
     ``overwrite_video`` / ``overwrite_image`` 是覆写策略开关:
     ``overwrite_video`` 接入 OCCUPIED 分派 (False 维持冲突跳过, True 进入覆写协议, 规格 3.4.2),
     ``overwrite_image`` 接入图片写入. 覆写协议需要 ``repo`` (journal 与索引接管) 与 ``library``
@@ -217,16 +234,41 @@ async def execute_file_operations(
     # 读不出目标状态时同样立即返回, 但记为失败而不是冲突.
     # 目标路径必须与 execute_organize 同一算法: 模板写死扩展名时, 模板渲染结果与真实目标不同.
     dest = video_dest(paths.video.parent, paths.video.stem, source_path)
+    link_mode = (
+        naming.link_mode
+        if naming is not None
+        else (LinkMode(library.link_mode) if library is not None else LinkMode.STRM)
+    )
+    # 插件整理策略 (设计 §4.6): 覆盖视频落点与落位模式; 占用判定/覆写协议/逃逸防护对插件 dest
+    # 照常执行, 附属产物路径仍按模板渲染. 策略失效一律 warning 后交还默认流程, 不中断整理.
+    placement = _resolve_organize_placement(
+        strategy,
+        strategy_builder,
+        metadata=metadata,
+        file_info=file_info,
+        video_dest=dest,
+        source_path=source_path,
+        overwrite_video=overwrite_video,
+        overwrite_image=overwrite_image,
+        link_mode=link_mode,
+        library=library,
+        safe_dirs=safe_dirs,
+    )
+    if placement is not None and placement.skip:
+        logger.info("organize strategy skipped entry", number=metadata.number, strategy=strategy)
+        return FileOperationsResult(outcome=PlaceOutcome.PLACED, strategy_skipped=True)
+    landing = placement.dest if placement is not None else dest
+    placement_mode = placement.mode if placement is not None else move_mode
     # 整理同一目标前就地恢复: 该目标有未完成的覆写时先按恢复矩阵处理, 占用判定基于恢复后的磁盘事实.
-    if repo is not None and await repo.get_organize_journal_by_target(str(dest)) is not None:
-        recovered = await recover_organize_journals(repo, target_path=str(dest))
-        logger.info("organize journal in-place recovery finished", dest=str(dest), rows=recovered)
-    check = await target_state(source_path, dest)
+    if repo is not None and await repo.get_organize_journal_by_target(str(landing)) is not None:
+        recovered = await recover_organize_journals(repo, target_path=str(landing))
+        logger.info("organize journal in-place recovery finished", dest=str(landing), rows=recovered)
+    check = await target_state(source_path, landing)
     if check.state is TargetState.OCCUPIED and not overwrite_video:
-        logger.warning("organize target occupied", source=str(source_path), dest=str(dest))
-        return FileOperationsResult(outcome=PlaceOutcome.CONFLICT, conflict_target=dest)
+        logger.warning("organize target occupied", source=str(source_path), dest=str(landing))
+        return FileOperationsResult(outcome=PlaceOutcome.CONFLICT, conflict_target=landing)
     if check.state is TargetState.UNKNOWN:
-        logger.warning("organize target state unknown", source=str(source_path), dest=str(dest), error=check.error)
+        logger.warning("organize target state unknown", source=str(source_path), dest=str(landing), error=check.error)
         return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=check.error)
 
     # 发现字幕: 必须在视频移动前检查同目录 (覆写协议在阶段 B 移走源文件).
@@ -238,25 +280,28 @@ async def execute_file_operations(
     # 覆写协议: 前置检查是该预检的延伸 — 目标必须是库内视频文件且不同于源 (OCCUPIED 已排除同文件).
     overwrite_result: OverwriteResult | None = None
     if check.state is TargetState.OCCUPIED:
-        precondition = _overwrite_precondition(dest, library)
+        precondition = _overwrite_precondition(landing, library)
         if precondition is not None:
             return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=precondition)
         if repo is None or library is None:
             return FileOperationsResult(outcome=PlaceOutcome.FAILED, error="覆写需要数据库与媒体库上下文")
         overwrite_result = await overwrite_target(
             source=source_path,
-            target=dest,
-            mode=move_mode,
+            target=landing,
+            mode=placement_mode,
             repo=repo,
             media_file=media_file,
             task_id=task_id,
         )
         if overwrite_result.outcome is not PlaceOutcome.PLACED:
             logger.warning(
-                "overwrite not placed", source=str(source_path), dest=str(dest), outcome=str(overwrite_result.outcome)
+                "overwrite not placed",
+                source=str(source_path),
+                dest=str(landing),
+                outcome=str(overwrite_result.outcome),
             )
             if overwrite_result.outcome is PlaceOutcome.CONFLICT:
-                return FileOperationsResult(outcome=PlaceOutcome.CONFLICT, conflict_target=dest)
+                return FileOperationsResult(outcome=PlaceOutcome.CONFLICT, conflict_target=landing)
             return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=overwrite_result.error)
 
     # 下载图片; 水印打在库路径副本上, 不能修改 Resource 原图.
@@ -297,13 +342,14 @@ async def execute_file_operations(
         )
 
     if overwrite_result is not None:
-        org_result = PlacementResult(outcome=PlaceOutcome.PLACED, dest=dest)
+        org_result = PlacementResult(outcome=PlaceOutcome.PLACED, dest=landing)
     else:
         org_result = await execute_organize(
             source=source_path,
-            target_dir=paths.video.parent,
-            target_stem=paths.video.stem,
-            mode=move_mode,
+            target_dir=landing.parent,
+            target_stem=landing.stem,
+            mode=placement_mode,
+            suffix=landing.suffix,
         )
 
     if org_result.outcome is PlaceOutcome.CONFLICT:
@@ -311,11 +357,7 @@ async def execute_file_operations(
 
     # 写链接; 失败仍带 dest, 以便回写 MediaFile.path.
     if org_result.outcome is PlaceOutcome.PLACED and org_result.dest and paths.link is not None:
-        mode = (
-            naming.link_mode
-            if naming is not None
-            else (LinkMode(library.link_mode) if library is not None else LinkMode.STRM)
-        )
+        mode = link_mode
         strm_template = (
             naming.strm_content_template
             if naming is not None
@@ -352,13 +394,13 @@ async def execute_file_operations(
     if org_result.outcome is PlaceOutcome.PLACED and org_result.dest and write_nfo:
         await write_nfo_file(metadata, paths.nfo, nfo_options if nfo_options is not None else NfoOptions())
 
-    # 字幕按模板落到 video_dest 侧.
+    # 字幕按模板落到 video_dest 侧; 模板变量取宿主渲染的视频路径, 不随插件 dest 派生 (设计 §4.6).
     subtitle_conflicts: list[SubtitleConflict] = []
     if org_result.outcome is PlaceOutcome.PLACED and org_result.dest and library is not None and subtitles:
         subtitle_conflicts = await place_subtitles(
             subtitles,
             video_source=source_path,
-            video_dest=org_result.dest,
+            video_dest=dest,
             library=library,
             metadata=metadata,
             file_info=file_info,
@@ -372,7 +414,9 @@ async def execute_file_operations(
         )
 
     if org_result.outcome is PlaceOutcome.PLACED:
-        logger.debug("file operations done", number=metadata.number, dest=str(org_result.dest), mode=str(move_mode))
+        logger.debug(
+            "file operations done", number=metadata.number, dest=str(org_result.dest), mode=str(placement_mode)
+        )
         return FileOperationsResult(
             outcome=PlaceOutcome.PLACED,
             dest=org_result.dest,
@@ -391,6 +435,85 @@ def _overwrite_precondition(target: Path, library: Library | None) -> str | None
     if target.suffix.lower() not in MEDIA_EXTENSIONS:
         return f"覆写目标不是视频文件, 拒绝覆写: {target}"
     return None
+
+
+def _placement_dest_allowed(dest: Path, *, library: Library | None, safe_dirs: Sequence[Path] | None) -> bool:
+    """插件 dest 逃逸防护 (设计 §4.6), 边界规则与模板渲染 (resolve_rendered) 一致:
+
+    绝对路径须落在库根或 safe_dirs 任一目录之下 (safe_dirs=None 不限制); 相对路径相对库根
+    解析且须留在库内. 无库上下文时仅按 safe_dirs 判定 (无可用边界 → 不放行).
+    """
+    if dest.is_absolute():
+        if safe_dirs is None:
+            return True
+        roots = [Path(library.path)] if library is not None else []
+        roots.extend(Path(p) for p in safe_dirs)
+        return bool(roots) and is_any_descendant(dest, *roots)
+    if library is None:
+        return False
+    return is_descendant(Path(library.path) / dest, Path(library.path))
+
+
+def _resolve_organize_placement(
+    strategy: str,
+    strategy_builder: StrategyBuilder | None,
+    *,
+    metadata: Metadata,
+    file_info: FileInfo,
+    video_dest: Path,
+    source_path: Path,
+    overwrite_video: bool,
+    overwrite_image: bool,
+    link_mode: LinkMode,
+    library: Library | None,
+    safe_dirs: Sequence[Path] | None,
+) -> OrganizePlacement | None:
+    """解析插件整理策略 (设计 §4.6); 返回 None = 交还宿主默认流程.
+
+    引用失效 (未注册/已禁用 → 构建回调返回 None, 含宿主未注入回调)、构建/apply 异常、
+    dest 越界、mode=INPLACE 一律 warning 后交还默认, 不中断整理 (设计 §5 宿主保留不变量);
+    skip=True 时 dest 不参与判定, 直接生效.
+    """
+    if not strategy:
+        return None
+    if strategy_builder is None:
+        logger.warning("organize strategy unavailable", strategy=strategy)
+        return None
+    try:
+        provider = strategy_builder(strategy)
+    except Exception as e:
+        logger.warning("organize strategy resolve failed", strategy=strategy, error=str(e))
+        return None
+    if provider is None:
+        logger.warning("organize strategy unavailable", strategy=strategy)
+        return None
+    summary = OrganizeConfigSummary(
+        overwrite_video=overwrite_video, overwrite_image=overwrite_image, link_mode=link_mode
+    )
+    try:
+        ctx = OrganizeStrategyContext(
+            metadata=metadata,
+            file_info=file_info,
+            video_dest=video_dest,
+            source_path=source_path,
+            config=summary,
+        )
+        placement = provider.apply(ctx)
+    except Exception as e:
+        logger.warning("organize strategy apply failed", strategy=strategy, error=str(e))
+        return None
+    if placement is None:
+        return None
+    if placement.skip:
+        return placement
+    # pydantic 校验器已在构造期拒绝 INPLACE, 运行期再防御一次 (设计 §5).
+    if placement.mode is MoveMode.INPLACE:
+        logger.warning("organize strategy rejected inplace mode", strategy=strategy)
+        return None
+    if not _placement_dest_allowed(placement.dest, library=library, safe_dirs=safe_dirs):
+        logger.warning("organize strategy dest escaped", strategy=strategy, dest=str(placement.dest))
+        return None
+    return placement
 
 
 async def apply_file_operations(
@@ -416,6 +539,8 @@ async def apply_file_operations(
     detector_builder: DetectorBuilder | None = None,
     style_builder: StyleStampBuilder | None = None,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    strategy: str = "",
+    strategy_builder: StrategyBuilder | None = None,
 ) -> FileOperationsResult | None:
     """缺少 media_file_id 或对应记录时返回 None (跳过, 不视为失败).
     Library 由 MediaFile.library_id 派生.
@@ -423,7 +548,8 @@ async def apply_file_operations(
     ``naming`` / ``nfo_options`` / ``metadata_cfg`` / ``watermark_cfg`` / 覆写开关是任务入口解析好的
     生效配置, 原样下传, 不在此回读库行. ``data_dir`` 是水印查找链的 data_dir 根 (应用数据目录).
     ``rules`` 是该库的识别词集 (调用方注入). ``detector_builder`` 是 face 检测后端的插件构建回调,
-    ``style_builder`` 是插件样式解析回调 (宿主注入), ``placeholders`` 是插件占位符注册表 (宿主注入).
+    ``style_builder`` 是插件样式解析回调 (宿主注入), ``placeholders`` 是插件占位符注册表 (宿主注入);
+    ``strategy`` / ``strategy_builder`` 是整理策略引用与构建回调 (设计 §4.6), 原样下传.
     """
     if media_file_id is None:
         return None
@@ -477,6 +603,8 @@ async def apply_file_operations(
         detector_builder=detector_builder,
         style_builder=style_builder,
         placeholders=placeholders,
+        strategy=strategy,
+        strategy_builder=strategy_builder,
     )
 
 
@@ -1104,6 +1232,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         detector_builder: DetectorBuilder | None = None,
         style_builder: StyleStampBuilder | None = None,
         placeholder_specs: Callable[[], Mapping[str, PluginPlaceholder]] | None = None,
+        strategy_builder: StrategyBuilder | None = None,
     ):
         super().__init__(payload_t=OrganizePayload, result_t=OrganizeResult)
         self._repo = repo
@@ -1121,6 +1250,8 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         # 插件占位符注册表回调 (宿主侧注入, 随热重载换新); None 时模板只按内置占位符渲染.
         # 回调首次调用后由工厂缓存注册表, 与 detector/style 回调同为懒构建.
         self._placeholder_specs = placeholder_specs
+        # 插件整理策略构建回调 (宿主侧注入, 随热重载换新); None 时策略引用一律降级默认流程.
+        self._strategy_builder = strategy_builder
 
     async def _load_scope(self, payload: OrganizePayload, library: Library) -> list[MediaFile]:
         assert library.id is not None
@@ -1267,8 +1398,10 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                     detector_builder=self._detector_builder,
                     style_builder=self._style_builder,
                     placeholders=self._placeholder_specs() if self._placeholder_specs is not None else None,
+                    strategy=effective.common.strategy,
+                    strategy_builder=self._strategy_builder,
                 )
-                if fop_result is None:
+                if fop_result is None or fop_result.strategy_skipped:
                     skipped += 1
                     await self.report_progress(i, total, file_path.name)
                     continue
