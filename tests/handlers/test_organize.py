@@ -527,6 +527,47 @@ async def test_organize_writes_subtitle_tag_for_external_subtitle(
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_organize_passes_style_builder_to_stamp(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """整理链透传插件样式解析回调: 叠印入口收到宿主注入的 style_builder (P4 设计 §4.4 查找链第 3 级)."""
+    lib_root = tmp_path / "lib"
+    src_dir = lib_root / "incoming"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "MIDV-123.mp4"
+    src.write_bytes(b"video")
+    lib = await repo.create_library(name="t", path=str(lib_root))
+    assert lib.id is not None
+    meta = await repo.upsert_metadata(number="MIDV-123", studio="Studio", thumb_urls=["https://s/t.jpg"])
+    assert meta.id is not None
+    source = await repo.create_media_file(
+        lib.id,
+        path=str(src),
+        number="MIDV-123",
+        status=MediaFileStatus.SCRAPED,
+        metadata_id=meta.id,
+    )
+    assert source.id is not None
+
+    def style_builder(style: str) -> None:
+        return None
+
+    with patch("amane.handlers.file.apply_cover_watermarks_from_info") as watermark:
+        org = OrganizeHandler(
+            repo,
+            HotSettings(watermark=WatermarkConfig(enabled=True)),
+            resource_store,
+            web_client=cast("WebClient", _FakeImageClient()),
+            data_dir=tmp_path,
+            style_builder=style_builder,
+        )
+        result = await org.handle(OrganizePayload(library_id=lib.id, path=str(src_dir)))
+    assert result.success is True
+    assert watermark.call_args_list
+    assert all(call.kwargs.get("style_builder") is style_builder for call in watermark.call_args_list)
+
+
+@pytest.mark.asyncio(loop_scope="function")
 @pytest.mark.parametrize(("number", "stamped"), [("HEYZO-1234", True), ("MIDV-123", False)])
 async def test_organize_stamps_uncensored_from_entry_type(
     repo: Repository, resource_store: ResourceStore, tmp_path: Path, number: str, stamped: bool

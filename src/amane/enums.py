@@ -204,3 +204,6 @@ class CropStrategy(StrEnum):
 # 内置人脸检测后端 id. 定义于 enums 中立层: config 默认值、media 解析口与 plugins 校验/注入三侧均需
 # 引用, enums 不依赖任何一侧 (避免包初始化循环).
 BUILTIN_FACE_DETECTOR: str = "yunet"
+
+# 内置水印样式名. 同上: plugins 发现期校验与 media 查找链共引, 不经 media 包 (避免包初始化循环).
+BUILTIN_WATERMARK_STYLE: str = "default"

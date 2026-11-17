@@ -6,6 +6,7 @@ from typing import cast
 
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
+from structlog.testing import capture_logs
 
 from amane.config import HotSettings, PluginConfig
 from amane.crawlers.factory import CrawlerFactory
@@ -1172,3 +1173,132 @@ def test_crawler_factory_builds_face_detector(tmp_path: Path) -> None:
         plugin_configs={"acme.det": PluginConfig(enabled=False)},
     )
     assert disabled.face_detector_builder()("acme.det") is None
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 3: 水印样式 (style_names 发现期校验 + 工厂样式解析口)
+# ---------------------------------------------------------------------------
+
+
+def watermark_style_plugin_source(
+    plugin_id: str, declared: tuple[str, ...], *, served: tuple[str, ...] | None = None
+) -> str:
+    """生成 WATERMARK_STYLE 扩展贡献的插件源码; served 为 provider.styles() 运行期返回 (缺省与声明一致)."""
+    served_value = repr(declared) if served is None else repr(served)
+    return f"""
+from amane.plugin import ExtensionDescriptor, WatermarkStyleExtension, WatermarkStyleProvider
+
+
+class _Provider(WatermarkStyleProvider):
+    def styles(self):
+        return {served_value}
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(WatermarkStyleExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id={plugin_id!r},
+                version="0.1.0",
+                kind="watermark_style",
+                summary="test watermark styles",
+                style_names={declared!r},
+            ),
+        )
+
+    def build_styles(self, context, config):
+        return _Provider()
+"""
+
+
+def test_style_name_conflict_rejected(tmp_path: Path) -> None:
+    """样式名 "default" 与插件间重名 → 发现失败 (PluginLoadFailure); 无冲突的插件照常加载."""
+    write_plugin(tmp_path, "acme.reserved", body=watermark_style_plugin_source("acme.reserved", ("default",)))
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.reserved")
+    assert any("default" in failure.error for failure in manager.failures)
+
+    write_plugin(tmp_path, "acme.a", body=watermark_style_plugin_source("acme.a", ("blue",)))
+    write_plugin(tmp_path, "acme.b", body=watermark_style_plugin_source("acme.b", ("blue",)))
+    manager = PluginManager.discover(tmp_path)
+    assert manager.has_plugin("acme.a")
+    assert not manager.has_plugin("acme.b")
+    assert any("blue" in failure.error and "acme.a" in failure.error for failure in manager.failures)
+
+
+@pytest.mark.parametrize("style", ["Blue", "", "a b", "old/red", "old.red", "默认"])
+def test_style_name_pattern_rejected(tmp_path: Path, style: str) -> None:
+    """违反 ^[a-z0-9_-]+$ 的样式名 → 发现失败; 合法名照常加载."""
+    write_plugin(tmp_path, "acme.style", body=watermark_style_plugin_source("acme.style", (style,)))
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.has_plugin("acme.style")
+    assert manager.failures
+
+    write_plugin(tmp_path, "acme.valid", body=watermark_style_plugin_source("acme.valid", ("old_red", "v-2")))
+    assert PluginManager.discover(tmp_path).has_plugin("acme.valid")
+
+
+def test_style_names_only_on_watermark_kind() -> None:
+    """style_names 声明面: 仅 watermark_style 扩展可非空; 同一描述符内不得重复."""
+    descriptor = ExtensionDescriptor(id="acme.style", kind="watermark_style", style_names=("blue",))
+    assert descriptor.style_names == ("blue",)
+    assert ExtensionDescriptor(id="acme.style", kind="watermark_style").style_names == ()
+    with pytest.raises(ValidationError, match="style_names"):
+        ExtensionDescriptor(id="acme.det", kind="face_detector", style_names=("blue",))
+    with pytest.raises(ValidationError, match="more than once"):
+        ExtensionDescriptor(id="acme.style", kind="watermark_style", style_names=("blue", "blue"))
+
+
+def test_crawler_factory_resolves_watermark_style(tmp_path: Path) -> None:
+    """工厂样式解析口: 声明 style_names 命中 → build_styles 构建并缓存 provider; 未注册/已禁用 → None."""
+    write_plugin(tmp_path, "acme.style", body=watermark_style_plugin_source("acme.style", ("blue", "navy")))
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.style": PluginConfig()},
+    )
+    builder = factory.watermark_style_builder()
+    source = builder("blue")
+    assert source is not None
+    assert builder("blue") is source  # 实例缓存: 同一 provider 复用
+    assert builder("navy") is source  # 同插件贡献的多个样式共享同一 provider
+    assert builder("green") is None  # 未注册样式名
+    assert builder("default") is None
+
+    disabled = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.style": PluginConfig(enabled=False)},
+    )
+    assert disabled.watermark_style_builder()("blue") is None
+
+
+def test_plugin_undeclared_runtime_style_warned(tmp_path: Path) -> None:
+    """provider.styles() 返回超出声明的样式名 → warning 忽略; 宿主按声明集合解析."""
+    write_plugin(
+        tmp_path,
+        "acme.style",
+        body=watermark_style_plugin_source("acme.style", ("blue",), served=("blue", "extra")),
+    )
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.style": PluginConfig()},
+    )
+    builder = factory.watermark_style_builder()
+    with capture_logs() as logs:
+        assert builder("blue") is not None
+    assert any(
+        entry.get("event") == "plugin watermark styles not declared, ignored" and "extra" in entry.get("styles", ())
+        for entry in logs
+    )
+    assert builder("extra") is None  # 运行期多出的样式名不参与解析

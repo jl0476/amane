@@ -7,6 +7,7 @@
 import io
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import pytest
 from httpx2 import AsyncClient
@@ -292,3 +293,19 @@ async def test_preview_no_stamp_is_ok(app: FastAPI, client: AsyncClient, safe_pa
     resp = await _preview(client, library_id, PREVIEW_URL, _phase(definition="vhs"))
     assert resp.status_code == 200
     assert resp.content[:2] == b"\xff\xd8"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_preview_passes_style_builder(app: FastAPI, client: AsyncClient, safe_path: Path) -> None:
+    """预览与整理同一查找链: stamp_cover 收到宿主工厂的样式解析回调 (P4 设计 §4.4 查找链第 3 级)."""
+    await _seed_resource(app)
+    library_id = await _create_library(client, safe_path, "lib")
+    put = await client.put(f"libraries/{library_id}/overrides/watermark", json={"enabled": True})
+    assert put.status_code == 200
+
+    with patch("amane.api.routes.preview.stamp_cover") as stamp:
+        resp = await _preview(client, library_id, PREVIEW_URL, _phase(uncensored=True))
+    assert resp.status_code == 200
+    assert stamp.call_args_list
+    builder = stamp.call_args.kwargs.get("style_builder")
+    assert callable(builder)

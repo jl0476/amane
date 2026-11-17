@@ -19,6 +19,7 @@ from .images import (
 from .nfo import NfoOptions, write_nfo
 from .pipeline import MaterializedImages, manual_crop_image, materialize_images
 from .resource_store import AcquireResult, ResourceStore, UpscaleOutcome, derived_locator
+from .watermarks import StyleStampBuilder, StyleStampSource
 
 __all__ = [
     "AcquireResult",
@@ -27,6 +28,8 @@ __all__ = [
     "NfoOptions",
     "ResourceStore",
     "StampOutcome",
+    "StyleStampBuilder",
+    "StyleStampSource",
     "UpscaleOutcome",
     "apply_cover_watermarks",
     "apply_cover_watermarks_from_info",

@@ -96,6 +96,8 @@ class PluginManager:
         origins: dict[str, PluginOrigin] = {}
         extensions: dict[str, tuple[ExtensionDescriptor, ...]] = {}
         failures: list[PluginLoadFailure] = []
+        # WATERMARK_STYLE 样式名 → 首个声明它的插件 id: 样式名全局唯一, 冲突在发现期拒绝.
+        claimed_styles: dict[str, str] = {}
         builtin_ids = {str(site) for site in FILM_METADATA_SITES}
         root = sources_root(data_dir)
         root.mkdir(parents=True, exist_ok=True)
@@ -131,6 +133,19 @@ class PluginManager:
                     raise ValueError(f"source id {descriptor.id!r} is already registered")
                 if plugin_id in plugins:
                     raise ValueError(f"plugin id {plugin_id!r} is already registered")
+                style_extension = next(
+                    (
+                        extension
+                        for extension in extensions[plugin_id]
+                        if extension.kind == ExtensionKind.WATERMARK_STYLE.value
+                    ),
+                    None,
+                )
+                for name in style_extension.style_names if style_extension else ():
+                    owner = claimed_styles.get(name)
+                    if owner is not None:
+                        raise ValueError(f"watermark style {name!r} is already contributed by plugin {owner!r}")
+                    claimed_styles[name] = plugin_id
                 plugins[plugin_id] = plugin
                 origins[plugin_id] = PluginOrigin(plugin_id=plugin_id, path=str(child), module=module_name(plugin_id))
             except Exception as exc:

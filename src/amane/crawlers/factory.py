@@ -9,8 +9,15 @@ import structlog
 from ..crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from ..enums import SiteName
 from ..media.crop import DetectorBuilder, FaceDetector
+from ..media.watermarks import StyleStampBuilder, StyleStampSource
 from ..net.connectivity import ConnectivityOutcome, SkipReason, probe_get
-from ..plugins.api import FaceDetectorExtension, FilmSourceProvider, PluginContext
+from ..plugins.api import (
+    FaceDetectorExtension,
+    FilmSourceProvider,
+    PluginContext,
+    WatermarkStyleExtension,
+    WatermarkStyleProvider,
+)
 from ..plugins.manager import PluginManager
 from ..plugins.models import ExtensionKind, PluginConfig, SourceDescriptor
 from .actor import ActorFetcher, GFriendsActorCrawler, actor_registry
@@ -96,6 +103,8 @@ class CrawlerFactory:
         self._instances: dict[str, Crawler | FilmSourceProvider] = {}
         self._actor_instances: dict[str, ActorCrawler] = {}
         self._detector_instances: dict[str, FaceDetector] = {}
+        self._style_instances: dict[str, WatermarkStyleProvider] = {}
+        self._style_owners: dict[str, str] | None = None
 
     async def get(self, name: str) -> Crawler | FilmSourceProvider | None:
         """内置来源与插件来源共用一份实例缓存; 分派只在此处, 下游只依赖结构性协议."""
@@ -230,3 +239,74 @@ class CrawlerFactory:
         detector = provider.create()
         self._detector_instances[detector_id] = detector
         return detector
+
+    def watermark_style_builder(self) -> StyleStampBuilder:
+        """宿主侧插件样式解析回调 (注入 media.watermarks 查找链第 3 级, media 层不接触插件管理器).
+
+        样式归属表与 provider 实例缓存随工厂生命周期重建 (安装/卸载/重载与配置热重载都会换新工厂).
+        """
+        return self._resolve_watermark_style
+
+    def _resolve_watermark_style(self, style: str) -> StyleStampSource | None:
+        """按发现期声明的 style_names 解析样式 → 已启用插件的供图源; 未注册 / 已禁用 → None.
+
+        解析与实例构建参照 ``_resolve_face_detector``: 样式名 → 插件 id 走声明集合, provider
+        按插件 id 缓存, 供图失败由 media 层按回退契约处理.
+        """
+        owners = self._style_owners
+        if owners is None:
+            owners = self._build_style_owners()
+            self._style_owners = owners
+        plugin_id = owners.get(style)
+        if plugin_id is None:
+            return None
+        config = self._plugin_configs.get(plugin_id, PluginConfig())
+        if not config.enabled:
+            return None
+        cached = self._style_instances.get(plugin_id)
+        if cached is not None:
+            return cached
+        manager = self._plugin_manager
+        if manager is None or self._data_dir is None:
+            return None
+        plugin = manager.extension_instances(ExtensionKind.WATERMARK_STYLE).get(plugin_id)
+        if plugin is None or not isinstance(plugin, WatermarkStyleExtension):
+            return None
+        plugin_dir = self._data_dir / "plugins" / plugin_id
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        typed_config = manager.validate_plugin_config(plugin_id, config)
+        provider = plugin.build_styles(
+            PluginContext(
+                source_id=plugin_id,
+                http_client=self._http,
+                web_client=self._http.web_client,
+                data_dir=plugin_dir,
+            ),
+            typed_config,
+        )
+        self._warn_undeclared_styles(plugin_id, provider)
+        self._style_instances[plugin_id] = provider
+        return provider
+
+    def _build_style_owners(self) -> dict[str, str]:
+        """样式名 → 插件 id 映射 (发现期已查重, 同名不可能跨插件重复)."""
+        manager = self._plugin_manager
+        owners: dict[str, str] = {}
+        if manager is not None:
+            for plugin_id in sorted(manager.extension_ids(ExtensionKind.WATERMARK_STYLE)):
+                extension = manager.extension(plugin_id, ExtensionKind.WATERMARK_STYLE)
+                if extension is not None:
+                    for name in extension.style_names:
+                        owners[name] = plugin_id
+        return owners
+
+    def _warn_undeclared_styles(self, plugin_id: str, provider: WatermarkStyleProvider) -> None:
+        """provider.styles() 运行期返回超出声明集合的名字 → warning 忽略 (宿主按声明集合解析)."""
+        manager = self._plugin_manager
+        declared: tuple[str, ...] = ()
+        if manager is not None:
+            extension = manager.extension(plugin_id, ExtensionKind.WATERMARK_STYLE)
+            declared = extension.style_names if extension is not None else ()
+        extra = sorted(set(provider.styles()) - set(declared))
+        if extra:
+            logger.warning("plugin watermark styles not declared, ignored", plugin=plugin_id, styles=extra)

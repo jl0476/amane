@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..enums import ActorGender, SiteName
+from ..enums import BUILTIN_WATERMARK_STYLE, ActorGender, SiteName
 
 SourceId = str
 
@@ -15,6 +15,8 @@ PLUGIN_API_VERSION = "2"
 _SUPPORTED_API_VERSIONS = ("1", "2")
 _SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _SEGMENT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+# 与 WatermarkConfig.style 的 pattern 一致 (设计 §4.4); "default" 是内置保留名 (见 BUILTIN_WATERMARK_STYLE).
+_WATERMARK_STYLE_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 
 RESERVED_SOURCE_NAMESPACES = frozenset({"amane", "plugin", "official", "builtin"})
 _BLOCKED_NAMESPACES = RESERVED_SOURCE_NAMESPACES | frozenset(SiteName)
@@ -148,6 +150,13 @@ class ExtensionDescriptor(BaseModel):
     api_version: str = PLUGIN_API_VERSION
     kind: str = Field(description="ExtensionKind value; unknown values are ignored with a warning")
     summary: str = ""
+    style_names: tuple[str, ...] = ()
+    """WATERMARK_STYLE 扩展贡献的样式名声明 (设计 §4.4): 发现期查重与运行期解析都按此集合.
+
+    仅 ``kind="watermark_style"`` 可非空; 每个名字须匹配 ``_WATERMARK_STYLE_NAME_RE`` 且
+    不得为内置保留名 "default"; 同一描述符内不得重复. provider 的 ``styles()`` 运行期返回
+    须与声明一致, 多出的名字宿主忽略并记 warning.
+    """
 
     @field_validator("id")
     @classmethod
@@ -158,6 +167,23 @@ class ExtensionDescriptor(BaseModel):
                 "and start with a letter or digit"
             )
         return value
+
+    @model_validator(mode="after")
+    def _validate_style_names(self) -> ExtensionDescriptor:
+        if not self.style_names:
+            return self
+        if self.kind != ExtensionKind.WATERMARK_STYLE.value:
+            raise ValueError("style_names is only valid on watermark_style extensions")
+        seen: set[str] = set()
+        for name in self.style_names:
+            if not _WATERMARK_STYLE_NAME_RE.fullmatch(name):
+                raise ValueError(f"watermark style name {name!r} must match ^[a-z0-9_-]+$")
+            if name == BUILTIN_WATERMARK_STYLE:
+                raise ValueError(f"watermark style name {name!r} is reserved")
+            if name in seen:
+                raise ValueError(f"watermark style name {name!r} is declared more than once")
+            seen.add(name)
+        return self
 
 
 class PluginConfig(BaseModel):

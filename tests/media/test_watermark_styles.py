@@ -1,5 +1,10 @@
-"""水印样式目录化: 四级查找链逐级命中、custom_folder 完全替代、旧位置兼容与 style 校验."""
+"""水印样式目录化: 查找链逐级命中、custom_folder 完全替代、旧位置兼容与 style 校验.
 
+P4 任务 3 追加插件样式级 (style_builder 解析回调): 用户目录 > 插件 > 内置/旧位置.
+"""
+
+import shutil
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -8,7 +13,8 @@ from pydantic import ValidationError
 
 from amane.config.manager import WatermarkConfig
 from amane.media.images import apply_cover_watermarks
-from amane.media.watermarks import load_stamp
+from amane.media.watermarks import DEFAULT_STYLE, StyleStampBuilder, StyleStampSource, load_stamp
+from amane.parsing import Mosaic
 
 # 无内置章图的合法 stem: 命中哪一级由该级文件颜色唯一确定, 未命中即 None.
 _STEM = "bogus"
@@ -16,7 +22,10 @@ _STYLE_NAME = "blue"
 _CUSTOM = (255, 0, 0, 255)
 _STYLE = (0, 128, 0, 255)
 _LEGACY = (0, 0, 255, 255)
+_PLUGIN = (255, 255, 0, 255)
 _INPUT_COLOR = (128, 128, 128)
+_GOLDEN_ROOT = Path(__file__).parent / "fixtures" / "watermark_golden"
+_GOLDEN_CASE = "default-scale-all-phases"
 
 
 def _place(directory: Path, stem: str, color: tuple[int, int, int, int]) -> None:
@@ -196,3 +205,124 @@ def test_apply_cover_watermarks_style_passthrough(tmp_path: Path) -> None:
         assert isinstance(pixel, tuple)
         channels = [int(v) for v in pixel[:3]]
         assert all(abs(c - want) <= 12 for c, want in zip(channels, color[:3], strict=True)), style
+
+
+# ---------------------------------------------------------------------------
+# P4 任务 3: 插件样式级 (style_builder 解析回调, 查找链第 3 级)
+# ---------------------------------------------------------------------------
+
+
+class _FakeStyleSource:
+    """插件供图源替身: 按 stem 返回纯色 PNG 字节; 记录查询以断言回退与未注册旁路."""
+
+    def __init__(self, colors: dict[str, tuple[int, int, int, int]]) -> None:
+        self._colors = colors
+        self.calls: list[tuple[str, str]] = []
+
+    def stamp(self, style: str, stem: str) -> bytes | None:
+        self.calls.append((style, stem))
+        color = self._colors.get(stem)
+        if color is None:
+            return None
+        buffer = BytesIO()
+        Image.new("RGBA", (8, 8), color).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+
+class _CorruptStyleSource:
+    """恒返回损坏字节的供图源: 解码失败须记 warning 并回退下一级."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def stamp(self, style: str, stem: str) -> bytes | None:
+        self.calls += 1
+        return b"garbage"
+
+
+def _style_builder(source: _FakeStyleSource | _CorruptStyleSource | None, *served: str) -> StyleStampBuilder:
+    """样式解析回调替身: served 内的样式名返回 source, 其余返回 None (未注册)."""
+
+    def builder(style: str) -> StyleStampSource | None:
+        return source if style in served else None
+
+    return builder
+
+
+def test_plugin_style_resolved_before_fallback(tmp_path: Path) -> None:
+    """style 命中插件样式 → 插件供图; custom_folder 仍完全替代 (插件级不参与)."""
+    data_dir = tmp_path / "data"
+    _place(data_dir / "watermarks", _STEM, _LEGACY)
+    source = _FakeStyleSource({_STEM: _PLUGIN})
+    img = load_stamp(_STEM, data_dir, None, _STYLE_NAME, style_builder=_style_builder(source, _STYLE_NAME))
+    assert img is not None
+    assert img.getpixel((0, 0)) == _PLUGIN
+    assert source.calls == [(_STYLE_NAME, _STEM)]
+
+    custom_folder = tmp_path / "custom"
+    _place(custom_folder, _STEM, _CUSTOM)
+    img = load_stamp(_STEM, data_dir, custom_folder, _STYLE_NAME, style_builder=_style_builder(source, _STYLE_NAME))
+    assert img is not None
+    assert img.getpixel((0, 0)) == _CUSTOM
+    assert source.calls == [(_STYLE_NAME, _STEM)]
+
+
+@pytest.mark.parametrize(("user_dir", "expected"), [(True, _STYLE), (False, _PLUGIN)])
+def test_user_dir_still_precedes_plugin(tmp_path: Path, user_dir: bool, expected: tuple[int, int, int, int]) -> None:
+    """用户样式目录优先于插件样式: 目录有该 stem 取用户文件, 缺失才问插件."""
+    data_dir = tmp_path / "data"
+    if user_dir:
+        _place(data_dir / "watermarks" / _STYLE_NAME, _STEM, _STYLE)
+    source = _FakeStyleSource({_STEM: _PLUGIN})
+    img = load_stamp(_STEM, data_dir, None, _STYLE_NAME, style_builder=_style_builder(source, _STYLE_NAME))
+    assert img is not None
+    assert img.getpixel((0, 0)) == expected
+
+
+@pytest.mark.parametrize("mode", ["missing-stem", "corrupt-bytes"])
+def test_plugin_missing_stem_falls_back(tmp_path: Path, mode: str) -> None:
+    """插件缺 stem → 回退下一级 (非 default 样式的下一级是内置包); 供图字节损坏同回退."""
+    data_dir = tmp_path / "data"
+    source = _FakeStyleSource({"other": _PLUGIN}) if mode == "missing-stem" else _CorruptStyleSource()
+    img = load_stamp("subtitle", data_dir, None, _STYLE_NAME, style_builder=_style_builder(source, _STYLE_NAME))
+    assert img is not None
+    assert img.tobytes() == _builtin_bytes()
+
+
+def test_unregistered_style_unchanged(tmp_path: Path) -> None:
+    """未注册样式名走现状回退链: 插件级不参与 (不查询 provider), 用户目录与旧位置命中如旧."""
+    data_dir = tmp_path / "data"
+    _place(data_dir / "watermarks" / "green", _STEM, _STYLE)
+    source = _FakeStyleSource({_STEM: _PLUGIN})
+    builder = _style_builder(source, _STYLE_NAME)
+    img = load_stamp(_STEM, data_dir, None, "green", style_builder=builder)
+    assert img is not None
+    assert img.getpixel((0, 0)) == _STYLE
+    assert source.calls == []
+    assert load_stamp("subtitle", data_dir, None, "green", style_builder=builder) is not None
+    _place(data_dir / "watermarks", "subtitle", _LEGACY)
+    img = load_stamp("subtitle", data_dir, None, DEFAULT_STYLE, style_builder=builder)
+    assert img is not None
+    assert img.getpixel((0, 0)) == _LEGACY
+    assert source.calls == []
+
+
+def test_golden_unchanged_without_plugins(tmp_path: Path) -> None:
+    """无插件 (回调缺省) 与插件未命中 (回调恒 None) 两种形态下产物与 golden 逐字节一致."""
+    builders: dict[str, StyleStampBuilder | None] = {
+        "no-builder": None,
+        "builder-miss": _style_builder(None, _STYLE_NAME),
+    }
+    for label, builder in builders.items():
+        work = tmp_path / f"{label}.jpg"
+        shutil.copy(_GOLDEN_ROOT / "inputs" / f"{_GOLDEN_CASE}.jpg", work)
+        painted = apply_cover_watermarks(
+            work,
+            has_subtitle=True,
+            uncensored=True,
+            mosaic=Mosaic.CRACKED,
+            definition="4K",
+            style_builder=builder,
+        )
+        assert painted is True, label
+        assert work.read_bytes() == (_GOLDEN_ROOT / "expected" / f"{_GOLDEN_CASE}.jpg").read_bytes(), label

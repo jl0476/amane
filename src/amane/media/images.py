@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 
 from ..enums import WatermarkCorner, WatermarkKind
 from ..parsing import ContentType, FileInfo, Mosaic, shows_uncensored
-from .watermarks import DEFAULT_STYLE, load_stamp
+from .watermarks import DEFAULT_STYLE, StyleStampBuilder, load_stamp
 
 logger = structlog.get_logger()
 
@@ -383,6 +383,7 @@ def apply_cover_watermarks(
     offset_y: int = 0,
     gap: int | None = None,
     start: int = 0,
+    style_builder: StyleStampBuilder | None = None,
 ) -> bool:
     """叠到库路径封面/海报. 无标记或无图则不动. 不修改 Resource 原图.
 
@@ -408,6 +409,7 @@ def apply_cover_watermarks(
             offset_y=offset_y,
             gap=gap,
             start=start,
+            style_builder=style_builder,
         )
         is StampOutcome.STAMPED
     )
@@ -432,6 +434,7 @@ def stamp_cover(
     offset_y: int = 0,
     gap: int | None = None,
     start: int = 0,
+    style_builder: StyleStampBuilder | None = None,
 ) -> StampOutcome:
     """叠印三态结果: 叠上 / 无章可叠 / 叠印失败.
 
@@ -439,9 +442,10 @@ def stamp_cover(
     源图仍可读就返回一张无水印图, 而失败本该 422. 二者必须分开.
 
     章图按 media/watermarks::load_stamp 的查找链解析: ``custom_folder`` 非 None 时完全替代
-    data_dir 系各级; ``style`` ≠ default 走样式子目录, default 走旧位置.
+    其余各级; ``style`` ≠ default 走样式子目录 (插件样式在其后逐 stem 查询 ``style_builder``
+    解析出的供图源), default 走旧位置.
     两个路径来源由调用方从生效配置解析: ``data_dir`` 是应用数据目录根, ``custom_folder`` /
-    ``style`` 取自 WatermarkConfig.
+    ``style`` 取自 WatermarkConfig, ``style_builder`` 是宿主注入的插件样式解析回调.
     """
     stems = _stamp_stems(has_subtitle=has_subtitle, uncensored=uncensored, mosaic=mosaic, definition=definition)
     stems = [stem for stem in stems if kinds is None or kinds.get(_stamp_kind(stem), True)]
@@ -459,7 +463,7 @@ def stamp_cover(
         paste_gap = max(4, target_h // 10) if gap is None else gap
         loaded: list[tuple[str, Image.Image]] = []
         for stem in stems:
-            raw = load_stamp(stem, data_dir, custom_folder, style)
+            raw = load_stamp(stem, data_dir, custom_folder, style, style_builder=style_builder)
             if raw is None:
                 continue
             fitted = _fit_stamp(raw, target_h)
@@ -504,6 +508,7 @@ def apply_cover_watermarks_from_info(
     offset_y: int = 0,
     gap: int | None = None,
     start: int = 0,
+    style_builder: StyleStampBuilder | None = None,
 ) -> bool:
     """``content_type`` 是条目类型: 无码章与列表角标同用 ``parsing/file_info.py::shows_uncensored`` 的口径."""
     return apply_cover_watermarks(
@@ -524,4 +529,5 @@ def apply_cover_watermarks_from_info(
         offset_y=offset_y,
         gap=gap,
         start=start,
+        style_builder=style_builder,
     )

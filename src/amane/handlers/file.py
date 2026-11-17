@@ -17,6 +17,7 @@ from ..library.rules import is_in_trash
 from ..media import (
     NfoOptions,
     ResourceStore,
+    StyleStampBuilder,
     apply_cover_watermarks_from_info,
     crop_poster,
     probe_size,
@@ -186,6 +187,7 @@ async def execute_file_operations(
     repo: Repository | None = None,
     task_id: int | None = None,
     detector_builder: DetectorBuilder | None = None,
+    style_builder: StyleStampBuilder | None = None,
 ) -> FileOperationsResult:
     """``file_info`` 由渲染路径的那一次 ``parse_file_info`` 产出, 必须带上 ``has_external_subtitle``.
 
@@ -196,7 +198,8 @@ async def execute_file_operations(
     ``metadata_cfg.face_detector``, 插件实例经 ``detector_builder`` 构建 (None 时插件 id 一律降级).
     ``watermark_cfg`` 是任务入口解析的库级生效 WatermarkConfig, 驱动水印分派 (规格 §3.4);
     None 时回全局 ``config.watermark``. ``data_dir`` 是水印查找链的 data_dir 根 (章图第 2/3 级),
-    与 ``watermark_cfg.custom_folder`` 双来源 (media/images.py::apply_cover_watermarks).
+    与 ``watermark_cfg.custom_folder`` 双来源 (media/images.py::apply_cover_watermarks);
+    ``style_builder`` 是插件样式解析回调 (宿主注入, 查找链第 3 级).
     ``overwrite_video`` / ``overwrite_image`` 是覆写策略开关:
     ``overwrite_video`` 接入 OCCUPIED 分派 (False 维持冲突跳过, True 进入覆写协议, 规格 3.4.2),
     ``overwrite_image`` 接入图片写入. 覆写协议需要 ``repo`` (journal 与索引接管) 与 ``library``
@@ -287,6 +290,7 @@ async def execute_file_operations(
             watermark_cfg=watermark_cfg,
             prepared_poster=prepared_poster,
             detector_builder=detector_builder,
+            style_builder=style_builder,
         )
 
     if overwrite_result is not None:
@@ -405,13 +409,15 @@ async def apply_file_operations(
     task_id: int | None = None,
     rules: ParseRuleSet | None = None,
     detector_builder: DetectorBuilder | None = None,
+    style_builder: StyleStampBuilder | None = None,
 ) -> FileOperationsResult | None:
     """缺少 media_file_id 或对应记录时返回 None (跳过, 不视为失败).
     Library 由 MediaFile.library_id 派生.
 
     ``naming`` / ``nfo_options`` / ``metadata_cfg`` / ``watermark_cfg`` / 覆写开关是任务入口解析好的
     生效配置, 原样下传, 不在此回读库行. ``data_dir`` 是水印查找链的 data_dir 根 (应用数据目录).
-    ``rules`` 是该库的识别词集 (调用方注入). ``detector_builder`` 是 face 检测后端的插件构建回调.
+    ``rules`` 是该库的识别词集 (调用方注入). ``detector_builder`` 是 face 检测后端的插件构建回调,
+    ``style_builder`` 是插件样式解析回调 (宿主注入).
     """
     if media_file_id is None:
         return None
@@ -462,6 +468,7 @@ async def apply_file_operations(
         repo=repo,
         task_id=task_id,
         detector_builder=detector_builder,
+        style_builder=style_builder,
     )
 
 
@@ -644,6 +651,7 @@ def _place_library_images(
     watermark_cfg: WatermarkConfig | None = None,
     overwrite_image: bool = True,
     detector_builder: DetectorBuilder | None = None,
+    style_builder: StyleStampBuilder | None = None,
 ) -> int:
     """复制封面 / 海报 / 预告片 / extrafanart 到库路径, 返回因目标已有产物而跳过的张数.
 
@@ -654,7 +662,7 @@ def _place_library_images(
     记入 skipped; True (默认) 维持覆盖写, 不判断目标上是否已有产物.
     水印只作用于本轮写出的图, 跳过的既有图不重编码; 分派按 ``watermark_cfg.targets`` (规格 §3.4),
     None 时回全局 ``config.watermark``. ``data_dir`` 与 ``watermark_cfg.custom_folder`` 是章图查找链
-    的双来源 (media/images.py::apply_cover_watermarks).
+    的双来源, ``style_builder`` 是插件样式解析回调 (media/images.py::apply_cover_watermarks).
     """
     skipped = 0
     thumb_written = False
@@ -753,6 +761,7 @@ def _place_library_images(
                 offset_y=wm.offset_y,
                 gap=wm.gap,
                 start=wm.start,
+                style_builder=style_builder,
             )
 
         if "thumb" in wm.targets and (thumb_written or overwrite_image) and paths.thumb.exists():
@@ -974,6 +983,7 @@ async def _download_images_via_store(
     watermark_cfg: WatermarkConfig | None = None,
     prepared_poster: PreparedPoster | None = None,
     detector_builder: DetectorBuilder | None = None,
+    style_builder: StyleStampBuilder | None = None,
 ) -> int:
     """优先用 Resource 已有文件; 缺失则现场 acquire. 返回因目标已有图片而跳过的张数.
 
@@ -985,7 +995,8 @@ async def _download_images_via_store(
     剧照是多个不同图片的集合, 择优语义不适用: 站点优先级不变, 每站取该站全部候选.
     剧照文件名在这里渲染: 补零宽度取决于本轮剧照数量, 只有拿到文件列表后才定得下来.
     幕后图候选按库开关追加到剧照集合 (规格 §3.5), 经同一命名模板接续编号.
-    ``data_dir`` 与 ``watermark_cfg`` 原样下传 _place_library_images (水印双来源与分派, 规格 §3.4).
+    ``data_dir`` 与 ``watermark_cfg`` 原样下传 _place_library_images (水印双来源与分派, 规格 §3.4),
+    ``style_builder`` 随之下传 (插件样式解析回调).
     """
     quality = metadata_cfg is not None and metadata_cfg.thumb_download_strategy == "quality"
 
@@ -1056,6 +1067,7 @@ async def _download_images_via_store(
         watermark_cfg=watermark_cfg,
         overwrite_image=overwrite_image,
         detector_builder=detector_builder,
+        style_builder=style_builder,
     )
 
 
@@ -1082,6 +1094,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         library_locks: LibraryTaskLocks | None = None,
         parse_rules: ParseRuleProvider | None = None,
         detector_builder: DetectorBuilder | None = None,
+        style_builder: StyleStampBuilder | None = None,
     ):
         super().__init__(payload_t=OrganizePayload, result_t=OrganizeResult)
         self._repo = repo
@@ -1094,6 +1107,8 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         self._parse_rules = parse_rules
         # face 检测后端的插件构建回调 (宿主侧注入, 随热重载换新); None 时插件 id 一律降级 right.
         self._detector_builder = detector_builder
+        # 插件样式解析回调 (宿主侧注入, 随热重载换新); None 时插件样式级一律跳过.
+        self._style_builder = style_builder
 
     async def _load_scope(self, payload: OrganizePayload, library: Library) -> list[MediaFile]:
         assert library.id is not None
@@ -1238,6 +1253,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                     task_id=task_id,
                     rules=rules,
                     detector_builder=self._detector_builder,
+                    style_builder=self._style_builder,
                 )
                 if fop_result is None:
                     skipped += 1

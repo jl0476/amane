@@ -73,6 +73,7 @@ async def preview_watermark(
                 offset_y=watermark.offset_y,
                 gap=watermark.gap,
                 start=watermark.start,
+                style_builder=runtime.factory.watermark_style_builder(),
             )
             if outcome is StampOutcome.FAILED:
                 # 叠印异常: 源图仍可读, 但产物不合格 —— 422, 不回一张无水印图充当成功.
