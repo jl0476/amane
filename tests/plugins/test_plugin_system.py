@@ -1923,3 +1923,72 @@ def test_plugin_undeclared_runtime_placeholder_warned(tmp_path: Path) -> None:
         specs = factory.placeholder_specs()
     assert set(specs) == {"field"}
     assert any("not declared" in event["event"] for event in logs)
+
+
+def broken_placeholder_provider_plugin_source(plugin_id: str, mode: str) -> str:
+    """生成 provider.placeholders() 行为异常的插件源码.
+
+    ``raise``: 调用即抛; ``lazy_break``: 生成器先 yield 一个合法 spec 再抛; ``bad_spec``:
+    先 yield 合法 spec 再 yield 非 PlaceholderSpec 对象.
+    """
+    if mode == "raise":
+        impl = "        raise RuntimeError('provider boom')"
+    elif mode == "lazy_break":
+        impl = (
+            "        yield PlaceholderSpec(name='field', description='d', value=lambda m, f: None)\n"
+            "        raise RuntimeError('iteration boom')"
+        )
+    else:
+        impl = (
+            "        yield PlaceholderSpec(name='field', description='d', value=lambda m, f: None)\n"
+            "        yield object()"
+        )
+    return f"""
+from amane.plugin import ExtensionDescriptor, PlaceholderSpec, TemplatePlaceholderExtension, TemplatePlaceholderProvider
+
+
+class _Provider(TemplatePlaceholderProvider):
+    def placeholders(self):
+{impl}
+
+
+class Plugin(TemplatePlaceholderExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id={plugin_id!r},
+                version="0.1.0",
+                kind="template_placeholder",
+                summary="broken provider",
+                placeholder_names=("field",),
+            ),
+        )
+
+    def build_placeholders(self, context, config):
+        return _Provider()
+"""
+
+
+@pytest.mark.parametrize("mode", ["raise", "lazy_break", "bad_spec"])
+def test_placeholder_provider_failure_degraded(tmp_path: Path, mode: str) -> None:
+    """provider.placeholders() 异常按 spec 级降级 (设计「插件失效不中断整理」同待遇).
+
+    调用抛错 → 注册表为空; 迭代中途抛错 → 已收 spec 保留; 坏 spec → 跳过该 spec; 均记 warning.
+    """
+    write_plugin(tmp_path, "acme.ph", body=broken_placeholder_provider_plugin_source("acme.ph", mode))
+    manager = PluginManager.discover(tmp_path)
+    factory = CrawlerFactory(
+        cast(HttpClient, _FakeHttp()),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={"acme.ph": PluginConfig()},
+    )
+    with capture_logs() as logs:
+        specs = factory.placeholder_specs()
+
+    if mode == "raise":
+        assert specs == {}
+    else:
+        assert set(specs) == {"field"}
+    assert any(event["log_level"] == "warning" for event in logs)

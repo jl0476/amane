@@ -17,6 +17,7 @@ from ...enums import ActorGender
 from ...handlers import ScrapePayload
 from ...media import NfoOptions, manual_crop_image, write_nfo
 from ...organize.path_templates import resolve_sidecar_paths
+from ...organize.template import PluginPlaceholder
 from ...parsing import FilePhaseSummary as ParsedFilePhase
 from ...parsing import parse_file_info, summarize_file_phases
 from ...semantic import SemanticUnavailable
@@ -435,6 +436,7 @@ async def _rewrite_media_nfo(
     resolver: ConfigResolver,
     safe_dirs: Sequence[Path] | None,
     actor_genders: Mapping[str, ActorGender] | None,
+    placeholders: Mapping[str, PluginPlaceholder],
 ) -> Path:
     """按已落盘路径重写单份文件的 NFO (规格 3.4.4): 只渲染 NFO, 不重算视频与链接位置.
 
@@ -465,6 +467,7 @@ async def _rewrite_media_nfo(
         actor_genders=actor_genders,
         artifacts=("nfo",),
         naming=naming,
+        placeholders=placeholders,
     )
     nfo = sidecars.nfo
     if nfo is None:  # artifacts 含 nfo, 理论不可达; 渲染失败以 ValueError 抛出.
@@ -511,6 +514,7 @@ async def rewrite_nfo(metadata_id: int, repo: RepoDep, config: ConfigDep, runtim
                 resolver=resolver,
                 safe_dirs=runtime.safe_dirs,
                 actor_genders=actor_genders,
+                placeholders=runtime.factory.placeholder_specs(),
             )
             rewritten.append(str(nfo))
         except _NfoPairingMismatch as exc:

@@ -791,10 +791,32 @@ def _merge_plugin_values(
     """插件占位符取值并入变量构造 (设计 §4.5): ``None`` → 空串 (与内置可选占位符同语义), 值经 `_safe` 段归一.
 
     注册表只含已启用插件的贡献 (发现期已查重, 与内置占位符不可能重名), 直接写入不覆盖内置名.
+    取值函数抛错或返回非字符串 (含 None) 时记 warning 降级为无值 (空串, 触发可选组/条件块判定):
+    插件失效不中断整理, 与构建失败的回退契约同待遇.
     """
     for name, spec in placeholders.items():
-        raw = spec.value(metadata, file_info) if file_info is not None else None
+        raw = _plugin_value(name, spec, metadata, file_info)
         variables[name] = (_safe(raw) or "") if raw else ""
+
+
+def _plugin_value(
+    name: str,
+    spec: PluginPlaceholder,
+    metadata: Metadata,
+    file_info: FileInfo | None,
+) -> str | None:
+    """单次插件取值: file_info 缺位或调用异常按无值处理, 非 str 返回值同样降级."""
+    if file_info is None:
+        return None
+    try:
+        raw = spec.value(metadata, file_info)
+    except Exception as e:
+        logger.warning("plugin placeholder value failed, treated as empty", name=name, error=str(e))
+        return None
+    if raw is None or isinstance(raw, str):
+        return raw
+    logger.warning("plugin placeholder value not a string, treated as empty", name=name, value=type(raw).__name__)
+    return None
 
 
 def _build_variables(

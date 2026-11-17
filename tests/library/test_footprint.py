@@ -11,6 +11,7 @@ import pytest
 from amane.enums import MoveMode
 from amane.library import FootprintNotice, FootprintNoticeKind, InventoryEntryKind, InventoryReason, build_footprint
 from amane.library.cleanup import footprint as footprint_module
+from amane.organize.template import PluginPlaceholder
 
 if TYPE_CHECKING:
     from amane.db.repository import Repository
@@ -373,3 +374,47 @@ class TestFootprint:
             include_work_dir=False,
         )
         assert all("ov-NSFS-039" not in entry.path.as_posix() for entry in baseline.inventory.entries)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_plugin_placeholder_template_resolves_products(repo: Repository, tmp_path: Path) -> None:
+    """反解与整理同一算法 (任务 6 修复回归): 插件占位符模板按注册表渲染, 产物落在插件路径.
+
+    注册表缺失时占位符渲染 Unknown, 展开清单漏掉插件路径上的产物; 携带注册表后 NFO 入清单.
+    """
+    from amane.db.models import MediaFileStatus
+
+    root = tmp_path / "lib"
+    video_dir = root / "Studio" / "PV"
+    video_dir.mkdir(parents=True)
+    video = video_dir / "NSFS-039.mp4"
+    video.write_bytes(b"v" * 100)
+    nfo = video_dir / "NSFS-039.nfo"
+    nfo.write_text("nfo")
+    lib = await repo.create_library(
+        name="t",
+        path=str(root),
+        video_template="{studio}/{plugin_field}/{number}.{ext}",
+        nfo_template="{studio}/{plugin_field}/{number}.nfo",
+    )
+    assert lib.id is not None
+    meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta.id is not None
+    item = await repo.create_media_file(
+        lib.id, path=str(video), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+    assert item.id is not None
+
+    outcome = build_footprint.sync(
+        library=lib,
+        items=[item],
+        indexed=[item],
+        metas={meta.id: meta},
+        include_work_dir=False,
+        placeholders={"plugin_field": PluginPlaceholder(description="d", clip=True, value=lambda m, f: "PV")},
+    )
+
+    names = sorted(entry.path.name for entry in outcome.inventory.entries)
+    assert names == ["NSFS-039.mp4", "NSFS-039.nfo"]
+    assert outcome.notices == []
+    assert nfo.is_file()

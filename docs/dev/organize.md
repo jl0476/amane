@@ -22,8 +22,9 @@ NFO, 其它模板即使无效也不阻断): 以 `MediaFile.path` 与持久化的
 filter 自建 (原生 default 只对 undefined 生效, 覆盖不了空串与 "Unknown"; 原生 truncate 按字符
 计数并追加省略号), 其余 filter 用原生, `cd?` 等 4 个占位符写作改名后的 Jinja 变量
 (`VARIABLE_MAP`), 条件与「有值」判定和 native 一致, 变量缺失渲染为空串而 native 回退 `Unknown`
-(有意差异). 两后端的路径输出共用段规范化与 `template.py::resolve_rendered` 逃逸防护. 附属模板
-未设置时按生效语法回退各自内建默认 (`path_templates.py::sidecar_template`), schema 下发
+(有意差异; 注册表管线 (调用方携带插件占位符注册表) 下两侧都把缺失名保留字面量并记 warning,
+见 `organize/template.py::_keep_unknown_literals`). 两后端的路径输出共用段规范化与
+`template.py::resolve_rendered` 逃逸防护. 附属模板未设置时按生效语法回退各自内建默认 (`path_templates.py::sidecar_template`), schema 下发
 (`api/models/libraries.py::path_template_schema`) 与渲染回退共用 `sidecar_defaults` 一份取值.
 
 ## 覆写协议 (规格 3.4.2)

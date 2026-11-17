@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from ...organize.path_templates import resolve_paths
+from ...organize.path_templates import PluginPlaceholder, resolve_paths
 from ...parsing import ParseRuleSet, parse_file_info
 from ...utils.path import existing_disk_path, is_name_surrogate_dir, path_is_under, path_key
 from ...utils.threads import in_thread
@@ -79,6 +79,7 @@ def build_footprint(
     include_work_dir: bool,
     rules: ParseRuleSet | None = None,
     naming: NamingConfig | None = None,
+    placeholders: Mapping[str, PluginPlaceholder] | None = None,
     limit: int = MAX_INVENTORY_ENTRIES,
 ) -> FootprintOutcome:
     """由选中的媒体文件展开显式来源清单; 只读磁盘, 不访问数据库.
@@ -87,6 +88,8 @@ def build_footprint(
     ``rules`` 是该库的识别词集 (调用方注入), 供模板反解的那次路径解析使用.
     ``naming`` 是该库的生效命名配置 (调用方注入): 反解必须与整理同一套模板 (联合审核 P2),
     覆盖配置或继承的全局模板都经它生效; None 维持按库行取值.
+    ``placeholders`` 是插件占位符注册表 (调用方注入, 设计 §4.5): 反解与整理同一算法,
+    注册表缺失会把插件占位符渲染成 Unknown, 展开清单漏掉插件路径上的产物.
     """
     assert library.id is not None
     root = Path(library.path)
@@ -130,7 +133,9 @@ def build_footprint(
 
     for item in items:
         add(Path(item.path), indexed_file=True)
-        _add_products(library, item, metas, add=add, notices=notices, rules=rules, naming=naming)
+        _add_products(
+            library, item, metas, add=add, notices=notices, rules=rules, naming=naming, placeholders=placeholders
+        )
         if not include_work_dir:
             _add_subtitles(library, Path(item.path), add=add)
             continue
@@ -194,6 +199,7 @@ def _add_products(
     notices: list[FootprintNotice],
     rules: ParseRuleSet | None = None,
     naming: NamingConfig | None = None,
+    placeholders: Mapping[str, PluginPlaceholder] | None = None,
 ) -> None:
     """按路径模板反解刮削产物: 产物位置由模板决定, 与视频文件名没有对应关系.
 
@@ -214,6 +220,7 @@ def _add_products(
             safe_dirs=None,
             move_mode=library.move_mode,
             naming=naming,
+            placeholders=placeholders,
         )
     except ValueError as exc:
         notices.append(FootprintNotice(FootprintNoticeKind.TEMPLATE_ERROR, path=source, detail=str(exc)))

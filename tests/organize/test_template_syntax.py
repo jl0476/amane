@@ -1,7 +1,7 @@
 """自研模板语法扩展测试: filter 链、降级链, 以及既有值映射与可选组的不变性."""
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from structlog.testing import capture_logs
@@ -417,3 +417,40 @@ def test_metadata_row_is_readonly_input() -> None:
     assert TemplateEngine("{plugin_field}").render(ctx) == "StudioX"
     assert seen["metadata"] is meta
     assert seen["file_info"] is file_info
+
+
+def test_plugin_value_failure_degrades_to_empty() -> None:
+    """取值函数抛错或返回非 str → warning 降级为无值 (空串), 不中断整理 (与构建失败同待遇)."""
+
+    def broken(metadata: Metadata, info: FileInfo) -> str | None:
+        raise RuntimeError("value boom")
+
+    bad_type = cast(Callable[[Metadata, FileInfo], str | None], lambda metadata, info: 123)  # 模拟插件违约返回 int
+
+    with capture_logs() as logs:
+        ctx = TemplateContext.from_metadata(
+            _meta(),
+            file_info=parse_file_info("MIDV-123.mp4"),
+            placeholders={
+                "broken_field": _plugin_spec(broken),
+                "bad_type_field": _plugin_spec(bad_type),
+                "good_field": _plugin_spec(lambda m, f: "v"),
+            },
+        )
+        assert TemplateEngine("{broken_field}|{bad_type_field}|{good_field}").render(ctx) == "||v"
+    assert sum(1 for event in logs if event["log_level"] == "warning") == 2
+
+
+def test_plugin_value_none_and_failure_drop_optional_group() -> None:
+    """降级为无值后可选组照常判定: 异常降级与 None 同语义."""
+
+    def broken(metadata: Metadata, info: FileInfo) -> str | None:
+        raise RuntimeError("value boom")
+
+    ctx = TemplateContext.from_metadata(
+        _meta(),
+        file_info=parse_file_info("MIDV-123.mp4"),
+        placeholders={"plugin_field": _plugin_spec(broken)},
+    )
+    with capture_logs():
+        assert TemplateEngine("[{plugin_field}]/{number}").render(ctx) == "/ABC-123"

@@ -256,6 +256,7 @@ async def expand_cleanup_selection(
         include_work_dir=req.include_work_dir,
         rules=await runtime.parse_rules_for(library_id),
         naming=naming,
+        placeholders=runtime.factory.placeholder_specs(),
     )
     if not outcome.inventory.entries:
         return SelectionSummaryResponse(exists=False, notices=_notices(outcome.inventory, outcome.notices))

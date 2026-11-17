@@ -479,12 +479,42 @@ class CrawlerFactory:
             except Exception as e:
                 logger.warning("plugin placeholder provider build failed, skipped", plugin=plugin_id, error=str(e))
                 continue
-            for spec in provider.placeholders():
-                if spec.name not in declared:
-                    logger.warning("plugin placeholders not declared, ignored", plugin=plugin_id, names=[spec.name])
-                    continue
-                specs[spec.name] = _to_plugin_placeholder(spec)
+            specs.update(_collect_placeholder_specs(plugin_id, provider, declared))
         return specs
+
+
+def _collect_placeholder_specs(
+    plugin_id: str,
+    provider: TemplatePlaceholderProvider,
+    declared: set[str],
+) -> list[tuple[str, PluginPlaceholder]]:
+    """收敛 provider 的运行期贡献: ``placeholders()`` 与逐 spec 读取的异常降级, 不中断注册表构建.
+
+    单个 spec 异常跳过该 spec (构建失败已按插件级跳过, 迭代同待遇); 迭代中途异常放弃该插件
+    剩余贡献, 已收的 spec 保留. 超出发现期声明集合的名字 warning 忽略.
+    """
+    try:
+        iterator = iter(provider.placeholders())
+    except Exception as e:
+        logger.warning("plugin placeholders unavailable, skipped", plugin=plugin_id, error=str(e))
+        return []
+    collected: list[tuple[str, PluginPlaceholder]] = []
+    while True:
+        try:
+            spec = next(iterator)
+        except StopIteration:
+            return collected
+        except Exception as e:
+            logger.warning("plugin placeholders iteration failed, remaining skipped", plugin=plugin_id, error=str(e))
+            return collected
+        try:
+            name = spec.name
+            if name not in declared:
+                logger.warning("plugin placeholders not declared, ignored", plugin=plugin_id, names=[name])
+                continue
+            collected.append((name, _to_plugin_placeholder(spec)))
+        except Exception as e:
+            logger.warning("plugin placeholder spec unreadable, skipped", plugin=plugin_id, error=str(e))
 
 
 def _to_plugin_placeholder(spec: PlaceholderSpec) -> PluginPlaceholder:

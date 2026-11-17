@@ -4,9 +4,11 @@
 """
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+
+from amane.organize.template import PluginPlaceholder
 
 if TYPE_CHECKING:
     from httpx2 import AsyncClient
@@ -197,3 +199,39 @@ async def test_rewrite_multi_file_partial_failure(client: AsyncClient, repo: Rep
     assert failure["path"] == str(other)
     assert "broken" in failure["error"] and "MIDV-456" in failure["error"]
     assert not (lib2_root / "MIDV-456" / "broken.nfo").exists()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_rewrite_renders_plugin_placeholder(
+    app: Any, client: AsyncClient, repo: Repository, tmp_path: Path
+) -> None:
+    """插件占位符模板 (任务 6 修复回归): 重写按宿主注入的注册表渲染, 产物落在插件路径.
+
+    视频与 NFO 模板同构 ({studio}/{plugin_field}/{number}): 整理把视频写进 PV/ 目录,
+    不带注册表时 NFO 渲染到 Unknown/ 目录, 与消费文件不同目录 → 配对失败 422.
+    """
+    lib_root = tmp_path / "lib"
+    video_dir = lib_root / "Studio" / "PV"
+    video_dir.mkdir(parents=True)
+    video = video_dir / "MIDV-123.mp4"
+    video.write_bytes(b"video")
+    meta = await repo.upsert_metadata("MIDV-123", studio="Studio")
+    assert meta.id is not None
+    lib = await repo.create_library(
+        name="plugin",
+        path=str(lib_root),
+        video_template="{studio}/{plugin_field}/{number}.{ext}",
+        nfo_template="{studio}/{plugin_field}/{number}.nfo",
+    )
+    assert lib.id is not None
+    await repo.create_media_file(lib.id, path=str(video), metadata_id=meta.id)
+    specs = {"plugin_field": PluginPlaceholder(description="d", clip=True, value=lambda m, f: "PV")}
+    cast("Any", app.state.runtime.factory).placeholder_specs = lambda: specs
+
+    resp = await client.put(f"metadata/{meta.id}/nfo")
+    assert resp.status_code == 200, resp.text
+    expected_nfo = video_dir / "MIDV-123.nfo"
+    assert resp.json()["rewritten"] == [str(expected_nfo)]
+    assert resp.json()["failures"] == []
+    assert expected_nfo.is_file()
+    assert "MIDV-123" in expected_nfo.read_text(encoding="utf-8")
