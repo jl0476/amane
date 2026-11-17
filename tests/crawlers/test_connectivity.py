@@ -23,6 +23,9 @@ from amane.crawlers.sites.theporndb import ThePornDBCrawler
 from amane.net.connectivity import ConnectivityOutcome, ConnectivityStatus, SkipReason, probe_get
 from amane.net.errors import FailureKind, FailureReason, RequestError, RequestFailure
 from amane.plugin import (
+    ActorMetadata,
+    ActorSourcePlugin,
+    ActorSourceProvider,
     FilmSourcePlugin,
     FilmSourceProvider,
     PluginContext,
@@ -183,6 +186,34 @@ class _Plugin(FilmSourcePlugin):
 
     def build(self, context: PluginContext, config: BaseModel) -> FilmSourceProvider:
         return _Provider(type(self).outcome)
+
+
+class _ActorProvider(ActorSourceProvider):
+    def __init__(self, outcome: ConnectivityOutcome | None) -> None:
+        self._outcome = outcome
+
+    async def fetch(self, name: str) -> ActorMetadata | None:
+        return None
+
+    async def check_connectivity(self) -> ConnectivityOutcome | None:
+        return self._outcome
+
+
+class _ActorPlugin(ActorSourcePlugin):
+    config_model = _EmptyConfig
+    outcome: ConnectivityOutcome | None = None
+
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id="acme.actor.probe",
+            name="Actor probe plugin",
+            capabilities=frozenset({SourceCapability.ACTOR_PROFILE}),
+            urls=("https://actor.example.test/entry",),
+        )
+
+    def build_actor(self, context: PluginContext, config: BaseModel) -> ActorSourceProvider:
+        return _ActorProvider(type(self).outcome)
 
 
 @pytest.fixture(autouse=True)
@@ -364,6 +395,55 @@ async def test_checker_plugin_probe_and_fallback(
     assert check.outcome.status is ConnectivityStatus.OK
     assert check.outcome.url == expected_url
     assert [call[1] for call in web.calls] == expected_calls
+
+
+# 插件来源的取实例路径按声明能力分派: 仅演员能力的 id 走演员 provider 探测, 其余按影片来源解析.
+_ACTOR_PROBE_CASES: list[
+    tuple[
+        str, type[ActorSourcePlugin] | type[FilmSourcePlugin], bool, ConnectivityStatus, SkipReason | None, str | None
+    ]
+] = [
+    # 仅演员能力的插件: 探测拿到 provider 自己的结论, 不落影片路径的 UNKNOWN_SOURCE.
+    ("acme.actor.probe", _ActorPlugin, True, ConnectivityStatus.OK, None, "https://actor.example.test/entry"),
+    # 影片插件仍走影片路径: provider 结论原样透传, 与演员分支互不串线.
+    ("acme.probe", _Plugin, True, ConnectivityStatus.OK, None, "https://own.example.test/"),
+    # 已禁用插件: 取不到实例, 报 skipped + UNKNOWN_SOURCE, 不计入失败.
+    ("acme.actor.probe", _ActorPlugin, False, ConnectivityStatus.SKIPPED, SkipReason.UNKNOWN_SOURCE, None),
+]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("plugin_id", "plugin_cls", "enabled", "expected_status", "expected_skip_reason", "expected_url"),
+    _ACTOR_PROBE_CASES,
+)
+async def test_checker_plugin_probe_path_follows_declared_capability(
+    tmp_path,
+    plugin_id: str,
+    plugin_cls: type[ActorSourcePlugin] | type[FilmSourcePlugin],
+    enabled: bool,
+    expected_status: ConnectivityStatus,
+    expected_skip_reason: SkipReason | None,
+    expected_url: str | None,
+) -> None:
+    _ActorPlugin.outcome = ConnectivityOutcome.ok("https://actor.example.test/entry", 200)
+    _Plugin.outcome = ConnectivityOutcome.ok("https://own.example.test/", 200)
+    web = _FakeWeb({})
+    manager = PluginManager({plugin_id: plugin_cls()}, [])
+    factory = CrawlerFactory(
+        HttpClient(web=cast("WebClient", web)),
+        data_dir=tmp_path,
+        plugin_manager=manager,
+        plugin_configs={plugin_id: PluginConfig(enabled=enabled)},
+    )
+
+    (check,) = await ConnectivityChecker(factory, _hot(routes=[plugin_id]), manager).check()
+
+    assert check.kind is SourceKind.PLUGIN
+    assert (check.outcome.status, check.outcome.skip_reason) == (expected_status, expected_skip_reason)
+    if expected_url is not None:
+        assert check.outcome.url == expected_url
+    assert web.calls == []  # provider 自报结论时不发请求; 取不到实例时根本没探测
 
 
 # 覆盖缺省探测的来源: 探测入口与 ``base_url`` 不同, 因此各自钉住「探测落在哪个地址」.
