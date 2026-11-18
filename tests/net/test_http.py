@@ -832,6 +832,14 @@ def _cooldown_client(monkeypatch: pytest.MonkeyPatch, session: _TimedSession, co
     return client
 
 
+class _FrozenMonotonic:
+    """``time`` 替身: ``monotonic`` 恒返回小值, 模拟进程刚启动 (monotonic 远小于冷却秒数)."""
+
+    @staticmethod
+    def monotonic() -> float:
+        return 0.5
+
+
 class TestHostCooldowns:
     """冷却表与限速器同一份 host 集合 (profile URL + base_url); 未配置 (0) 不入表; 同 host 后写覆盖."""
 
@@ -863,6 +871,24 @@ class TestCooldownChannel:
     """冷却门: 同 host 串行且间隔 ≥ cooldown; 未配置直通; 与漏桶叠加; 等待不消耗请求 timeout."""
 
     @pytest.mark.asyncio
+    async def test_cooldown_fresh_boot_first_request_no_wait(self, monkeypatch: pytest.MonkeyPatch):
+        """fresh boot: monotonic 小于冷却秒数时首请求不等待直接发出 (无前驱, 零基线不视作已冷却)."""
+        session = _TimedSession()
+        client = _cooldown_client(monkeypatch, session, {"fresh.example": 3600})
+        slept: list[float] = []
+
+        async def _spy_sleep(seconds: float) -> None:
+            slept.append(seconds)
+
+        monkeypatch.setattr(asyncio, "sleep", _spy_sleep)
+        monkeypatch.setattr("amane.net.http.time", _FrozenMonotonic)
+
+        await client.request("GET", "https://fresh.example/a")
+
+        assert session.send_times
+        assert slept == []  # 旧实现按 0 基线计算会等待 3599.5s
+
+    @pytest.mark.asyncio
     async def test_cooldown_enforces_min_interval(self, monkeypatch: pytest.MonkeyPatch):
         session = _TimedSession()
         client = _cooldown_client(monkeypatch, session, {"slow.example": 0.2})
@@ -871,7 +897,7 @@ class TestCooldownChannel:
         await client.request("GET", "https://slow.example/a")
         await client.request("GET", "https://slow.example/b")
 
-        # 首个请求不等冷却; 第二个请求与首个的发出间隔 ≥ cooldown
+        # 首请求无前驱不等待; 第二个请求与首个的发出间隔 ≥ cooldown
         assert session.send_times[0] - t0 < 0.1
         assert session.send_times[1] - session.send_times[0] >= 0.2
 

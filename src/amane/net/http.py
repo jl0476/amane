@@ -202,16 +202,21 @@ class HostCooldowns:
 
     @asynccontextmanager
     async def gate(self, host: str | None) -> AsyncGenerator[None]:
-        """临界区覆盖「等待 → 时间戳更新 → 发出」: 锁内在途请求独占 host, 后续同 host 请求在锁上等待."""
+        """临界区覆盖「等待 → 时间戳更新 → 发出」: 锁内在途请求独占 host, 后续同 host 请求在锁上等待.
+
+        首请求无前驱 (未记录过时间戳) 不等待, 直接发出; 冷却等待仅用于拉开与上次请求的间隔.
+        """
         key = host or ""
         cooldown = self._seconds.get(key, 0)
         if cooldown <= 0:
             yield
             return
         async with self._locks[key]:
-            wait = self._last.get(key, 0.0) + cooldown - time.monotonic()
-            if wait > 0:
-                await asyncio.sleep(wait)
+            last = self._last.get(key)
+            if last is not None:
+                wait = last + cooldown - time.monotonic()
+                if wait > 0:
+                    await asyncio.sleep(wait)
             self._last[key] = time.monotonic()
             yield
 

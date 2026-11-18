@@ -79,8 +79,9 @@ resolve_category(number, file_path, naming) -> str:
 
 ```
 async with host_cooldown_lock(host):
-    wait = last[host] + cooldown[host] - now
-    if wait > 0: sleep(wait)
+    if host in last:  # 首请求无前驱不等待, 冷却等待仅对有前驱的请求生效
+        wait = last[host] + cooldown[host] - now
+        if wait > 0: sleep(wait)
     last[host] = monotonic()
     响应 = 发出请求
 ```
