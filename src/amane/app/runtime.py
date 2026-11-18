@@ -38,7 +38,7 @@ from ..handlers import (
 from ..library import InventoryStore
 from ..llm import TranslationCache, TranslationCoalescer, build_translator
 from ..net.browser import BrowserPool
-from ..net.http import RateLimiters, WebClient, site_proxy_overrides
+from ..net.http import HostCooldowns, RateLimiters, WebClient, site_proxy_overrides
 from ..organize import recover_organize_journals
 from ..parsing import ParseRuleSet
 from ..playback import PlaybackFactory, PlaybackState
@@ -138,6 +138,7 @@ def build_network_stack(
         max_retries=hot.network.max_retries,
         max_clients=hot.network.max_clients,
         limiters=limiters,
+        cooldowns=HostCooldowns.from_config(hot.scraping.site_config, site_urls),
         same_origin_referer_hosts=frozenset(referer_hosts),
         chunked_threshold=hot.network.chunked_threshold,
         chunk_size=hot.network.chunk_size,

@@ -340,6 +340,9 @@ class SiteConfig(BaseModel):
     rate_limit: float | None = Field(default=2, ge=0.1, le=100)
     """req/s. 全局 network.rate_limits 有此站点域名时全局优先."""
 
+    cooldown_seconds: float = Field(default=0, ge=0, le=3600)
+    """同 host 请求的串行冷却秒数. 0 表示不冷却; 只来自站点配置, 不受 network.rate_limits 影响."""
+
     languages: list[str] = Field(
         default_factory=lambda: list(WIKI_LANGUAGES),
         json_schema_extra=_languages_schema,

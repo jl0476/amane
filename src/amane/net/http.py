@@ -1,4 +1,4 @@
-"""curl_cffi TLS 指纹模拟 + 限速 + 重试; 爬虫 / 图片 / Emby 等对外 HTTP 统一经此模块.
+"""curl_cffi TLS 指纹模拟 + 限速 + 冷却 + 重试; 爬虫 / 图片 / Emby 等对外 HTTP 统一经此模块.
 
 指纹按 host 选用, 被站点拦下时轮换; 契约见 ``WebClient.request``.
 """
@@ -6,6 +6,7 @@
 import asyncio
 import random
 import time
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urljoin
 
@@ -21,7 +22,7 @@ from .errors import FailureKind, RequestError, RequestFailure
 from .recording import get_bound_http_recorder, skip_body_recording
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import AsyncGenerator, Mapping
     from pathlib import Path
 
     from curl_cffi.requests.session import HttpMethod
@@ -166,6 +167,55 @@ def _make_limiter(rate: float) -> AsyncLimiter:
     return AsyncLimiter(1, 1 / rate)
 
 
+class HostCooldowns:
+    """per-host 冷却门: 同 host 请求串行且间隔 ≥ 冷却秒数, 与漏桶叠加生效 (取更慢者).
+
+    只来自 ``SiteConfig.cooldown_seconds``; 未配置 (0) 的 host 不入表, 请求路径直通, 无锁无等待.
+    """
+
+    def __init__(self, cooldowns: Mapping[str, float] | None = None) -> None:
+        self._seconds: dict[str, float] = {host: s for host, s in (cooldowns or {}).items() if s > 0}
+        self._locks = {host: asyncio.Lock() for host in self._seconds}
+        self._last: dict[str, float] = {}
+
+    @classmethod
+    def from_config(cls, site_configs: Mapping[str, SiteConfig], site_urls: Mapping[str, list[str]]) -> HostCooldowns:
+        """host 集合与覆盖顺序与 ``RateLimiters.from_config`` 一致; 冷却没有全局层, 仅站点配置."""
+        cooldowns: dict[str, float] = {}
+        for site_name, cfg in site_configs.items():
+            if cfg.cooldown_seconds <= 0:
+                continue
+            base_urls = list(site_urls.get(str(site_name), []))
+            if cfg.base_url:
+                base_urls.append(cfg.base_url)
+            for url in base_urls:
+                host = httpx.URL(url).host
+                if host:
+                    cooldowns[host] = cfg.cooldown_seconds
+        if cooldowns:
+            logger.info("cooldowns.created", configured_hosts=len(cooldowns))
+        return cls(cooldowns)
+
+    @property
+    def table(self) -> Mapping[str, float]:
+        return self._seconds
+
+    @asynccontextmanager
+    async def gate(self, host: str | None) -> AsyncGenerator[None]:
+        """临界区覆盖「等待 → 时间戳更新 → 发出」: 锁内在途请求独占 host, 后续同 host 请求在锁上等待."""
+        key = host or ""
+        cooldown = self._seconds.get(key, 0)
+        if cooldown <= 0:
+            yield
+            return
+        async with self._locks[key]:
+            wait = self._last.get(key, 0.0) + cooldown - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last[key] = time.monotonic()
+            yield
+
+
 def site_proxy_overrides(
     site_configs: Mapping[str, SiteConfig],
     site_urls: Mapping[str, list[str]],
@@ -215,7 +265,8 @@ def _with_same_origin_referer(
 
 
 class WebClient:
-    """出站 HTTP 通道. 代理按 host 解析 (站点级覆盖全局), 指纹按 host 选用, 被拦后换下一个."""
+    """出站 HTTP 通道. 代理按 host 解析 (站点级覆盖全局), 指纹按 host 选用, 被拦后换下一个;
+    配置了冷却的站点同 host 串行且间隔不低于冷却秒数."""
 
     def __init__(
         self,
@@ -226,6 +277,7 @@ class WebClient:
         max_retries: int = 2,
         max_clients: int = 50,
         limiters: RateLimiters,
+        cooldowns: HostCooldowns | None = None,
         same_origin_referer_hosts: frozenset[str] = frozenset(),
         chunked_threshold: int = 2 * 1024**2,
         chunk_size: int = 1 * 1024**2,
@@ -236,6 +288,7 @@ class WebClient:
         self._timeout = timeout
         self._max_retries = max_retries
         self._limiters = limiters
+        self._cooldowns = cooldowns if cooldowns is not None else HostCooldowns()
         self._same_origin_referer_hosts = same_origin_referer_hosts
         self._chunked_threshold = chunked_threshold
         self._chunk_size = chunk_size
@@ -380,19 +433,22 @@ class WebClient:
             impersonate = self._fingerprints.select(key)
             should_retry = False
             try:
-                resp = await self._session.request(
-                    method,
-                    url,
-                    headers=headers,
-                    cookies=cookies,
-                    data=data,
-                    json=json,
-                    proxy=self._proxy_for(host) if use_proxy else None,
-                    timeout=timeout or self._timeout,
-                    allow_redirects=allow_redirects,
-                    impersonate=impersonate,
-                    stream=stream,
-                )
+                # 冷却门只包裹单次发出 (含重试/轮换的每次重发), 等待在发出之前, 不占用请求 timeout;
+                # cooldown=0 的 host 直通, 与既有路径零差异.
+                async with self._cooldowns.gate(host):
+                    resp = await self._session.request(
+                        method,
+                        url,
+                        headers=headers,
+                        cookies=cookies,
+                        data=data,
+                        json=json,
+                        proxy=self._proxy_for(host) if use_proxy else None,
+                        timeout=timeout or self._timeout,
+                        allow_redirects=allow_redirects,
+                        impersonate=impersonate,
+                        stream=stream,
+                    )
                 extra_ok = ok_statuses or frozenset()
                 if (
                     resp.status_code < 300

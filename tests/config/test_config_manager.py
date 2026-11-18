@@ -992,3 +992,32 @@ class TestMetadataFaceDetector:
         for bad in ("ACME.det", "has space", "lead/slash", ""):
             with pytest.raises(ValidationError, match="face_detector"):
                 MetadataConfig(face_detector=bad)
+
+
+# ---------------------------------------------------------------------------
+# 站点冷却秒数 (P1 补遗 任务 2)
+# ---------------------------------------------------------------------------
+
+
+class TestSiteCooldown:
+    def test_default_is_zero(self):
+        """缺省不冷却: 现状行为不变."""
+        assert SiteConfig().cooldown_seconds == 0
+
+    @pytest.mark.parametrize(
+        ("value", "error_type"),
+        [
+            (-0.1, "greater_than_equal"),
+            (-1, "greater_than_equal"),
+            (3600.1, "less_than_equal"),
+            (3601, "less_than_equal"),
+        ],
+    )
+    def test_rejects_out_of_range(self, value: float, error_type: str):
+        with pytest.raises(ValidationError) as excinfo:
+            SiteConfig.model_validate({"cooldown_seconds": value})
+        assert excinfo.value.errors()[0]["type"] == error_type
+
+    @pytest.mark.parametrize("value", [0, 0.5, 3600])
+    def test_accepts_range_including_bounds(self, value: float):
+        assert SiteConfig.model_validate({"cooldown_seconds": value}).cooldown_seconds == value

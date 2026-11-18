@@ -2,7 +2,7 @@
 
 from .browser import BrowserBackend, BrowserClient, BrowserPool
 from .errors import FailureKind, FailureReason, RequestError, RequestFailure, SourceError
-from .http import RateLimiters, WebClient
+from .http import HostCooldowns, RateLimiters, WebClient
 from .recording import bind_http_recorder_lookup, reset_skip_http_body, set_skip_http_body, skip_http_body
 
 __all__ = [
@@ -11,6 +11,7 @@ __all__ = [
     "BrowserPool",
     "FailureKind",
     "FailureReason",
+    "HostCooldowns",
     "RateLimiters",
     "RequestError",
     "RequestFailure",

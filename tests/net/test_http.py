@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import time
 from collections import Counter
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, cast
@@ -15,6 +16,7 @@ from amane.net.errors import FailureKind, FailureReason, RequestError, RequestFa
 from amane.net.http import (
     _IMPERSONATE_OPTIONS,
     _MAX_IMPERSONATE_ROTATIONS,
+    HostCooldowns,
     RateLimiters,
     WebClient,
     _FingerprintPicker,
@@ -785,3 +787,178 @@ class TestBoundedDownload:
         assert await client.download("https://pics.example/a.jpg", tmp_path / "a.jpg") is False
 
         assert session.ranges == []
+
+
+# ---------------------------------------------------------------------------
+# 站点冷却 (P1 补遗 任务 2)
+# ---------------------------------------------------------------------------
+
+
+class _TimedSession:
+    """替身会话: 记录每次发出的单调时刻与 timeout 参数; 支持在途挂起与延迟, 超时按发出时刻判定.
+
+    延迟超过该次请求的 ``timeout`` 时抛 ``TimeoutError`` (真实传输的语义: 超时预算从发出起算),
+    借此判定冷却等待是否被错误计入预算.
+    """
+
+    def __init__(self, *, latency: float = 0.0, hold: asyncio.Event | None = None) -> None:
+        self.send_times: list[float] = []
+        self.timeouts: list[float | None] = []
+        self.latency = latency
+        self.hold = hold
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> _StubResponse:
+        self.send_times.append(time.monotonic())
+        self.timeouts.append(kwargs.get("timeout"))
+        if self.hold is not None:
+            await self.hold.wait()
+        if self.latency:
+            if self.latency > (kwargs.get("timeout") or 30.0):
+                raise TimeoutError("stub timeout")
+            await asyncio.sleep(self.latency)
+        return _StubResponse()
+
+
+async def _wait_send(session: _TimedSession, index: int) -> None:
+    """等到第 ``index`` 次 (0 起) 发出发生. 首个请求不等冷却, 因此首个 send_times 条目即发出时刻."""
+    async with asyncio.timeout(1):
+        while len(session.send_times) <= index:
+            await asyncio.sleep(0.001)
+
+
+def _cooldown_client(monkeypatch: pytest.MonkeyPatch, session: _TimedSession, cooldowns: dict[str, float]) -> WebClient:
+    client = WebClient(max_retries=0, limiters=RateLimiters(default_rate=1000), cooldowns=HostCooldowns(cooldowns))
+    monkeypatch.setattr(client, "_session", session)
+    return client
+
+
+class TestHostCooldowns:
+    """冷却表与限速器同一份 host 集合 (profile URL + base_url); 未配置 (0) 不入表; 同 host 后写覆盖."""
+
+    def test_cooldown_table_built_per_host(self):
+        cooldowns = HostCooldowns.from_config(
+            {
+                "javdb": SiteConfig(cooldown_seconds=1.5, base_url="https://mirror.example"),
+                "javbus": SiteConfig(),
+                "zero": SiteConfig(cooldown_seconds=0, base_url="https://zero.example"),
+            },
+            {
+                "javdb": ["https://javdb.com", "https://javdb365.com"],
+                "javbus": ["https://www.javbus.com"],
+            },
+        )
+
+        assert cooldowns.table == {"javdb.com": 1.5, "javdb365.com": 1.5, "mirror.example": 1.5}
+
+    def test_shared_host_keeps_last_site(self):
+        cooldowns = HostCooldowns.from_config(
+            {"a": SiteConfig(cooldown_seconds=1.0), "b": SiteConfig(cooldown_seconds=2.0)},
+            {"a": ["https://shared.example"], "b": ["https://shared.example"]},
+        )
+
+        assert cooldowns.table == {"shared.example": 2.0}
+
+
+class TestCooldownChannel:
+    """冷却门: 同 host 串行且间隔 ≥ cooldown; 未配置直通; 与漏桶叠加; 等待不消耗请求 timeout."""
+
+    @pytest.mark.asyncio
+    async def test_cooldown_enforces_min_interval(self, monkeypatch: pytest.MonkeyPatch):
+        session = _TimedSession()
+        client = _cooldown_client(monkeypatch, session, {"slow.example": 0.2})
+
+        t0 = time.monotonic()
+        await client.request("GET", "https://slow.example/a")
+        await client.request("GET", "https://slow.example/b")
+
+        # 首个请求不等冷却; 第二个请求与首个的发出间隔 ≥ cooldown
+        assert session.send_times[0] - t0 < 0.1
+        assert session.send_times[1] - session.send_times[0] >= 0.2
+
+    @pytest.mark.asyncio
+    async def test_cooldown_serializes_same_host(self, monkeypatch: pytest.MonkeyPatch):
+        """同 host 的第二个请求在首个请求在途时不得发出, 发出间隔仍 ≥ cooldown."""
+        hold = asyncio.Event()
+        session = _TimedSession(hold=hold)
+        client = _cooldown_client(monkeypatch, session, {"slow.example": 0.2})
+
+        first = asyncio.create_task(client.request("GET", "https://slow.example/a"))
+        await _wait_send(session, 0)
+        second = asyncio.create_task(client.request("GET", "https://slow.example/b"))
+        await asyncio.sleep(0.05)
+        assert len(session.send_times) == 1  # 锁被在途请求占用, 第二个请求未发出
+
+        hold.set()
+        await asyncio.gather(first, second)
+        assert session.send_times[1] - session.send_times[0] >= 0.2
+
+    @pytest.mark.asyncio
+    async def test_cooldown_per_host_isolation(self, monkeypatch: pytest.MonkeyPatch):
+        """不同 host 互不等待: b 在 a 在途时照常发出."""
+        session = _TimedSession(latency=0.05)
+        client = _cooldown_client(monkeypatch, session, {"a.example": 0.2})
+
+        first = asyncio.create_task(client.request("GET", "https://a.example/a"))
+        await _wait_send(session, 0)
+        second = asyncio.create_task(client.request("GET", "https://b.example/b"))
+        await _wait_send(session, 1)
+        await asyncio.gather(first, second)
+
+        assert session.send_times[1] - session.send_times[0] < 0.05
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("host", "cooldowns"),
+        [
+            ("zero.example", {"zero.example": 0}),
+            ("unset.example", {}),
+        ],
+    )
+    async def test_zero_cooldown_passes_through(
+        self, monkeypatch: pytest.MonkeyPatch, host: str, cooldowns: dict[str, float]
+    ):
+        session = _TimedSession()
+        client = _cooldown_client(monkeypatch, session, cooldowns)
+
+        t0 = time.monotonic()
+        await client.request("GET", f"https://{host}/a")
+        await client.request("GET", f"https://{host}/b")
+
+        assert session.send_times[1] - t0 < 0.1  # 无冷却等待 (错误生效时 ≥ 0.2)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("cooldown", "rate", "min_gap"),
+        [
+            (0.2, 50.0, 0.2),  # 冷却更慢: 取冷却
+            (0.05, 5.0, 0.2),  # 漏桶更慢: 取漏桶 (两者叠加, 都生效)
+        ],
+    )
+    async def test_rate_limit_still_enforced(
+        self, monkeypatch: pytest.MonkeyPatch, cooldown: float, rate: float, min_gap: float
+    ):
+        limiters = RateLimiters(default_rate=1000)
+        limiters.set_rate("stacked.example", rate)
+        session = _TimedSession()
+        client = WebClient(max_retries=0, limiters=limiters, cooldowns=HostCooldowns({"stacked.example": cooldown}))
+        monkeypatch.setattr(client, "_session", session)
+
+        await client.request("GET", "https://stacked.example/a")
+        await client.request("GET", "https://stacked.example/b")
+
+        assert session.send_times[1] - session.send_times[0] >= min_gap
+
+    @pytest.mark.asyncio
+    async def test_cooldown_timeout_not_consumed(self, monkeypatch: pytest.MonkeyPatch):
+        """冷却等待发生在发出之前, 请求 timeout 的预算从发出起算不被等待侵蚀."""
+        session = _TimedSession()
+        client = _cooldown_client(monkeypatch, session, {"slow.example": 0.1})
+        await client.request("GET", "https://slow.example/a", timeout=0.3)  # 首个请求建立时间戳
+
+        session.latency = 0.25  # 第二次传输变慢: 若等待被计入预算 (0.1 + 0.25 > 0.3), 必然超时
+        t_call = time.monotonic()
+        resp = await client.request("GET", "https://slow.example/b", timeout=0.3)
+
+        assert resp.status_code == 200
+        assert session.timeouts[1] == 0.3  # 完整预算交给传输, 未按等待折减
+        assert session.send_times[1] - t_call >= 0.1  # 等待发生在发出之前
