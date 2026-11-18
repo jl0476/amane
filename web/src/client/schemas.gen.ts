@@ -1485,6 +1485,26 @@ export const CancelledRowSchema = {
     description: '回合被显式终止.'
 } as const;
 
+export const CategoryRuleSchema = {
+    properties: {
+        pattern: {
+            type: 'string',
+            title: 'Pattern'
+        },
+        category: {
+            type: 'string',
+            title: 'Category'
+        }
+    },
+    type: 'object',
+    required: [
+        'pattern',
+        'category'
+    ],
+    title: 'CategoryRule',
+    description: '{category} 占位符的命名规则: pattern 在番号与源路径上 ``re.search``, 按列表序首条命中输出 category.'
+} as const;
+
 export const CleanupResultSchema = {
     properties: {
         type: {
@@ -3305,6 +3325,7 @@ export const HotSettingsSchema = {
                 site_config: {
                     airav: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3317,6 +3338,7 @@ export const HotSettingsSchema = {
                     },
                     avbase: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3329,6 +3351,7 @@ export const HotSettingsSchema = {
                     },
                     avsox: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3341,6 +3364,7 @@ export const HotSettingsSchema = {
                     },
                     dahlia: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3353,6 +3377,7 @@ export const HotSettingsSchema = {
                     },
                     dmm: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3365,6 +3390,7 @@ export const HotSettingsSchema = {
                     },
                     faleno: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3377,6 +3403,7 @@ export const HotSettingsSchema = {
                     },
                     fc2: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3389,6 +3416,7 @@ export const HotSettingsSchema = {
                     },
                     fc2club: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3401,6 +3429,7 @@ export const HotSettingsSchema = {
                     },
                     fc2ppvdb: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3413,6 +3442,7 @@ export const HotSettingsSchema = {
                     },
                     freejavbt: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3425,6 +3455,7 @@ export const HotSettingsSchema = {
                     },
                     getchu: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3437,6 +3468,7 @@ export const HotSettingsSchema = {
                     },
                     gfriends: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3449,6 +3481,7 @@ export const HotSettingsSchema = {
                     },
                     giga: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3461,6 +3494,7 @@ export const HotSettingsSchema = {
                     },
                     iqqtv: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3473,6 +3507,7 @@ export const HotSettingsSchema = {
                     },
                     jav321: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3485,6 +3520,7 @@ export const HotSettingsSchema = {
                     },
                     javbus: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3497,6 +3533,7 @@ export const HotSettingsSchema = {
                     },
                     javdb: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3509,6 +3546,7 @@ export const HotSettingsSchema = {
                     },
                     javlibrary: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3521,6 +3559,7 @@ export const HotSettingsSchema = {
                     },
                     kin8: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3533,6 +3572,7 @@ export const HotSettingsSchema = {
                     },
                     mgstage: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3545,6 +3585,7 @@ export const HotSettingsSchema = {
                     },
                     minnano: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3557,6 +3598,7 @@ export const HotSettingsSchema = {
                     },
                     official: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3569,6 +3611,7 @@ export const HotSettingsSchema = {
                     },
                     prestige: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3581,6 +3624,7 @@ export const HotSettingsSchema = {
                     },
                     r18dev: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3593,6 +3637,7 @@ export const HotSettingsSchema = {
                     },
                     theporndb: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3605,6 +3650,7 @@ export const HotSettingsSchema = {
                     },
                     wikipedia: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3617,6 +3663,7 @@ export const HotSettingsSchema = {
                     },
                     xcity: {
                         cookie: {},
+                        cooldown_seconds: 0,
                         languages: [
                             'zh',
                             'ja',
@@ -3657,7 +3704,9 @@ export const HotSettingsSchema = {
                     'poster',
                     'extrafanart',
                     'trailer'
-                ]
+                ],
+                category_mapping: {},
+                category_rules: []
             }
         },
         nfo: {
@@ -6785,12 +6834,26 @@ export const NamingConfigSchema = {
             },
             type: 'array',
             title: 'Copy Resources'
+        },
+        category_mapping: {
+            additionalProperties: {
+                type: 'string'
+            },
+            type: 'object',
+            title: 'Category Mapping'
+        },
+        category_rules: {
+            items: {
+                $ref: '#/components/schemas/CategoryRule'
+            },
+            type: 'array',
+            title: 'Category Rules'
         }
     },
     additionalProperties: false,
     type: 'object',
     title: 'NamingConfig',
-    description: '命名模板与语法. 字段与 Library 行的模板类字段一一对应.'
+    description: '命名模板与语法. 模板类字段与 Library 行一一对应; category_mapping / category_rules 无库行列, 随覆盖层逐库生效.'
 } as const;
 
 export const NamingPreviewRequestSchema = {
@@ -10113,6 +10176,13 @@ export const SiteConfigSchema = {
             ],
             title: 'Rate Limit',
             default: 2
+        },
+        cooldown_seconds: {
+            type: 'number',
+            maximum: 3600,
+            minimum: 0,
+            title: 'Cooldown Seconds',
+            default: 0
         },
         languages: {
             items: {

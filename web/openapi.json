@@ -8692,6 +8692,25 @@
         "title": "CancelledRow",
         "description": "回合被显式终止."
       },
+      "CategoryRule": {
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "title": "Pattern"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pattern",
+          "category"
+        ],
+        "title": "CategoryRule",
+        "description": "{category} 占位符的命名规则: pattern 在番号与源路径上 ``re.search``, 按列表序首条命中输出 category."
+      },
       "CleanupResult": {
         "properties": {
           "type": {
@@ -10460,6 +10479,7 @@
               "site_config": {
                 "airav": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10472,6 +10492,7 @@
                 },
                 "avbase": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10484,6 +10505,7 @@
                 },
                 "avsox": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10496,6 +10518,7 @@
                 },
                 "dahlia": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10508,6 +10531,7 @@
                 },
                 "dmm": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10520,6 +10544,7 @@
                 },
                 "faleno": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10532,6 +10557,7 @@
                 },
                 "fc2": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10544,6 +10570,7 @@
                 },
                 "fc2club": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10556,6 +10583,7 @@
                 },
                 "fc2ppvdb": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10568,6 +10596,7 @@
                 },
                 "freejavbt": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10580,6 +10609,7 @@
                 },
                 "getchu": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10592,6 +10622,7 @@
                 },
                 "gfriends": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10604,6 +10635,7 @@
                 },
                 "giga": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10616,6 +10648,7 @@
                 },
                 "iqqtv": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10628,6 +10661,7 @@
                 },
                 "jav321": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10640,6 +10674,7 @@
                 },
                 "javbus": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10652,6 +10687,7 @@
                 },
                 "javdb": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10664,6 +10700,7 @@
                 },
                 "javlibrary": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10676,6 +10713,7 @@
                 },
                 "kin8": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10688,6 +10726,7 @@
                 },
                 "mgstage": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10700,6 +10739,7 @@
                 },
                 "minnano": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10712,6 +10752,7 @@
                 },
                 "official": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10724,6 +10765,7 @@
                 },
                 "prestige": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10736,6 +10778,7 @@
                 },
                 "r18dev": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10748,6 +10791,7 @@
                 },
                 "theporndb": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10760,6 +10804,7 @@
                 },
                 "wikipedia": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10772,6 +10817,7 @@
                 },
                 "xcity": {
                   "cookie": {},
+                  "cooldown_seconds": 0.0,
                   "languages": [
                     "zh",
                     "ja",
@@ -10812,7 +10858,9 @@
                 "poster",
                 "extrafanart",
                 "trailer"
-              ]
+              ],
+              "category_mapping": {},
+              "category_rules": []
             }
           },
           "nfo": {
@@ -13894,12 +13942,26 @@
             },
             "type": "array",
             "title": "Copy Resources"
+          },
+          "category_mapping": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Category Mapping"
+          },
+          "category_rules": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryRule"
+            },
+            "type": "array",
+            "title": "Category Rules"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "NamingConfig",
-        "description": "命名模板与语法. 字段与 Library 行的模板类字段一一对应."
+        "description": "命名模板与语法. 模板类字段与 Library 行一一对应; category_mapping / category_rules 无库行列, 随覆盖层逐库生效."
       },
       "NamingPreviewRequest": {
         "properties": {
@@ -17146,6 +17208,13 @@
             ],
             "title": "Rate Limit",
             "default": 2
+          },
+          "cooldown_seconds": {
+            "type": "number",
+            "maximum": 3600.0,
+            "minimum": 0.0,
+            "title": "Cooldown Seconds",
+            "default": 0
           },
           "languages": {
             "items": {

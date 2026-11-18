@@ -843,6 +843,22 @@ export type CancelledRow = {
 };
 
 /**
+ * CategoryRule
+ *
+ * {category} 占位符的命名规则: pattern 在番号与源路径上 ``re.search``, 按列表序首条命中输出 category.
+ */
+export type CategoryRule = {
+    /**
+     * Pattern
+     */
+    pattern: string;
+    /**
+     * Category
+     */
+    category: string;
+};
+
+/**
  * CleanupResult
  */
 export type CleanupResult = {
@@ -3295,7 +3311,7 @@ export type MoveMode = 'move' | 'copy' | 'hardlink' | 'symlink' | 'inplace';
 /**
  * NamingConfig
  *
- * 命名模板与语法. 字段与 Library 行的模板类字段一一对应.
+ * 命名模板与语法. 模板类字段与 Library 行一一对应; category_mapping / category_rules 无库行列, 随覆盖层逐库生效.
  */
 export type NamingConfig = {
     /**
@@ -3359,6 +3375,16 @@ export type NamingConfig = {
      * Copy Resources
      */
     copy_resources?: Array<DownloadableResource>;
+    /**
+     * Category Mapping
+     */
+    category_mapping?: {
+        [key: string]: string;
+    };
+    /**
+     * Category Rules
+     */
+    category_rules?: Array<CategoryRule>;
 };
 
 /**
@@ -5431,6 +5457,10 @@ export type SiteConfig = {
      * Rate Limit
      */
     rate_limit?: number | null;
+    /**
+     * Cooldown Seconds
+     */
+    cooldown_seconds?: number;
     /**
      * Languages
      *

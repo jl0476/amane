@@ -379,6 +379,10 @@
             "label": "速率限制",
             "description": "该站点每秒请求上限"
           },
+          "cooldown_seconds": {
+            "label": "冷却秒数",
+            "description": "该站点相邻请求的最小间隔秒数; 0 表示不冷却"
+          },
           "languages": {
             "label": "语言优先级",
             "description": "按顺序取第一个有正文的词条",
@@ -1026,6 +1030,31 @@
             "poster": "海报",
             "extrafanart": "剧照",
             "trailer": "预告片"
+          }
+        }
+      },
+      "category_mapping": {
+        "label": "分类映射",
+        "description": "按内容类型映射 {category} 分类值, 规则未命中时生效",
+        "options": {
+          "censored": "有码",
+          "uncensored": "无码",
+          "chinese": "国产",
+          "western": "欧美",
+          "fc2": "FC2",
+          "amateur": "素人",
+          "hentai": "动漫"
+        }
+      },
+      "category_rules": {
+        "label": "分类规则",
+        "description": "正则匹配番号或源路径, 按列表序首条命中即停, 优先于分类映射",
+        "$": {
+          "pattern": {
+            "label": "匹配正则"
+          },
+          "category": {
+            "label": "分类值"
           }
         }
       }

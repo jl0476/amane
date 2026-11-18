@@ -73,9 +73,11 @@ CrawlerFactory (缓存实例)
 
 模式表在 `net/errors.py::classify_block` (正文启发式优先, 失败响应正文次之, HTTP 状态兜底). `get_html` 是 HTML 站的入口, 表单 POST 用 `post_html`: 该路径只直连 (浏览器渲染只提供 GET), 拦截判定与 `get_html` 相同; 爬虫不得自行判定拦截、不得 import Recorder — 来源 outcome 只在 `invoke_source` 写入, 见 [observability.md](observability.md).
 
-## 限速
+## 限速与冷却
 
 `RateLimiters` (`net/http.py`) 为每个 host 维护独立的平滑漏桶, 优先级 (高 → 低): `network.rate_limits[host]` → `scraping.site_config[site].rate_limit` → `network.default_rate_limit`. host 是更精确的颗粒度 (多个站点可能共享同一 host), 因此 host 优先级高于 site. 实现是容量 1 的严格平滑桶, 不允许突发 — 突发会触发反爬检测.
+
+`HostCooldowns` (`net/http.py`) 是漏桶之外的第二个 per-host 约束, 只来自 `scraping.site_config[site].cooldown_seconds`, 不受 `network.rate_limits` 影响; 同 host 多站按注册序最后一写生效 (与漏桶构建同序). 冷却把同一 host 的请求串行化, 相邻间隔不小于冷却秒数, 首请求无前驱不等待, 等待发生在请求发出之前、不计入请求自身超时. 冷却锁只包裹 WebClient 发出的目标站请求: 直连失败后的浏览器切换发生在锁释放之后, solver 对其服务地址的请求不在冷却表, `resource_store.acquire` 的 URL 级串行化与冷却分属两层、互不替代.
 
 ## 代理
 

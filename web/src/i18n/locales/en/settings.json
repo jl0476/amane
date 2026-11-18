@@ -379,6 +379,10 @@
             "label": "Rate Limit",
             "description": "Max requests per second for this site"
           },
+          "cooldown_seconds": {
+            "label": "Cooldown seconds",
+            "description": "Minimum interval in seconds between requests to this site; 0 disables cooldown"
+          },
           "languages": {
             "label": "Language Priority",
             "description": "First entry with body text wins",
@@ -1026,6 +1030,31 @@
             "poster": "Poster",
             "extrafanart": "Extrafanart",
             "trailer": "Trailer"
+          }
+        }
+      },
+      "category_mapping": {
+        "label": "Category Mapping",
+        "description": "Maps content types to the {category} value; applies when no rule matches",
+        "options": {
+          "censored": "Censored",
+          "uncensored": "Uncensored",
+          "chinese": "Chinese",
+          "western": "Western",
+          "fc2": "FC2",
+          "amateur": "Amateur",
+          "hentai": "Hentai"
+        }
+      },
+      "category_rules": {
+        "label": "Category Rules",
+        "description": "Regex rules matched against number or source path; first match wins and takes priority over the mapping",
+        "$": {
+          "pattern": {
+            "label": "Pattern"
+          },
+          "category": {
+            "label": "Category"
           }
         }
       }

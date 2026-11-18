@@ -12,6 +12,7 @@ export function ObjectArrayField({
   itemSchema,
   schema,
   form,
+  i18nPath,
   i18nPrefix,
 }: ArrayFieldProps<ObjectJSONSchema>) {
   const { t } = useTranslation("common");
@@ -93,6 +94,8 @@ export function ObjectArrayField({
                       <FieldRouter
                         key={fieldName}
                         name={`${name}[${index}].${fieldName}`}
+                        // i18n lookup uses "$" wildcard so all items share one translation set
+                        i18nPath={`${i18nPath}.${fieldName}`}
                         schema={fieldSchema}
                         form={form}
                         i18nPrefix={i18nPrefix}

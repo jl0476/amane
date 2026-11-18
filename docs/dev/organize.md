@@ -8,7 +8,10 @@
 任务入口解析一次生效配置 (`handlers/file.py::resolve_effective_config`, 规格 3.1.3) 后,
 `execute_file_operations` 依次执行: `target_state` 预检 → 图片 → 落盘 (`execute_organize`) →
 链接 → NFO → 字幕 → `commit_organized_media_file` (索引提交). 路径渲染只有一份实现
-(`organize/path_templates.py::resolve_paths` / `resolve_sidecar_paths`), 落盘与清理清单共用.
+(`organize/path_templates.py::resolve_paths` / `resolve_sidecar_paths`), 落盘与清理清单共用;
+`{category}` 的映射与规则由调用点注入这两个函数, 生产调用点四处 (命名试算 / NFO 重写 /
+整理 handler / 清理足迹反解), 未注入时 `{category}` 回退内容类型枚举值 — 新增调用点必须
+注入生效 NamingConfig 的两字段, 否则解析静默降级.
 NFO 单独重写端点 (`api/routes/metadata.py::rewrite_nfo`) 消费同一入口 (`artifacts=("nfo",)` 只渲染
 NFO, 其它模板即使无效也不阻断): 以 `MediaFile.path` 与持久化的 `link_path` 为基准, 不重算视频与
 链接位置, 生效配置按各文件归属库合成.
