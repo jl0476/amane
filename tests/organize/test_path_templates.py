@@ -11,12 +11,13 @@ from typing import NamedTuple
 
 import pytest
 
-from amane.config import NamingConfig
+from amane.config import CategoryRule, NamingConfig
 from amane.db.models import Library, Metadata
 from amane.enums import ActorGender, LinkMode
 from amane.organize import (
     EXTRAFANART_NAME_TEMPLATE_DEFAULT,
     VIDEO_TEMPLATE_DEFAULT,
+    ResolvedPaths,
     normalize_link_template,
     render_extrafanart_names,
     render_path_template,
@@ -35,6 +36,7 @@ from amane.organize.template import (
     PluginPlaceholder,
     TemplateContext,
     actress_names,
+    resolve_category,
 )
 from amane.parsing import ContentType, parse_file_info
 
@@ -1701,3 +1703,220 @@ def test_resolve_paths_none_value_keeps_optional_group(media: Path) -> None:
         placeholders={"plugin_field": _plugin_spec(None)},
     )
     assert result.video == media / "ABC-123.mp4"
+
+
+# ---------------------------------------------------------------------------
+# {category} 三级解析: 规则 → 映射 → 枚举回退 (设计 §3)
+# ---------------------------------------------------------------------------
+
+
+def _category_paths(
+    media: Path,
+    *,
+    template: str,
+    mapping: dict[str, str] | None = None,
+    rules: list[CategoryRule] | None = None,
+    meta: Metadata | None = None,
+    source: str | None = "MIDV-123.mp4",
+    placeholders: dict[str, PluginPlaceholder] | None = None,
+) -> ResolvedPaths:
+    """resolve_paths 的 {category} 入口: 生效 naming 携带映射与规则, 渲染取值由调用点注入."""
+    naming = NamingConfig(video_template=template, category_mapping=mapping or {}, category_rules=rules or [])
+    library = Library(name="t", path=str(media), video_template=template)
+    source_path = media / source if source else None
+    return resolve_paths(
+        library,
+        meta or _meta(),
+        ext="mp4",
+        source_path=source_path,
+        file_info=parse_file_info(source) if source else None,
+        naming=naming,
+        category_mapping=naming.category_mapping,
+        category_rules=naming.category_rules,
+        placeholders=placeholders,
+    )
+
+
+class TestCategoryResolution:
+    """resolve_category 纯函数: 规则按列表序首条命中, 映射次之, 缺键回退枚举值."""
+
+    @pytest.mark.parametrize(
+        ("number", "file_path", "content_type", "rules", "mapping", "expected"),
+        [
+            # 规则命中 number (re.search 部分匹配)
+            ("ABC-123", None, "censored", [("ABC", "Mine")], None, "Mine"),
+            # 番号未中而源路径命中
+            ("ABC-123", "/mnt/【无码】x.mp4", "censored", [("无码", "Raw")], None, "Raw"),
+            # 同一条规则 number 与 file_path 都不中 → 看映射
+            ("ABC-123", "/mnt/x.mp4", "censored", [("HEYZO", "Raw")], {"censored": "有码"}, "有码"),
+            # 列表序: 首条命中即停, 第二条不再看
+            ("ABC-123", None, "censored", [("ABC", "First"), ("123", "Second")], None, "First"),
+            # 无规则 / 规则全不中 + 映射缺键 → 枚举值
+            ("ABC-123", None, "censored", [], None, "censored"),
+            ("ABC-123", None, "censored", [], {"fc2": "FC"}, "censored"),
+            # file_path 为空串时不参与匹配, 不得误报
+            ("ABC-123", "", "western", [("mp4", "Ext")], None, "western"),
+        ],
+    )
+    def test_resolve_category_table(
+        self,
+        number: str,
+        file_path: str | None,
+        content_type: str,
+        rules: list[tuple[str, str]],
+        mapping: dict[str, str] | None,
+        expected: str,
+    ) -> None:
+        built = [CategoryRule(pattern=pattern, category=category) for pattern, category in rules]
+        assert resolve_category(number, file_path, content_type, rules=built, mapping=mapping) == expected
+
+    @pytest.mark.parametrize(
+        ("number", "file_path", "expected"),
+        [
+            ("ABC-123", None, "ByNumber"),
+            ("ZZZ-999", "/mnt/MIDV-123/x.mp4", "ByPath"),
+        ],
+    )
+    def test_rule_matches_number_or_path(self, number: str, file_path: str | None, expected: str) -> None:
+        """number 与 file_path 是同一份规则的两个匹配面, 任一命中即输出该规则的 category."""
+        rules = [CategoryRule(pattern="ABC", category="ByNumber"), CategoryRule(pattern="MIDV", category="ByPath")]
+        assert resolve_category(number, file_path, "censored", rules=rules) == expected
+
+
+class TestCategoryPlaceholder:
+    """{category} 经 resolve_paths 渲染: 与 {content_type} 并存, 值走截断与多级目录管道."""
+
+    def test_category_rule_hits_by_number(self, media: Path) -> None:
+        """规则命中番号 (metadata.number) → 输出 rule.category; 源路径不含该词亦命中."""
+        result = _category_paths(
+            media,
+            template="{category}/{number}.{ext}",
+            rules=[CategoryRule(pattern=r"ABC-\d+", category="Mine")],
+            source="MIDV-123.mp4",
+        )
+        assert result.video == media / "Mine" / "ABC-123.mp4"
+
+    def test_category_rule_hits_by_file_path(self, media: Path) -> None:
+        """番号未中而源路径命中 → 同样输出规则值 (与 infer_content_type 同一输入面)."""
+        result = _category_paths(
+            media,
+            template="{category}/{number}.{ext}",
+            rules=[CategoryRule(pattern="【无码】", category="Raw")],
+            source="【无码】MIDV-123.mp4",
+        )
+        assert result.video == media / "Raw" / "ABC-123.mp4"
+
+    def test_category_rule_first_match_wins(self, media: Path) -> None:
+        """两条规则都能命中时按列表序取首条, 第二条不再看."""
+        result = _category_paths(
+            media,
+            template="{category}/{number}.{ext}",
+            rules=[CategoryRule(pattern="ABC", category="First"), CategoryRule(pattern="123", category="Second")],
+        )
+        assert result.video == media / "First" / "ABC-123.mp4"
+
+    def test_category_mapping_applies_on_no_rule(self, media: Path) -> None:
+        """无规则 (或规则未命中) 且映射有键 → 输出映射值."""
+        mapped = _category_paths(
+            media,
+            template="{category}/{number}.{ext}",
+            mapping={"censored": "有码"},
+            meta=_meta(content_type=ContentType.CENSORED),
+        )
+        assert mapped.video == media / "有码" / "ABC-123.mp4"
+        after_missed_rule = _category_paths(
+            media,
+            template="{category}/{number}.{ext}",
+            rules=[CategoryRule(pattern="HEYZO", category="Raw")],
+            mapping={"censored": "有码"},
+            meta=_meta(content_type=ContentType.CENSORED),
+        )
+        assert after_missed_rule.video == media / "有码" / "ABC-123.mp4"
+
+    def test_category_falls_back_to_enum_value(self, media: Path) -> None:
+        """无规则且映射缺键 → 回退 content_type 枚举值 ({content_type} 现状行为, 向后兼容)."""
+        missing_key = _category_paths(
+            media,
+            template="{category}/{number}.{ext}",
+            mapping={"fc2": "FC"},
+            meta=_meta(content_type=ContentType.CENSORED),
+        )
+        assert missing_key.video == media / "censored" / "ABC-123.mp4"
+        no_config = _category_paths(media, template="{category}/{number}.{ext}")
+        assert no_config.video == media / "western" / "ABC-123.mp4"
+
+    def test_category_in_clip_keys(self, media: Path) -> None:
+        """映射值超长时按 200 字节截断并带省略号 (与 title/actor 同一截断管道)."""
+        result = _category_paths(media, template="{category}/{number}.{ext}", mapping={"western": "长" * 150})
+        name = result.video.parent.name
+        assert len(name.encode("utf-8")) < PATH_FIELD_MAX_BYTES
+        assert name.endswith(PATH_FIELD_ELLIPSIS)
+
+    def test_category_is_path_valued(self, media: Path) -> None:
+        """映射值含分隔符时产生多级目录; 剧照文件名模板禁用清单包含 category."""
+        result = _category_paths(media, template="{category}/{number}.{ext}", mapping={"western": "Movies/Western"})
+        assert result.video == media / "Movies" / "Western" / "ABC-123.mp4"
+        assert result.nfo == media / "Movies" / "Western" / "ABC-123.nfo"
+        with pytest.raises(ValueError, match="category"):
+            validate_extrafanart_name_template("{index}-{category}")
+
+    def test_content_type_placeholder_unchanged(self, media: Path) -> None:
+        """{content_type} 行为不变: 映射与规则只影响 {category}."""
+        result = _category_paths(
+            media,
+            template="{content_type}/{category}/{number}.{ext}",
+            mapping={"censored": "有码"},
+            meta=_meta(content_type=ContentType.CENSORED),
+        )
+        assert result.video == media / "censored" / "有码" / "ABC-123.mp4"
+
+    def test_category_in_sidecar_and_subtitle_templates(self, media: Path) -> None:
+        """附属与字幕模板同样取到解析后的分类值 (同一份解析结果)."""
+        naming = NamingConfig(
+            video_template="{category}/{number}.{ext}",
+            thumb_template="{category}/thumb.jpg",
+            subtitle_template="{category}/{raw_srt_name}.{ext}",
+            category_mapping={"western": "Movies/Western"},
+        )
+        library = Library(name="t", path=str(media), video_template=naming.video_template)
+        paths = resolve_paths(
+            library,
+            _meta(),
+            ext="mp4",
+            source_path=media / "raw" / "clip.mp4",
+            file_info=parse_file_info("MIDV-123.mp4"),
+            naming=naming,
+            category_mapping=naming.category_mapping,
+            category_rules=naming.category_rules,
+        )
+        assert paths.thumb == media / "Movies" / "Western" / "thumb.jpg"
+        subtitle = resolve_subtitle_path(
+            library,
+            _meta(),
+            media / "raw" / "clip.srt",
+            video_dir=paths.video.parent,
+            video_name=paths.video.stem,
+            video_dest=paths.video,
+            source_path=media / "raw" / "clip.mp4",
+            file_info=parse_file_info("MIDV-123.mp4"),
+            naming=naming,
+            category_mapping=naming.category_mapping,
+            category_rules=naming.category_rules,
+        )
+        assert subtitle == media / "Movies" / "Western" / "clip.srt"
+
+    def test_category_without_naming_argument_falls_back(self, media: Path) -> None:
+        """未注入映射/规则时 (库行模式) {category} 等价 {content_type} 枚举值, 不因缺配置而渲染 Unknown."""
+        library = Library(name="t", path=str(media), video_template="{category}/{number}.{ext}")
+        result = resolve_paths(library, _meta(), ext="mp4")
+        assert result.video == media / "western" / "ABC-123.mp4"
+
+    def test_plugin_placeholder_and_category_coexist(self, media: Path) -> None:
+        """插件占位符与内置 {category} 同模板共存: 名字空间独立, 各自取值渲染."""
+        result = _category_paths(
+            media,
+            template="{category}/{plugin_field}/{number}.{ext}",
+            mapping={"western": "West"},
+            placeholders={"plugin_field": _plugin_spec("PV")},
+        )
+        assert result.video == media / "West" / "PV" / "ABC-123.mp4"

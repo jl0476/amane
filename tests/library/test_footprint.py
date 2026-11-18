@@ -418,3 +418,59 @@ async def test_plugin_placeholder_template_resolves_products(repo: Repository, t
     assert names == ["NSFS-039.mp4", "NSFS-039.nfo"]
     assert outcome.notices == []
     assert nfo.is_file()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_category_threaded_through_footprint(repo: Repository, tmp_path: Path) -> None:
+    """清理反解渲染 {category} (四个生产调用点之一): 反解与整理共用生效 naming 的映射.
+
+    产物预落位在映射值目录下, 清单能反解收录; 缺分类穿线时反解到枚举值目录, 清单漏掉产物.
+    """
+    from amane.config import NamingConfig
+    from amane.db.models import MediaFileStatus
+
+    root = tmp_path / "lib"
+    video_dir = root / "Studio" / "NSFS-039"
+    video_dir.mkdir(parents=True)
+    video = video_dir / "NSFS-039.mp4"
+    video.write_bytes(b"v" * 100)
+    lib = await repo.create_library(name="t", path=str(root))
+    assert lib.id is not None
+    meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta.id is not None
+    item = await repo.create_media_file(
+        lib.id, path=str(video), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+    assert item.id is not None
+
+    naming = NamingConfig(
+        video_template="{category}/{number}.{ext}",
+        nfo_template="{category}/{number}.nfo",
+        category_mapping={"censored": "JP"},
+    )
+    # 反解只登记磁盘上存在的产物: 产物先按映射值目录落位.
+    jp_dir = root / "JP"
+    jp_dir.mkdir()
+    (jp_dir / "NSFS-039.nfo").write_text("<movie/>", encoding="utf-8")
+
+    outcome = build_footprint.sync(
+        library=lib,
+        items=[item],
+        indexed=[item],
+        metas={meta.id: meta},
+        include_work_dir=False,
+        naming=naming,
+    )
+    names = sorted(entry.path.as_posix() for entry in outcome.inventory.entries)
+    assert any("JP/NSFS-039.nfo" in name for name in names), names
+    assert outcome.notices == []
+
+    # 不带 naming (无映射注入) 时按库行模板反解, 清单不出现 JP 目录.
+    baseline = build_footprint.sync(
+        library=lib,
+        items=[item],
+        indexed=[item],
+        metas={meta.id: meta},
+        include_work_dir=False,
+    )
+    assert all("JP" not in entry.path.as_posix() for entry in baseline.inventory.entries)

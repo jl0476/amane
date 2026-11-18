@@ -33,7 +33,7 @@ from ...organize.path_templates import (
     sidecar_defaults,
 )
 from ...organize.strm_content import StrmContentTemplate
-from ...organize.template import PluginPlaceholder
+from ...organize.template import PLACEHOLDER_DESCRIPTIONS, PluginPlaceholder
 from ...parsing import ContentType
 from ...utils.model import create_partial_model, subset_of
 
@@ -223,7 +223,11 @@ def path_template_schema(placeholders: Mapping[str, PluginPlaceholder] | None = 
             PathTemplatePlaceholder(
                 name=name,
                 map_keys=list(PLACEHOLDER_MAP_KEYS.get(name, ())),
-                description=placeholders[name].description if placeholders and name in placeholders else "",
+                description=(
+                    placeholders[name].description
+                    if placeholders and name in placeholders
+                    else PLACEHOLDER_DESCRIPTIONS.get(name, "")
+                ),
             )
             for name in (*PLACEHOLDERS, "dir", *plugin_names)
         ],

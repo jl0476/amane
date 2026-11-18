@@ -1,4 +1,4 @@
-"""路径模板折叠空段、按 Windows 创建结果规范化每个路径段, 并约束写出路径. 填值时截断 title / actor / actors / actress / actresses. STRM 正文不折叠、不截断 (保留 `https://`), 不检查 safe_dirs.
+"""路径模板折叠空段、按 Windows 创建结果规范化每个路径段, 并约束写出路径. 填值时截断 title / actor / actors / actress / actresses / category. STRM 正文不折叠、不截断 (保留 `https://`), 不检查 safe_dirs.
 
 自研语法扩展: filter 链 `{name:filter(arg)}` (分隔符是 `:`, `|` 仍只做值映射)、降级链
 `{a:default(b:default("x"))}`、条件块 `{% if a,b %}…{% else %}…{% endif %}` (条件是逗号分隔的
@@ -30,6 +30,7 @@ from ..parsing.file_info import (
 from ..utils.path import is_any_descendant, is_descendant
 
 if TYPE_CHECKING:
+    from ..config import CategoryRule
     from ..db.models import Metadata
 
 logger = structlog.get_logger()
@@ -41,8 +42,12 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _CONDITION_NAME = re.compile(r"[\w?]+")
 PATH_FIELD_MAX_BYTES = 200
 PATH_FIELD_ELLIPSIS = "…"
-_CLIP_KEYS = frozenset({"title", "actor", "actors", "actress", "actresses"})
+_CLIP_KEYS = frozenset({"title", "actor", "actors", "actress", "actresses", "category"})
 _ELLIPSIS_BYTES = len(PATH_FIELD_ELLIPSIS.encode("utf-8"))
+PLACEHOLDER_DESCRIPTIONS: dict[str, str] = {
+    "category": "分类值: category_rules 按序首条命中, 未命中按 category_mapping 映射 ContentType, 再回退枚举值; 可含路径分隔符",
+}
+"""内置占位符的基座描述 (/path-template-schema 下发); 未列出的占位符描述为空串, 插件占位符用自带描述."""
 
 # cd? / sub? / mosaic? / def? 不是合法标识符, 只能用函数式 TypedDict.
 TemplateVariables = TypedDict(
@@ -68,6 +73,7 @@ TemplateVariables = TypedDict(
         "cd?": str,
         "sub?": str,
         "content_type": str,
+        "category": str,
         "mosaic?": str,
         "def?": str,
         "video_dir": str,
@@ -819,6 +825,48 @@ def _plugin_value(
     return None
 
 
+def resolve_category(
+    number: str,
+    file_path: str | None,
+    content_type: str,
+    *,
+    rules: Sequence[CategoryRule] = (),
+    mapping: Mapping[str, str] | None = None,
+) -> str:
+    """{category} 三级解析: 规则按列表序首条命中 (``re.search`` 番号与源路径) 输出规则值;
+    未命中按 content_type 查映射; 映射缺键回退枚举值 ({content_type} 现状行为).
+
+    纯函数: 规则与映射由调用方从生效 NamingConfig 取出传入, 模板层不依赖配置对象;
+    ``file_path`` 为源文件路径字符串 (与 infer_content_type 同一输入面), None 或空串不参与匹配.
+    """
+    for rule in rules:
+        if re.search(rule.pattern, number) or (file_path and re.search(rule.pattern, file_path)):
+            return rule.category
+    if mapping is not None and content_type in mapping:
+        return mapping[content_type]
+    return content_type
+
+
+def resolve_metadata_category(
+    metadata: Metadata,
+    source_path: Path | None,
+    *,
+    rules: Sequence[CategoryRule] = (),
+    mapping: Mapping[str, str] | None = None,
+) -> str:
+    """按条目元数据求 {category} 取值: number 与源路径 (渲染入参) 作规则的匹配面, content_type 作映射键.
+
+    path_templates / strm_content 的上下文构造共用, 避免各写一份字段抽取.
+    """
+    return resolve_category(
+        metadata.number,
+        str(source_path) if source_path is not None else None,
+        str(metadata.content_type),
+        rules=rules,
+        mapping=mapping,
+    )
+
+
 def _build_variables(
     metadata: Metadata,
     ext: str = "",
@@ -827,6 +875,7 @@ def _build_variables(
     cd: int | None = None,
     actor_genders: Mapping[str, ActorGender] | None = None,
     library_root: Path | None = None,
+    category: str = "",
 ) -> TemplateVariables:
     year = metadata.release[:4] if metadata.release and len(metadata.release) >= 4 else None
     actor = metadata.actors[0] if metadata.actors else None
@@ -860,6 +909,7 @@ def _build_variables(
         "cd?": str(cd) if cd is not None else "",
         "sub?": "C" if file_info is not None and file_info.has_subtitle else "",
         "content_type": str(metadata.content_type),
+        "category": category,
         "mosaic?": str(nature)
         if (nature := mosaic_nature(file_info.mosaic if file_info else None, metadata.content_type))
         else "",
@@ -911,8 +961,10 @@ class TemplateContext:
         actor_genders: Mapping[str, ActorGender] | None = None,
         library_root: Path | None = None,
         placeholders: Mapping[str, PluginPlaceholder] | None = None,
+        category: str = "",
     ) -> TemplateContext:
-        built = _build_variables(metadata, ext, source_path, file_info, cd, actor_genders, library_root)
+        """``category`` 是已解析的 {category} 取值 (path_templates 层经 resolve_category 求出), 缺省为空串."""
+        built = _build_variables(metadata, ext, source_path, file_info, cd, actor_genders, library_root, category)
         variables = cast(dict[str, str], {**built})
         # {dir} 是 {raw_dir} 的别名, 不下发 schema.
         variables["dir"] = built["raw_dir"]
@@ -1074,7 +1126,7 @@ def resolve_rendered(rendered: str, base_path: Path, safe_dirs: Sequence[Path] |
 
 
 class PathEngine(TemplateEngine):
-    """路径输出: 填值时截断 title / actor / actors / actress / actresses, 按 Windows 创建结果规范化每个路径段, 再按库根目录 / safe_dirs 写成字面绝对路径."""
+    """路径输出: 填值时截断 title / actor / actors / actress / actresses / category, 按 Windows 创建结果规范化每个路径段, 再按库根目录 / safe_dirs 写成字面绝对路径."""
 
     def fill(self, ctx: TemplateContext) -> str:
         self._keep_unknown_literals(ctx)
@@ -1091,7 +1143,7 @@ class PathEngine(TemplateEngine):
 
 
 class StrmEngine(TemplateEngine):
-    """STRM 正文: 不折叠空段, 不截断 title / actor / actors / actress / actresses. 引用 `{video_relpath}` 时视频必须在本库内."""
+    """STRM 正文: 不折叠空段, 不截断 title / actor / actors / actress / actresses / category. 引用 `{video_relpath}` 时视频必须在本库内."""
 
     def clean(self, filled: str, ctx: TemplateContext) -> str:
         return filled if filled.endswith("\n") else f"{filled}\n"

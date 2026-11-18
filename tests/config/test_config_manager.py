@@ -4,6 +4,7 @@ import json
 import os
 import tomllib
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +14,7 @@ from amane.app.bootstrap import build_safe_dirs
 from amane.config import (
     SAFE_DIRS_ALLOW_ALL,
     BrowserConfig,
+    CategoryRule,
     ColdSettings,
     ConfigManager,
     DownloadableResource,
@@ -187,6 +189,8 @@ NAMING_DEFAULTS: list[tuple[str, object]] = [
     ("subtitle_extensions", list(DEFAULT_SUBTITLE_EXTENSIONS)),
     ("write_nfo", True),
     ("copy_resources", list(DownloadableResource)),
+    ("category_mapping", {}),
+    ("category_rules", []),
 ]
 
 NFO_DEFAULTS: list[tuple[str, object]] = [
@@ -277,6 +281,34 @@ class TestOrganizeSections:
         """section 模型各自 extra=forbid, 未知键抛 ValidationError."""
         with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
             model(**payload)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"category_mapping": {"movie": "x"}},
+            {"category_mapping": {"Censored": "x"}},
+            {"category_mapping": {"censored": ""}},
+            {"category_mapping": {"censored": "  "}},
+            {"category_rules": [{"pattern": "(", "category": "x"}]},
+            {"category_rules": [{"pattern": "*", "category": "x"}]},
+            {"category_rules": [{"pattern": "ABC", "category": ""}]},
+            {"category_rules": [{"pattern": "ABC", "category": " "}]},
+        ],
+    )
+    def test_category_config_rejected(self, payload: dict[str, Any]) -> None:
+        """category_mapping 键限定 ContentType 值且值非空, category_rules.pattern 须可编译且 category 非空."""
+        with pytest.raises(ValidationError):
+            NamingConfig(**payload)
+
+    def test_category_config_accepted(self) -> None:
+        """合法键值与规则原样保存; 键域为 ContentType 七成员的小写枚举值."""
+        naming = NamingConfig(
+            category_mapping={"censored": "有码", "western": "Movies/Western"},
+            category_rules=[CategoryRule(pattern="^ABC", category="Mine")],
+        )
+        assert naming.category_mapping == {"censored": "有码", "western": "Movies/Western"}
+        assert naming.category_rules[0].pattern == "^ABC"
+        assert naming.category_rules[0].category == "Mine"
 
     @pytest.mark.parametrize(
         "patch",

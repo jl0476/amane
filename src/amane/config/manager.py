@@ -1,6 +1,7 @@
 import contextlib
 import importlib
 import os
+import re
 import tempfile
 import tomllib
 from copy import copy
@@ -923,8 +924,34 @@ class OrganizeCommonConfig(BaseModel):
     """
 
 
+class CategoryRule(BaseModel):
+    """{category} 占位符的命名规则: pattern 在番号与源路径上 ``re.search``, 按列表序首条命中输出 category."""
+
+    pattern: str
+    """匹配番号与源文件路径的正则; 配置期验证可编译, 不可编译即 422."""
+
+    category: str
+    """命中时 {category} 的输出值, 允许含路径分隔符 (多级目录)."""
+
+    @field_validator("pattern")
+    @classmethod
+    def _compilable_pattern(cls, value: str) -> str:
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"category_rules.pattern 不是可编译的正则: {value!r} ({exc})") from exc
+        return value
+
+    @field_validator("category")
+    @classmethod
+    def _non_blank_category(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("category_rules.category 不能为空")
+        return value
+
+
 class NamingConfig(BaseModel):
-    """命名模板与语法. 字段与 Library 行的模板类字段一一对应."""
+    """命名模板与语法. 模板类字段与 Library 行一一对应; category_mapping / category_rules 无库行列, 随覆盖层逐库生效."""
 
     model_config = {"extra": "forbid"}
 
@@ -944,6 +971,23 @@ class NamingConfig(BaseModel):
     subtitle_extensions: list[str] = Field(default_factory=lambda: list(DEFAULT_SUBTITLE_EXTENSIONS))
     write_nfo: bool = True
     copy_resources: list[DownloadableResource] = Field(default_factory=lambda: list(DownloadableResource))
+    category_mapping: dict[str, str] = Field(default_factory=dict)
+    """ContentType 值 → {category} 输出值的映射; 缺键回退 content_type 枚举值."""
+
+    category_rules: list[CategoryRule] = Field(default_factory=list)
+    """{category} 的正则规则, 按列表序首条命中即停; 优先于 category_mapping."""
+
+    @field_validator("category_mapping")
+    @classmethod
+    def _category_mapping_keys(cls, value: dict[str, str]) -> dict[str, str]:
+        """键限定 ContentType 七成员值 (区分大小写), 值非空字符串 (允许含路径分隔符)."""
+        allowed = sorted(ct.value for ct in ContentType)
+        for key, mapped in value.items():
+            if key not in allowed:
+                raise ValueError(f"category_mapping 的键必须是 ContentType 值: {key!r}; 可选: {', '.join(allowed)}")
+            if not mapped.strip():
+                raise ValueError(f"category_mapping 的值不能为空: {key!r}")
+        return value
 
 
 class NfoConfig(BaseModel):

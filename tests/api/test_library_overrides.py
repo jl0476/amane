@@ -560,3 +560,74 @@ async def test_path_template_schema_includes_plugin(app: FastAPI, client: AsyncC
     for syntax in body["syntaxes"]:
         variables = {p["name"]: p["variable"] for p in syntax["placeholders"]}
         assert variables["plugin_field"] == "plugin_field"
+
+
+# ---------------------------------------------------------------------------
+# {category} 三级解析: 配置校验 (422) 与 schema 下发 (设计 §3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"category_mapping": {"movie": "x"}},
+        {"category_mapping": {"Censored": "x"}},
+        {"category_mapping": {"censored": ""}},
+        {"category_mapping": {"censored": "  "}},
+        {"category_rules": [{"pattern": "(", "category": "x"}]},
+        {"category_rules": [{"pattern": "*", "category": "x"}]},
+        {"category_rules": [{"pattern": "ABC", "category": ""}]},
+        {"category_rules": [{"pattern": "ABC", "category": " "}]},
+    ],
+    ids=[
+        "映射键非-ContentType-值",
+        "映射键大小写敏感",
+        "映射值空串",
+        "映射值空白",
+        "规则-pattern-不可编译",
+        "规则-pattern-非法量词",
+        "规则-category-空串",
+        "规则-category-空白",
+    ],
+)
+async def test_category_config_validation_rejected(
+    client: AsyncClient, safe_path: Path, payload: dict[str, Any]
+) -> None:
+    """category_mapping / category_rules 非法写入 → 422 且不落库."""
+    library_id = await _create_library(client, safe_path, "category-invalid")
+    put = await client.put(f"libraries/{library_id}/overrides/naming", json=payload)
+    assert put.status_code == 422
+    listed = await client.get(f"libraries/{library_id}/overrides")
+    assert listed.json() == {"overrides": {}}
+
+
+@pytest.mark.asyncio
+async def test_category_config_validation_accepted(client: AsyncClient, safe_path: Path) -> None:
+    """合法映射与规则落库, effective-config 与 overrides 回读一致."""
+    library_id = await _create_library(client, safe_path, "category-valid")
+    payload = {
+        "category_mapping": {"censored": "有码", "western": "Movies/Western"},
+        "category_rules": [{"pattern": "^ABC", "category": "Mine"}],
+    }
+    put = await client.put(f"libraries/{library_id}/overrides/naming", json=payload)
+    assert put.status_code == 200
+    effective = await client.get(f"libraries/{library_id}/effective-config")
+    assert effective.status_code == 200
+    assert effective.json()["naming"]["category_mapping"] == payload["category_mapping"]
+    assert effective.json()["naming"]["category_rules"] == payload["category_rules"]
+
+
+@pytest.mark.asyncio
+async def test_schema_includes_category(client: AsyncClient) -> None:
+    """schema 派生含 {category} 与基座描述文本: 顶层占位符清单与两套语法变量表都含 category."""
+    resp = await client.get("libraries/path-template-schema")
+    assert resp.status_code == 200
+    body = resp.json()
+    placeholders = {p["name"]: p for p in body["placeholders"]}
+    assert "category" in placeholders
+    assert placeholders["category"]["description"]
+    assert placeholders["category"]["map_keys"] == []
+    for syntax in body["syntaxes"]:
+        variables = {p["name"]: p["variable"] for p in syntax["placeholders"]}
+        assert variables["category"] == "category"

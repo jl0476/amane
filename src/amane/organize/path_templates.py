@@ -14,11 +14,11 @@ from ..utils.path import is_descendant, path_key
 from .backend import NATIVE_VIDEO_TEMPLATE_DEFAULT, SyntaxName, template_backend
 from .template import PLACEHOLDER_MAP_KEYS as PLACEHOLDER_MAP_KEYS
 from .template import PLACEHOLDERS as PLACEHOLDERS
-from .template import Parser, PathEngine, PluginPlaceholder, TemplateContext
+from .template import Parser, PathEngine, PluginPlaceholder, TemplateContext, resolve_metadata_category
 from .template_jinja import JINJA_TEMPLATE_DEFAULTS
 
 if TYPE_CHECKING:
-    from ..config import NamingConfig
+    from ..config import CategoryRule, NamingConfig
     from ..db.models import Library, Metadata
 
 
@@ -118,8 +118,8 @@ def validate_path_template(value: str) -> str:
 
 
 # 常规取值含目录分隔符的占位符. `{raw_relpath}` / `{video_relpath}` 在源文件与链接都不在本库时是空串,
-# 但按取值逐个判断不值得: 静态拒绝一条规则就够, 运行时检查兜住剩下的.
-_PATH_VALUED_PLACEHOLDERS = ("video_dir", "link_dir", "video_relpath", "raw_relpath")
+# `{category}` 在无映射/规则配置时是枚举值, 但按取值逐个判断不值得: 静态拒绝一条规则就够, 运行时检查兜住剩下的.
+_PATH_VALUED_PLACEHOLDERS = ("video_dir", "link_dir", "video_relpath", "raw_relpath", "category")
 
 _INDEX_PLACEHOLDERS = ("index", "index_padded")
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
@@ -213,6 +213,8 @@ def resolve_paths(
     naming: NamingConfig | None = None,
     move_mode: MoveMode = MoveMode.MOVE,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    category_mapping: Mapping[str, str] | None = None,
+    category_rules: Sequence[CategoryRule] = (),
 ) -> ResolvedPaths:
     """``safe_dirs is None`` 时不限制绝对模板写出的路径; 相对模板仍须在 base_path 下.
 
@@ -221,6 +223,8 @@ def resolve_paths(
     ``move_mode`` 为 inplace 时视频目标即源路径, video_template 被忽略, 也跳过
     「视频模板解析为库根目录」守卫 (规格 3.4.1); 附属产物按模板落在视频所在目录.
     ``placeholders`` 是宿主注入的已启用插件占位符注册表 (设计 §4.5), 取值并入变量构造.
+    ``category_mapping`` / ``category_rules`` 是生效 NamingConfig 的分类配置
+    (设计 §3.3), 由调用点注入; 缺省 (库行模式) 时 {category} 回退枚举值.
     """
     base_path = Path(library.path)
     ctx = _video_context(
@@ -233,6 +237,8 @@ def resolve_paths(
         cd=cd,
         actor_genders=actor_genders,
         placeholders=placeholders,
+        category_mapping=category_mapping,
+        category_rules=category_rules,
     )
     backend = template_backend(_syntax_of(naming))
 
@@ -265,6 +271,8 @@ def resolve_paths(
         artifacts=ALL_SIDECARS,
         naming=naming,
         placeholders=placeholders,
+        category_mapping=category_mapping,
+        category_rules=category_rules,
     )
 
     # 全集传入: 六个附属产物必然都有值.
@@ -294,12 +302,16 @@ def _video_context(
     cd: int | None,
     actor_genders: Mapping[str, ActorGender] | None,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    category_mapping: Mapping[str, str] | None = None,
+    category_rules: Sequence[CategoryRule] = (),
 ) -> TemplateContext:
     """上下文构造的唯一入口 (规格 3.4.4): resolve_paths 与 resolve_sidecar_paths 共用, 不得各写一份.
 
     ``video_path`` 非 None 时注入 ``{video_*}``; resolve_paths 传 None (视频尚未渲染, 链接模板
     不能先看到 ``{link_*}``), 渲染后自行 apply_video.
     ``placeholders`` 是插件占位符注册表 (设计 §4.5), 随上下文一次注入.
+    ``category_mapping`` / ``category_rules`` 注入 {category} 的解析输入 (设计 §3.3),
+    在此解析一次随上下文生效.
     """
     base_path = Path(library.path)
     ctx = TemplateContext.from_metadata(
@@ -311,6 +323,7 @@ def _video_context(
         actor_genders=actor_genders,
         library_root=base_path,
         placeholders=placeholders,
+        category=resolve_metadata_category(metadata, source_path, rules=category_rules, mapping=category_mapping),
     )
     if video_path is not None:
         ctx.apply_video(video_path, base_path)
@@ -332,6 +345,8 @@ def resolve_sidecar_paths(
     artifacts: Collection[SidecarKind] = ALL_SIDECARS,
     naming: NamingConfig | None = None,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    category_mapping: Mapping[str, str] | None = None,
+    category_rules: Sequence[CategoryRule] = (),
 ) -> ResolvedSidecars:
     """渲染 ``artifacts`` 指定的附属产物, 不渲染视频与链接模板 (规格 3.4.4).
 
@@ -342,6 +357,8 @@ def resolve_sidecar_paths(
     不解析模板、不执行 resolve、不触发任何校验, 返回值对应字段为 None.
     subtitle 需要字幕源文件提供 ``{ext}`` / ``{raw_srt_name}``, 由 resolve_subtitle_path 承载.
     ``naming`` 与 ``artifacts`` 正交: naming 决定用哪套模板 (含语法), artifacts 决定渲染哪些产物.
+    ``category_mapping`` / ``category_rules`` 是生效 NamingConfig 的分类配置 (设计 §3.3),
+    由调用点注入; 缺省 (库行模式) 时 {category} 回退枚举值.
     """
     syntax = _syntax_of(naming)
     backend = template_backend(syntax)
@@ -355,6 +372,8 @@ def resolve_sidecar_paths(
         cd=cd,
         actor_genders=actor_genders,
         placeholders=placeholders,
+        category_mapping=category_mapping,
+        category_rules=category_rules,
     )
     ctx.apply_link(consume_path)
     base_path = Path(library.path)
@@ -416,6 +435,8 @@ def resolve_subtitle_path(
     actor_genders: Mapping[str, ActorGender] | None = None,
     naming: NamingConfig | None = None,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    category_mapping: Mapping[str, str] | None = None,
+    category_rules: Sequence[CategoryRule] = (),
 ) -> Path:
     """`{ext}` / `{raw_srt_name}` 取自该字幕源文件; `{raw_name}` / `{raw_dir}` / `{raw_relpath}` 仍是视频源.
     `{video_dir}` / `{video_name}` 为整理后视频父目录与文件名 (不含扩展名);
@@ -424,6 +445,8 @@ def resolve_subtitle_path(
     默认模板保持原文件名与扩展名.
 
     ``naming`` 非 None 时 subtitle_template 取自该生效配置, 库行不再参与 (规格 3.1.3).
+    ``category_mapping`` / ``category_rules`` 是生效 NamingConfig 的分类配置 (设计 §3.3),
+    由调用点注入; 缺省 (库行模式) 时 {category} 回退枚举值.
     """
     base_path = Path(library.path)
     ctx = TemplateContext.from_metadata(
@@ -433,6 +456,7 @@ def resolve_subtitle_path(
         actor_genders=actor_genders,
         library_root=base_path,
         placeholders=placeholders,
+        category=resolve_metadata_category(metadata, source_path, rules=category_rules, mapping=category_mapping),
     )
     if video_dest is not None:
         ctx.apply_video(video_dest, base_path)
@@ -470,7 +494,7 @@ NAMING_TEMPLATE_FIELDS: tuple[str, ...] = (
 )
 """naming section 中参与渲染的模板字段; video 必有值, link / strm 未设置时不渲染, 附属未设置按语法回退."""
 
-# 样例取值覆盖全部 30 占位符 + dir 别名: 取占位符名本身 (非空、无花括号), 探针只关心残留.
+# 样例取值覆盖全部内置占位符 + dir 别名: 取占位符名本身 (非空、无花括号), 探针只关心残留.
 # 插件贡献占位符由 validate_naming_templates 按注册表并入探针变量集 (设计 §4.5).
 PROBE_VARIABLES: dict[str, str] = {name: name for name in (*PLACEHOLDERS, "dir")}
 

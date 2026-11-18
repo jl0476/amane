@@ -12,7 +12,7 @@ from .file import PlaceOutcome, execute_organize
 from .path_templates import PluginPlaceholder, resolve_subtitle_path
 
 if TYPE_CHECKING:
-    from ..config import NamingConfig
+    from ..config import CategoryRule, NamingConfig
     from ..db.models import Library, Metadata
 
 logger = structlog.get_logger()
@@ -68,11 +68,15 @@ def place_subtitles(
     actor_genders: Mapping[str, ActorGender] | None = None,
     naming: NamingConfig | None = None,
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    category_mapping: Mapping[str, str] | None = None,
+    category_rules: Sequence[CategoryRule] = (),
 ) -> list[SubtitleConflict]:
     """失败与冲突只记日志, 不抛异常; 返回被占用而跳过的字幕源与其目标.
 
     ``naming`` 非 None 时字幕落盘路径按生效配置渲染, 不回读库行 (规格 3.1.3).
     ``placeholders`` 是插件占位符注册表 (宿主注入, 设计 §4.5).
+    ``category_mapping`` / ``category_rules`` 是生效 NamingConfig 的分类配置 (设计 §3.3),
+    由调用点注入; 缺省 (库行模式) 时 {category} 回退枚举值.
     """
     conflicted: list[SubtitleConflict] = []
     for sub in sources:
@@ -91,6 +95,8 @@ def place_subtitles(
             actor_genders=actor_genders,
             naming=naming,
             placeholders=placeholders,
+            category_mapping=category_mapping,
+            category_rules=category_rules,
         )
         result = execute_organize.sync(
             source=sub,

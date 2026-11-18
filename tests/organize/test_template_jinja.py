@@ -370,6 +370,26 @@ def test_native_and_jinja_render_identical(media: Path) -> None:
     assert native == jinja == media / "Studio" / "Studio" / "ABC-1.mp4"
 
 
+def test_backend_render_identical(media: Path) -> None:
+    """{category} 在两后端渲染一致: 同一 ctx 注入同一解析结果, 截断与多级目录输出逐字节相等."""
+    ctx = TemplateContext.from_metadata(
+        _meta(), ext="mp4", file_info=parse_file_info("MIDV-123.mp4"), library_root=media, category="有码/日本"
+    )
+    native = _native().resolve("{category}/{number}.{ext}", ctx, media, ())
+    jinja = _jinja().resolve("{{ category }}/{{ number }}.{{ ext }}", ctx, media, ())
+    assert native == jinja == media / "有码" / "日本" / "ABC-1.mp4"
+
+
+def test_category_is_clipped_in_both_backends(media: Path) -> None:
+    """{category} 进内置截断清单: 两后端对超长映射值同样截 200 字节带省略号."""
+    ctx = TemplateContext.from_metadata(_meta(), ext="mp4", category="长" * 150)
+    native = _native().resolve("{category}/{number}.{ext}", ctx, media, ())
+    jinja = _jinja().resolve("{{ category }}/{{ number }}.{{ ext }}", ctx, media, ())
+    assert native == jinja
+    assert len(native.parent.name.encode("utf-8")) < PATH_FIELD_MAX_BYTES
+    assert native.parent.name.endswith("…")
+
+
 def test_jinja_clip_truncation_applies(media: Path) -> None:
     """clip=True 在 Jinja 路径渲染同样截断: ctx 携带的插件 clip 名走同一 _clip_field 管道."""
     ctx = TemplateContext.from_metadata(

@@ -242,3 +242,28 @@ async def test_preview_renders_plugin_placeholder(app: Any, client: AsyncClient,
     )
     assert resp.status_code == 200
     assert resp.json()["video"] == str(safe_path / "pluginpreview" / "Studio" / "插件值" / "NSFS-039.mp4")
+
+
+# ---------------------------------------------------------------------------
+# {category} 三级解析: 试算端点渲染与逐库覆盖 (设计 §3.3, 四个生产调用点之一)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_category_per_library_override(client: AsyncClient, repo: Any, safe_path: Path) -> None:
+    """库行覆盖 category_mapping 生效: 覆盖库按映射渲染, 未覆盖库回退枚举值; 试算经真实预览入口."""
+    overridden = await _create_library(client, safe_path, "ov", video_template="{category}/{number}.{ext}")
+    plain = await _create_library(client, safe_path, "plain", video_template="{category}/{number}.{ext}")
+    await repo.upsert_config_override(
+        overridden, "naming", {"video_template": "{category}/{number}.{ext}", "category_mapping": {"censored": "有码"}}
+    )
+
+    body = {"number": "NSFS-039", "studio": "Studio", "source_path": str(safe_path / "ov" / "NSFS-039.mp4")}
+    hit = await client.post("libraries/naming/preview", json={"library_id": overridden, **body})
+    assert hit.status_code == 200
+    assert hit.json()["video"] == str(safe_path / "ov" / "有码" / "NSFS-039.mp4")
+
+    miss = await client.post("libraries/naming/preview", json={"library_id": plain, **body})
+    assert miss.status_code == 200
+    # 未覆盖库无映射: NSFS-039 推断为 censored, 回退枚举值
+    assert miss.json()["video"] == str(safe_path / "plain" / "censored" / "NSFS-039.mp4")

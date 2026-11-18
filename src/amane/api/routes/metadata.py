@@ -468,6 +468,8 @@ async def _rewrite_media_nfo(
         artifacts=("nfo",),
         naming=naming,
         placeholders=placeholders,
+        category_mapping=naming.category_mapping,
+        category_rules=naming.category_rules,
     )
     nfo = sidecars.nfo
     if nfo is None:  # artifacts 含 nfo, 理论不可达; 渲染失败以 ValueError 抛出.

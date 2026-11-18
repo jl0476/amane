@@ -377,6 +377,8 @@ async def execute_file_operations(
                     actor_genders=actor_genders,
                     syntax=naming.syntax if naming is not None else "native",
                     placeholders=placeholders,
+                    category_mapping=naming.category_mapping if naming is not None else None,
+                    category_rules=naming.category_rules if naming is not None else (),
                 )
             except ValueError as e:
                 return FileOperationsResult(outcome=PlaceOutcome.FAILED, dest=org_result.dest, error=str(e))
@@ -411,6 +413,8 @@ async def execute_file_operations(
             actor_genders=actor_genders,
             naming=naming,
             placeholders=placeholders,
+            category_mapping=naming.category_mapping if naming is not None else None,
+            category_rules=naming.category_rules if naming is not None else (),
         )
 
     if org_result.outcome is PlaceOutcome.PLACED:
@@ -579,6 +583,8 @@ async def apply_file_operations(
         naming=naming,
         move_mode=library.move_mode,
         placeholders=placeholders,
+        category_mapping=naming.category_mapping if naming is not None else None,
+        category_rules=naming.category_rules if naming is not None else (),
     )
     return await execute_file_operations(
         media_file,

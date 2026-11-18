@@ -221,6 +221,8 @@ def _add_products(
             move_mode=library.move_mode,
             naming=naming,
             placeholders=placeholders,
+            category_mapping=naming.category_mapping if naming is not None else None,
+            category_rules=naming.category_rules if naming is not None else (),
         )
     except ValueError as exc:
         notices.append(FootprintNotice(FootprintNoticeKind.TEMPLATE_ERROR, path=source, detail=str(exc)))

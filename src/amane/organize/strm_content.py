@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -10,9 +10,10 @@ from pydantic import AfterValidator
 
 from ..enums import ActorGender
 from .backend import SyntaxName, template_backend
-from .template import Parser, PluginPlaceholder, TemplateContext
+from .template import Parser, PluginPlaceholder, TemplateContext, resolve_metadata_category
 
 if TYPE_CHECKING:
+    from ..config import CategoryRule
     from ..db.models import Metadata
     from ..parsing.file_info import FileInfo
 
@@ -48,6 +49,8 @@ def render_strm_content(
     actor_genders: Mapping[str, ActorGender] | None = None,
     syntax: SyntaxName = "native",
     placeholders: Mapping[str, PluginPlaceholder] | None = None,
+    category_mapping: Mapping[str, str] | None = None,
+    category_rules: Sequence[CategoryRule] = (),
 ) -> str:
     """空模板写 dest 的字面绝对路径.
     模板引用 `{video_relpath}` 且整理后的路径不在本库内时抛 ValueError, 不写出错误正文.
@@ -55,6 +58,8 @@ def render_strm_content(
     ``syntax`` 是生效 ``NamingConfig.syntax``: 正文渲染属运行时分派的六个入口之一 (规格 3.2.1),
     两套后端的 STRM 语义一致 (不折叠空段 / 不截断长字段).
     ``placeholders`` 是插件占位符注册表 (宿主注入, 设计 §4.5).
+    ``category_mapping`` / ``category_rules`` 是生效 NamingConfig 的分类配置 (设计 §3.3),
+    由调用点注入; 缺省时 {category} 回退枚举值.
     """
     normalized = normalize_strm_content_template(template)
     if normalized is None:
@@ -67,6 +72,7 @@ def render_strm_content(
         actor_genders=actor_genders,
         library_root=library_root,
         placeholders=placeholders,
+        category=resolve_metadata_category(metadata, source_path, rules=category_rules, mapping=category_mapping),
     )
     ctx.apply_video(dest, library_root)
     ctx.apply_link(link)

@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 from PIL import Image
 
-from amane.config import HotSettings, WatermarkConfig
+from amane.config import HotSettings, NamingConfig, WatermarkConfig
 from amane.db.models import MediaFileStatus
 from amane.enums import DownloadableResource, LinkMode, MoveMode
 from amane.handlers import DeleteHandler, DeletePayload, LibraryTaskLocks, OrganizeHandler, OrganizePayload
@@ -1644,3 +1644,47 @@ async def test_organize_passes_placeholders_to_resolve_paths(
     assert result.success is True
     assert resolve.call_args_list
     assert all(call.kwargs.get("placeholders") == specs for call in resolve.call_args_list)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_category_threaded_through_entries(
+    repo: Repository, resource_store: ResourceStore, tmp_path: Path
+) -> None:
+    """整理入口渲染 {category} (四个生产调用点之一): 全局 naming 的映射经生效配置注入渲染.
+
+    NSFS-039 推断为 censored, 映射 {"censored": "JP"} → 视频与 NFO 落在 JP/ 目录;
+    若分类穿线缺失, {category} 渲染 Unknown 而路径对不上.
+    """
+    lib_root = tmp_path / "lib"
+    src_dir = lib_root / "incoming"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "NSFS-039.mp4"
+    src.write_bytes(b"video")
+
+    lib = await repo.create_library(name="t", path=str(lib_root))
+    assert lib.id is not None
+    meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
+    assert meta.id is not None
+    source = await repo.create_media_file(
+        lib.id, path=str(src), number="NSFS-039", status=MediaFileStatus.SCRAPED, metadata_id=meta.id
+    )
+    assert source.id is not None
+
+    naming = NamingConfig(
+        video_template="{category}/{number}.{ext}",
+        nfo_template="{category}/{number}.nfo",
+        category_mapping={"censored": "JP"},
+    )
+    org = OrganizeHandler(repo, HotSettings(naming=naming), resource_store)
+    result = await org.handle(OrganizePayload(library_id=lib.id, path=str(src_dir)))
+    assert result.success is True
+    assert result.result is not None
+    assert result.result.failed == 0
+
+    dest = lib_root / "JP" / "NSFS-039.mp4"
+    assert dest.exists()
+    assert not src.exists()
+    updated = await repo.get_media_file(source.id)
+    assert updated is not None
+    assert updated.path == str(dest)
+    assert (lib_root / "JP" / "NSFS-039.nfo").is_file()

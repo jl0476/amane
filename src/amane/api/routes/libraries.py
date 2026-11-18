@@ -89,6 +89,8 @@ async def preview_naming(
             safe_dirs=None,
             naming=naming,
             placeholders=placeholders,
+            category_mapping=naming.category_mapping,
+            category_rules=naming.category_rules,
         )
         # 字幕按 `{源文件主干}.srt` 的假想字幕源渲染, 与整理时最常见的同名字幕一致;
         # 番号全空时源名回退 Unknown, 与渲染引擎的占位符回退一致, 避免空路径名报错.
@@ -107,6 +109,8 @@ async def preview_naming(
             safe_dirs=None,
             naming=naming,
             placeholders=placeholders,
+            category_mapping=naming.category_mapping,
+            category_rules=naming.category_rules,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -235,3 +235,38 @@ async def test_rewrite_renders_plugin_placeholder(
     assert resp.json()["failures"] == []
     assert expected_nfo.is_file()
     assert "MIDV-123" in expected_nfo.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_category_threaded_through_nfo_rewrite(client: AsyncClient, repo: Repository, tmp_path: Path) -> None:
+    """NFO 重写渲染 {category} (四个生产调用点之一): 映射经生效 naming 注入, 配对按解析后的分类路径成立.
+
+    视频/链接已落位在映射值目录下; 若分类穿线缺失, NFO 会渲染到枚举值目录而配对失败 422.
+    """
+    lib_root = tmp_path / "lib"
+    video_dir = lib_root / "JP" / "MIDV-123"
+    video_dir.mkdir(parents=True)
+    video = video_dir / "MIDV-123.mp4"
+    video.write_bytes(b"video")
+    meta = await repo.upsert_metadata("MIDV-123", studio="Studio")
+    assert meta.id is not None
+    lib = await repo.create_library(name="cat", path=str(lib_root))
+    assert lib.id is not None
+    await repo.upsert_config_override(
+        lib.id,
+        "naming",
+        {
+            "video_template": "{category}/{number}/{number}.{ext}",
+            "nfo_template": "{category}/{number}/{number}.nfo",
+            "category_mapping": {"censored": "JP"},
+        },
+    )
+    await repo.create_media_file(lib.id, path=str(video), metadata_id=meta.id)
+
+    resp = await client.put(f"metadata/{meta.id}/nfo")
+    assert resp.status_code == 200, resp.text
+    nfo = video_dir / "MIDV-123.nfo"
+    assert resp.json()["rewritten"] == [str(nfo)]
+    assert resp.json()["failures"] == []
+    assert nfo.is_file()
+    assert "MIDV-123" in nfo.read_text(encoding="utf-8")
