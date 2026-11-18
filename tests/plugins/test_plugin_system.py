@@ -2199,3 +2199,139 @@ def test_strategy_schema_enum_filters_disabled(tmp_path: Path) -> None:
         hot=HotSettings.model_validate({"plugins": {"acme.strategy2": {"config": {}, "enabled": False}}}),
     )
     assert schema_enum(schema, "OrganizeCommonConfig", "properties", "strategy") == ["", "acme.strategy"]
+
+
+def test_style_claim_survives_placeholder_conflict_of_same_plugin(tmp_path: Path) -> None:
+    """跨声明表 all-or-nothing: 同插件样式落表后于占位符冲突失败, 其样式声明不得残留.
+
+    P0 先声明占位符 ``dup``; P1 同时声明样式 ``gold`` 与占位符 ``dup`` → 占位符冲突失败;
+    P2 声明样式 ``gold`` 必须成功 (P1 的样式声明已随失败回滚). 对齐 review-R0001
+    P4API-IMP-R1-P2-01 的复现场景 (与 835f0fb 单描述符多名字维度同类, 残留在跨表维度).
+    """
+    placeholder_source = """
+from amane.plugin import ExtensionDescriptor, PlaceholderSpec, TemplatePlaceholderExtension, TemplatePlaceholderProvider
+
+
+class _Specs(TemplatePlaceholderProvider):
+    def placeholders(self):
+        return (
+            PlaceholderSpec(
+                name="dup",
+                description="conflicting placeholder",
+                value=lambda metadata, file_info: None,
+            ),
+        )
+
+
+class Plugin(TemplatePlaceholderExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id="aa.hold",
+                version="0.1.0",
+                kind="template_placeholder",
+                summary="holds dup",
+                placeholder_names=("dup",),
+            ),
+        )
+
+    def build_placeholders(self, context, config):
+        return _Specs()
+"""
+    mixed_source = """
+from amane.plugin import (
+    ExtensionDescriptor,
+    PlaceholderSpec,
+    TemplatePlaceholderExtension,
+    TemplatePlaceholderProvider,
+    WatermarkStyleExtension,
+    WatermarkStyleProvider,
+)
+
+
+class _Styles(WatermarkStyleProvider):
+    def styles(self):
+        return ("gold",)
+
+    def stamp(self, style, stem):
+        return None
+
+
+class _Specs(TemplatePlaceholderProvider):
+    def placeholders(self):
+        return (
+            PlaceholderSpec(
+                name="dup",
+                description="conflicting placeholder",
+                value=lambda metadata, file_info: None,
+            ),
+        )
+
+
+class Plugin(WatermarkStyleExtension, TemplatePlaceholderExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id="zz.mid",
+                version="0.1.0",
+                kind="watermark_style",
+                summary="declares gold",
+                style_names=("gold",),
+            ),
+            ExtensionDescriptor(
+                id="zz.mid",
+                version="0.1.0",
+                kind="template_placeholder",
+                summary="conflicts on dup",
+                placeholder_names=("dup",),
+            ),
+        )
+
+    def build_styles(self, context, config):
+        return _Styles()
+
+    def build_placeholders(self, context, config):
+        return _Specs()
+"""
+    later_source = """
+from amane.plugin import ExtensionDescriptor, WatermarkStyleExtension, WatermarkStyleProvider
+
+
+class _Styles(WatermarkStyleProvider):
+    def styles(self):
+        return ("gold",)
+
+    def stamp(self, style, stem):
+        return None
+
+
+class Plugin(WatermarkStyleExtension):
+    @classmethod
+    def extensions(cls):
+        return (
+            ExtensionDescriptor(
+                id="zzzz.end",
+                version="0.1.0",
+                kind="watermark_style",
+                summary="wants gold",
+                style_names=("gold",),
+            ),
+        )
+
+    def build_styles(self, context, config):
+        return _Styles()
+"""
+    write_plugin(tmp_path, "aa.hold", body=placeholder_source)
+    write_plugin(tmp_path, "zz.mid", body=mixed_source)
+    write_plugin(tmp_path, "zzzz.end", body=later_source)
+
+    manager = PluginManager.discover(tmp_path)
+
+    assert manager.has_plugin("aa.hold")
+    assert not manager.has_plugin("zz.mid")
+    assert manager.has_plugin("zzzz.end"), "P1 的样式声明不得残留 (P4API-IMP-R1-P2-01)"
+    failure = next(f for f in manager.failures if f.name == "zz.mid")
+    assert "template placeholder" in failure.error
+    assert not [f for f in manager.failures if f.name == "zzzz.end"]

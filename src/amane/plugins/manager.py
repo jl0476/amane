@@ -149,14 +149,6 @@ class PluginManager:
                     None,
                 )
                 style_names = style_extension.style_names if style_extension else ()
-                # 先整批校验再统一落表: 多名字插件中途冲突失败时, 已校验的名字不得残留
-                # (失败插件的声明为空, 残留会误伤后续无关插件).
-                conflict = next((name for name in style_names if name in claimed_styles), None)
-                if conflict is not None:
-                    raise ValueError(
-                        f"watermark style {conflict!r} is already contributed by plugin {claimed_styles[conflict]!r}"
-                    )
-                claimed_styles.update(dict.fromkeys(style_names, plugin_id))
                 placeholder_extension = next(
                     (
                         extension
@@ -166,12 +158,21 @@ class PluginManager:
                     None,
                 )
                 placeholder_names = placeholder_extension.placeholder_names if placeholder_extension else ()
+                # 全部声明表先整批校验、再统一落表 (all-or-nothing): 插件可能同时声明多张表
+                # (样式 + 占位符), 任一表冲突失败时, 本插件已校验的**其它表**声明同样不得残留 ——
+                # 失败插件的声明为空, 残留会误伤后续无关插件.
+                conflict = next((name for name in style_names if name in claimed_styles), None)
+                if conflict is not None:
+                    raise ValueError(
+                        f"watermark style {conflict!r} is already contributed by plugin {claimed_styles[conflict]!r}"
+                    )
                 conflict = next((name for name in placeholder_names if name in claimed_placeholders), None)
                 if conflict is not None:
                     raise ValueError(
                         f"template placeholder {conflict!r} is already contributed by plugin "
                         f"{claimed_placeholders[conflict]!r}"
                     )
+                claimed_styles.update(dict.fromkeys(style_names, plugin_id))
                 claimed_placeholders.update(dict.fromkeys(placeholder_names, plugin_id))
                 plugins[plugin_id] = plugin
                 origins[plugin_id] = PluginOrigin(plugin_id=plugin_id, path=str(child), module=module_name(plugin_id))
