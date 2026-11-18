@@ -5,7 +5,7 @@
 
 ## 插件边界
 
-插件 API v1 开放**影片元数据来源**与**播放源**. 二者共用 `{cold.data_dir}/plugins/sources/<id>/` 与 HotSettings `plugins.<id>` 信封; 调用路径、输入输出与 Factory 分离. 插件不直接访问 Repository、任务 Worker、FastAPI 或前端运行时.
+插件 API 开放**源家族**与**扩展家族**双入口: 源家族按 `SourceDescriptor` 的 `SourceCapability` 声明 (影片元数据、播放、演员档案、演员头像、海报源), 扩展家族按 `ExtensionDescriptor.kind` 声明非源扩展 (人脸检测后端、水印样式、命名模板占位符、整理策略). 两个描述符与全部 ABC / 返回类型经 `amane.plugin` re-export, 逐方法的宿主契约见 `src/amane/plugin/api.py` 的 docstring, 演员源的性别与站点面见 [crawlers.md](crawlers.md). 两家族共用 `{cold.data_dir}/plugins/sources/<id>/` 与 HotSettings `plugins.<id>` 信封; 调用路径、输入输出与 Factory 分离. 插件不直接访问 Repository、任务 Worker、FastAPI 或前端运行时.
 
 影片来源通过一个窄接口接收 `SearchQuery` 并返回 `MediaMetadata`, 随后进入现有聚合 DAG. `MediaMetadata.actors` 为 `list[FilmActor]`, 也接受 `list[str]` (性别 `unknown`), API 版本号不因此递增; 性别契约见 [crawlers.md](crawlers.md).
 
@@ -17,13 +17,13 @@
 
 插件作者只从 `amane.plugin` 导入类型与契约; 主机实现在 `amane.plugins.*` (发现、落盘安装、Factory), 内部代码不允许导入 `amane.plugin`. 这是导入路径上的分层, 不是运行时沙箱.
 
-第三方来源是 `{cold.data_dir}/plugins/sources/<id>/` 下一棵源码树: 目录名就是来源 ID, 其中必须有 `plugin.py` 并导出名为 `Plugin` 的类 (`FilmSourcePlugin`、`PlaybackPlugin`, 或同时继承二者), 同目录其它 `.py` 可作为包内相对导入. 启动、安装、卸载与显式重新扫描时按目录名排序加载; 单个插件加载 / descriptor 校验 / API 版本不兼容只使该插件不可用, 不阻断其它来源, 失败写入日志并出现在 `GET /api/plugins` 的 `failures` 里.
+第三方来源是 `{cold.data_dir}/plugins/sources/<id>/` 下一棵源码树: 目录名就是来源 ID, 其中必须有 `plugin.py` 并导出名为 `Plugin` 的类, 可同时暴露源 (继承 `FilmSourcePlugin` / `PlaybackPlugin` / `ActorSourcePlugin` / `PosterSourcePlugin`) 与扩展 (`extensions()` 返回 `ExtensionDescriptor` 元组); 两者皆缺则发现期失败, `descriptor()` 与 `extensions()` 的 id 都必须等于目录名. 同目录其它 `.py` 可作为包内相对导入. 启动、安装、卸载与显式重新扫描时按目录名排序加载; 单个插件加载 / descriptor 校验 / API 版本不兼容只使该插件不可用, 不阻断其它来源, 失败写入日志并出现在 `GET /api/plugins` 的 `failures` 里.
 
-仅声明播放能力的插件必须显式写出 `playback`, 否则能力集合缺省为影片元数据, 纯播放插件在发现期失败. `PLUGIN_API_VERSION` 仍为 `"1"`.
+仅声明播放能力的插件必须显式写出 `playback`, 否则能力集合缺省为影片元数据, 纯播放插件在发现期失败. `PLUGIN_API_VERSION` 为 `"2"`, `load_plugin` 接受 `"1"` 与 `"2"`: 声明 `"1"` 的存量插件零迁移照常加载, 但只允许影片元数据 / 播放契约; 声明 `"2"` 才可声明全部源能力与扩展种类, 其它取值拒绝.
 
 官方 / 内置来源使用单段 ID (`javdb`、`dmm`); 第三方来源 ID 必须是 `namespace.local` (第一段是开发者声明的命名空间, 可再分段), 命名空间不能是 `amane` / `plugin` / `official` / `builtin`, 也不能是任何内置 `SiteName`. ID 是持久化数据中的稳定 key, 出现在路由、`raw`、`source_urls`、`field_sources`、任务摘要和缓存 key 中, **改变插件 ID 会使历史 `raw` 失去原有身份, 不允许这样做**; 显示名称不能代替 ID. descriptor 里的 `id` 必须与目录名一致, 否则该目录记为失败. 运行时数据在 `{cold.data_dir}/plugins/<id>/` (`PluginContext.data_dir`), 卸载只删源码树, 不删运行时数据.
 
-内置影片来源与插件影片来源进入同一个 `CrawlerFactory`、HTTP 客户端、Host 限速器、聚合器和任务记录管线. 仅声明播放能力的插件不进入 `CrawlerFactory`, 也不允许写入 `content_routes` / `field_priority` / `field_blacklist`; 类型路由校验只检查路由里出现的 ID 是否具备影片元数据能力, 配置里只有 `plugins.<id>` 不触发该检查.
+内置影片来源与插件来源 (影片 / 演员 / 海报) 进入同一个 `CrawlerFactory`、HTTP 客户端、Host 限速器、聚合器和任务记录管线. 仅声明播放能力的插件不进入 `CrawlerFactory`, 也不允许写入 `content_routes` / `field_priority` / `field_blacklist`; 类型路由校验只检查路由里出现的 ID 是否具备影片元数据能力, 配置里只有 `plugins.<id>` 不触发该检查.
 
 ## 进程内重建
 
@@ -39,7 +39,7 @@ descriptor 声明来源能力、支持的内容类型、语言、访问 URL、`t
 
 持久化配置放在 HotSettings 的 `plugins` 字典中, 每个 key 是插件 ID, 值包含 `enabled` 和插件自己的 `config` 对象; 插件通过 `configuration_model()` 提供 Pydantic 校验模型和 JSON Schema. 外部插件配置不复用内置 `SiteConfig` (后者仍负责内置来源的 cookie、域名与通用站点参数).
 
-写入顺序是: 构造候选 HotSettings → 由当前插件目录校验路由和插件配置 → 原子写入 TOML → 重建网络栈、Factory 和 Worker; 校验失败不修改当前配置. `enabled=false` 只让 Factory 跳过该来源, 不必先从路由里删掉, 配置仍可写入; 更新单个插件配置时不会因为路由里还有其它缺失插件而拒绝. 端点 (目录 / 安装 / 重扫描 / 单个插件的读写删) 见 [api.md](api.md) 的 `plugins` 行.
+写入顺序是: 构造候选 HotSettings → 由当前插件目录校验路由和插件配置 → 原子写入 TOML → 重建网络栈、Factory 和 Worker; 校验失败不修改当前配置. 引用校验按调用路径分层 (`plugins/manager.py::validate_hot_settings`): 用户显式写入 (`PATCH /api/config`、`PATCH /api/plugins/{id}`) 对三类新增引用 (face_detector、整理 strategy、演员 profile_sites / image_sites) 按 strict 校验 —— 不存在或已禁用的插件 → 422 (显式选择须先启用); 生命周期路径 (启动、安装 / 卸载 / 重扫描重建) 缺省宽容 —— 引用失效仅记录 warning, 卸载被引用插件照常成功, 停机期间目录被移除不阻断启动 (卸载残留见「进程内重建」). 字段链 (content_routes 等) 的存在性 / 能力门禁不在 strict 机制内, 显式写入仍容忍. `enabled=false` 只让 Factory 跳过该来源, 不必先从路由里删掉, 配置仍可写入; 更新单个插件配置时不会因为路由里还有其它缺失插件而拒绝. 目录端点每项同时给出源 descriptor (纯扩展插件为 null) 与扩展描述符列表, `GET /api/config` 的各 enum 只含内置缺省值与已启用插件的贡献. 端点 (目录 / 安装 / 重扫描 / 单个插件的读写删) 见 [api.md](api.md) 的 `plugins` 行.
 
 ## 播放源
 
@@ -90,4 +90,4 @@ descriptor 声明来源能力、支持的内容类型、语言、访问 URL、`t
 
 刮削任务的 Hot 配置快照包含 `plugins` section, 其中的密钥字段按 [observability.md](observability.md) 的脱敏规则处理. 插件来源使用与内置来源相同的 `SiteOutcomeRecord` 和 HTTP 记录格式. 任务记录当前保存来源 ID 与插件配置, 不保存 descriptor / version 快照; 插件版本快照与回放兼容性尚未纳入当前 API 版本.
 
-面向社区作者的开发步骤见 [用户文档](../user/plugins.md), 本文只写本仓库主机侧契约. 当前不支持插件自定义任务、数据库迁移、API 路由、React 页面、演员来源、进程隔离、插件自带第三方依赖; 需要其它能力时应先扩展插件 API 版本和对应的权限边界.
+面向社区作者的开发步骤见 [用户文档](../user/plugins.md), 本文只写本仓库主机侧契约. 当前不支持插件自定义任务、数据库迁移、API 路由、React 页面、进程隔离、插件自带第三方依赖; 需要其它能力时应先扩展插件 API 版本和对应的权限边界.

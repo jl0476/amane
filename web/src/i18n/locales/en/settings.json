@@ -958,6 +958,10 @@
       "overwrite_image": {
         "label": "Overwrite Images",
         "description": "Overwrite existing image artifacts; skip existing files when off"
+      },
+      "strategy": {
+        "label": "Placement strategy",
+        "description": "Leave empty for the built-in placement flow; other values come from enabled ORGANIZE_STRATEGY plugins; a failing plugin falls back to the default flow"
       }
     },
     "naming": {

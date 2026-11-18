@@ -13,12 +13,12 @@ router = APIRouter(prefix="/plugins", tags=["plugins"])
 
 
 def _plugin_response(manager: PluginManager, config: PluginConfig, plugin_id: str) -> PluginResponse:
-    descriptor = manager.descriptor(plugin_id)
     origin = manager.origin(plugin_id)
-    if descriptor is None or manager.get(plugin_id) is None:
+    if manager.get(plugin_id) is None:
         raise HTTPException(status_code=404, detail="插件不存在")
     return PluginResponse(
-        descriptor=descriptor,
+        descriptor=manager.descriptor(plugin_id),
+        extensions=list(manager.extensions(plugin_id)),
         config=config,
         config_schema=manager.plugin_config_schema(plugin_id),
         path=origin.path if origin is not None else None,
@@ -27,8 +27,8 @@ def _plugin_response(manager: PluginManager, config: PluginConfig, plugin_id: st
 
 def _plugin_list(manager: PluginManager, config: ConfigManager) -> PluginListResponse:
     items = [
-        _plugin_response(manager, config.hot.plugins.get(descriptor.id, PluginConfig()), descriptor.id)
-        for descriptor in manager.plugin_descriptors()
+        _plugin_response(manager, config.hot.plugins.get(plugin_id, PluginConfig()), plugin_id)
+        for plugin_id in sorted(manager.plugin_ids())
     ]
     return PluginListResponse(items=items, failures=list(manager.failures))
 
@@ -93,7 +93,9 @@ async def update_plugin(
     patch = {"plugins": {plugin_id: merged.model_dump(mode="json")}}
     try:
         preview = config.preview(patch)
-        manager.validate_hot_settings(preview, require_available=False)
+        # 显式写入路径 (设计 §4.7): 同 PATCH /config — require_available 保持 False, 三类新增
+        # 引用按 strict 校验; 引用已禁用插件 (例如停用被 face_detector 引用的插件) 同样 422.
+        manager.validate_hot_settings(preview, require_available=False, strict_reference_checks=True)
         config.update(patch)
     except (KeyError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

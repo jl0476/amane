@@ -1,14 +1,20 @@
 """External source plugin API endpoints."""
 
+import logging
+import shutil
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+import pytest_asyncio
+from fastapi import FastAPI
+from httpx2 import ASGITransport, AsyncClient
 
+from amane.api.routes import API_PREFIX
 from amane.config import HotSettings
 from tests.api.conftest import make_app
-from tests.plugins.test_plugin_system import plugin_source, write_plugin
+from tests.plugins.test_plugin_system import face_detector_plugin_source, plugin_source, write_plugin
 
 
 def _plugin_zip(plugin_id: str, *, extra: str = "") -> bytes:
@@ -29,6 +35,56 @@ def app(tmp_path: Path):
         }
     )
     return make_app(hot, data_dir, tmp_path / "logs", tmp_path / "files")
+
+
+def _detector_app(tmp_path: Path, *, drop_plugin_dir: bool) -> FastAPI:
+    """face_detector 引用插件 id 的应用; ``drop_plugin_dir`` 模拟停机期间插件目录被移除."""
+    data_dir = tmp_path / "data"
+    plugin_dir = write_plugin(data_dir, "acme.det", body=face_detector_plugin_source("acme.det"))
+    if drop_plugin_dir:
+        shutil.rmtree(plugin_dir)
+    hot = HotSettings.model_validate(
+        {"metadata": {"face_detector": "acme.det"}, "plugins": {"acme.det": {"config": {}, "enabled": True}}}
+    )
+    return make_app(hot, data_dir, tmp_path / "logs", tmp_path / "files")
+
+
+async def _lifespan_client(app: FastAPI):
+    """进入 lifespan 的 ASGI 客户端; 与 conftest ``client`` 同构, 供本地自建 app 使用."""
+    ctx = app.router.lifespan_context(app)
+    await ctx.__aenter__()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/") as client:
+            yield client
+    finally:
+        await ctx.__aexit__(None, None, None)
+
+
+@pytest.fixture
+def detector_app(tmp_path: Path):
+    return _detector_app(tmp_path, drop_plugin_dir=False)
+
+
+@pytest_asyncio.fixture
+async def detector_client(detector_app: FastAPI):
+    async for client in _lifespan_client(detector_app):
+        yield client
+
+
+@pytest_asyncio.fixture
+async def removed_plugin_client(tmp_path: Path, caplog):
+    """启动即完成 lifespan: 引用失效的 warning 在夹具装配期发出, 用 caplog 在此捕获."""
+    app = _detector_app(tmp_path, drop_plugin_dir=True)
+    ctx = app.router.lifespan_context(app)
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        await ctx.__aenter__()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/") as client:
+            yield client
+    finally:
+        await ctx.__aexit__(None, None, None)
 
 
 class TestPluginsApi:
@@ -68,6 +124,83 @@ class TestPluginsApi:
         assert (await client.delete("plugins/acme.fake")).status_code == 204
         assert (await client.get("plugins")).json()["items"] == []
         assert (await client.delete("plugins/acme.missing")).status_code == 404
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_explicit_write_strict(self, client):
+        """显式写入路径的预览校验传 strict_reference_checks=True: 三类新增引用失效 → 422;
+        字段链引用失效仍是 v1 容忍语义 → 200 (设计 §4.7 分层)."""
+        for payload in (
+            {"metadata": {"face_detector": "acme.gone"}},
+            {"common": {"strategy": "acme.gone"}},
+            {"actor_scraping": {"profile_sites": ["acme.gone"]}},
+        ):
+            resp = await client.patch("config", json=payload)
+            assert resp.status_code == 422, payload
+            assert "acme.gone" in resp.json()["detail"]
+
+        field_chain = await client.patch(
+            "config", json={"scraping": {"content_routes": {"fc2": ["acme.gone", "javdb"]}}}
+        )
+        assert field_chain.status_code == 200
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_patch_plugin_disabling_referenced_detector_rejected(self, detector_client):
+        """PATCH /plugins/{id} 同属显式写入: 停用被 face_detector 引用的插件 → 422 (引用已禁用同 422)."""
+        resp = await detector_client.patch("plugins/acme.det", json={"enabled": False})
+        assert resp.status_code == 422
+        assert "disabled" in resp.json()["detail"]
+        assert (await detector_client.get("config")).json()["plugins"]["acme.det"]["enabled"] is True
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_uninstall_configured_plugin_patch_still_ok(self, client):
+        """卸载已配置插件后 PATCH /config (无关节) → 200: hot.plugins 残留条目不锁死显式写入."""
+        assert (await client.delete("plugins/acme.fake")).status_code == 204
+        resp = await client.patch("config", json={"semantic": {"auto_maintain": False}})
+        assert resp.status_code == 200
+        residual = (await client.get("config")).json()["plugins"]["acme.fake"]
+        assert residual["enabled"] is True
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_uninstall_referenced_detector_succeeds(self, detector_client):
+        """卸载被 face_detector 引用的插件 → 204 (生命周期路径不做 strict 校验); 配置残留."""
+        assert (await detector_client.delete("plugins/acme.det")).status_code == 204
+        config = (await detector_client.get("config")).json()
+        assert config["metadata"]["face_detector"] == "acme.det"
+        assert config["plugins"]["acme.det"]["enabled"] is True
+        assert (await detector_client.get("plugins")).json()["items"] == []
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_boot_with_removed_plugin_dir(self, removed_plugin_client, caplog):
+        """停机移除插件目录后启动 → warning 容忍, 不阻断 (生命周期路径缺省参数)."""
+        config = await removed_plugin_client.get("config")
+        assert config.status_code == 200
+        # warning 在夹具装配期 (setup 阶段) 发出, caplog.text 只含 call 阶段.
+        assert any("acme.det unavailable" in record.getMessage() for record in caplog.get_records("setup"))
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_list_response_includes_extensions(self, client):
+        """列表响应同时给出源描述符 (可空) 与扩展描述符列表; 纯扩展插件也在列."""
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            archive.writestr("plugin.py", face_detector_plugin_source("acme.det"))
+        uploaded = await client.post("plugins", files={"file": ("det.zip", buf.getvalue(), "application/zip")})
+        assert uploaded.status_code == 201, uploaded.text
+
+        listed = (await client.get("plugins")).json()
+        items = {
+            item["descriptor"]["id"] if item["descriptor"] else item["extensions"][0]["id"]: item
+            for item in listed["items"]
+        }
+        assert set(items) == {"acme.fake", "acme.det"}
+
+        extension_only = items["acme.det"]
+        assert extension_only["descriptor"] is None
+        assert [extension["kind"] for extension in extension_only["extensions"]] == ["face_detector"]
+        assert (await client.get("plugins/acme.det")).json()["descriptor"] is None
+
+        source_plugin = items["acme.fake"]
+        assert source_plugin["descriptor"]["id"] == "acme.fake"
+        assert source_plugin["extensions"] == []
 
     @pytest.mark.asyncio(loop_scope="function")
     async def test_install_and_reload(self, client, tmp_path: Path):

@@ -279,34 +279,44 @@ class PluginManager:
             raise KeyError(plugin_id)
         return plugin.configuration_model().model_validate(config.config)
 
-    def augment_config_schema(self, schema: dict[str, object]) -> dict[str, object]:
-        """Add discovered source IDs to the static HotSettings schema."""
+    def _enabled_plugin_ids(self, hot: HotSettings) -> frozenset[str]:
+        """启用插件 id 集合: ``hot.plugins`` 未列条目的插件视为启用 (PluginConfig 缺省 enabled=True)."""
+        return frozenset(plugin_id for plugin_id in self._plugins if hot.plugins.get(plugin_id, PluginConfig()).enabled)
+
+    def augment_config_schema(self, schema: dict[str, object], *, hot: HotSettings) -> dict[str, object]:
+        """Add discovered source IDs to the static HotSettings schema.
+
+        enum 只含内置缺省值与**已启用**插件的贡献 (设计 §4.7): 启用态按 ``hot.plugins`` 与
+        本目录计算, 未列条目视为启用.
+        """
         out = copy.deepcopy(schema)
         defs = out.get("$defs")
         if not isinstance(defs, dict):
             return out
+        enabled = self._enabled_plugin_ids(hot)
 
-        # face_detector enum: 内置 yunet + 声明 FACE_DETECTOR 扩展的插件 id (启用过滤随管理面收口,
-        # 与 v1 路由 enum 未按启用过滤的先例一致).
+        # face_detector enum: 内置 yunet + 已启用插件的 FACE_DETECTOR 扩展 id.
         metadata = defs.get("MetadataConfig")
         if isinstance(metadata, dict):
             properties = metadata.get("properties")
             if isinstance(properties, dict):
                 field = properties.get("face_detector")
                 if isinstance(field, dict):
-                    field["enum"] = [BUILTIN_FACE_DETECTOR, *sorted(self.extension_ids(ExtensionKind.FACE_DETECTOR))]
+                    field["enum"] = [
+                        BUILTIN_FACE_DETECTOR,
+                        *sorted(enabled & self.extension_ids(ExtensionKind.FACE_DETECTOR)),
+                    ]
 
-        # 整理策略 enum: 空串 (内置默认) + 声明 ORGANIZE_STRATEGY 扩展的插件 id
-        # (启用过滤随管理面收口, 同 face_detector 先例).
+        # 整理策略 enum: 空串 (内置默认) + 已启用插件的 ORGANIZE_STRATEGY 扩展 id.
         organize = defs.get("OrganizeCommonConfig")
         if isinstance(organize, dict):
             organize_properties = organize.get("properties")
             if isinstance(organize_properties, dict):
                 field = organize_properties.get("strategy")
                 if isinstance(field, dict):
-                    field["enum"] = ["", *sorted(self.extension_ids(ExtensionKind.ORGANIZE_STRATEGY))]
+                    field["enum"] = ["", *sorted(enabled & self.extension_ids(ExtensionKind.ORGANIZE_STRATEGY))]
 
-        # 演员站点 enum: 内置演员站 + 声明对应能力的插件 id (启用过滤随管理面收口, 同 face_detector 先例).
+        # 演员站点 enum: 内置演员站 + 已启用且声明对应能力的插件 id.
         actor = defs.get("ActorScrapingConfig")
         if isinstance(actor, dict):
             actor_properties = actor.get("properties")
@@ -322,14 +332,12 @@ class PluginManager:
                     if not isinstance(items, dict) or not isinstance(items.get("enum"), list):
                         continue
                     declared: list[object] = items["enum"]
-                    items["enum"] = [
-                        *declared,
-                        *sorted(
-                            descriptor.id
-                            for descriptor in self.descriptors()
-                            if descriptor.supports(capability) and descriptor.id not in declared
-                        ),
-                    ]
+                    capable = {
+                        descriptor.id
+                        for descriptor in self.descriptors()
+                        if descriptor.supports(capability) and descriptor.id in enabled
+                    }
+                    items["enum"] = [*declared, *sorted(capable - set(declared))]
 
         scraping = defs.get("ScrapingConfig")
         if not isinstance(scraping, dict):
@@ -339,12 +347,16 @@ class PluginManager:
             return out
 
         # 字段链 enum: FILM_METADATA 与 POSTER_SOURCE 来源合一 (海报 id 合法出现在
-        # content_routes 与 poster_urls 链上, 细粒度限制由 validate_hot_settings 承接, 设计 §4.2).
+        # content_routes 与 poster_urls 链上, 细粒度限制由 validate_hot_settings 承接, 设计 §4.2);
+        # 内置来源恒在, 插件贡献只含已启用 id.
         source_ids = [
             descriptor.id
             for descriptor in self.descriptors()
-            if descriptor.supports(SourceCapability.FILM_METADATA)
-            or descriptor.supports(SourceCapability.POSTER_SOURCE)
+            if (
+                descriptor.supports(SourceCapability.FILM_METADATA)
+                or descriptor.supports(SourceCapability.POSTER_SOURCE)
+            )
+            and (descriptor.id not in self._plugins or descriptor.id in enabled)
         ]
         for field_name in ("content_routes", "field_priority", "field_blacklist"):
             field = properties.get(field_name)

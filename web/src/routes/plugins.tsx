@@ -20,6 +20,7 @@ import type { PluginResponse } from "@/client/types.gen";
 import { HintedActionIcon } from "@/components/common/hinted-action-icon";
 import { PathPicker } from "@/components/path-picker";
 import { PluginCard } from "@/components/plugins/plugin-card";
+import { pluginId, pluginName } from "@/components/plugins/plugin-schema";
 import { DraggableChips } from "@/components/schema-form/fields/draggable-chips";
 import { useInstallPlugin, usePlugins, useReloadPlugins } from "@/hooks/use-plugins";
 import { useNarrowViewport } from "@/hooks/use-narrow-viewport";
@@ -84,7 +85,7 @@ function PluginsPage() {
       {!query.isLoading && !query.error && plugins.length > 0 ? (
         <SimpleGrid cols={PLUGIN_GRID_COLS} spacing="md">
           {plugins.map((plugin) => (
-            <PluginCard key={plugin.descriptor.id} plugin={plugin} />
+            <PluginCard key={pluginId(plugin)} plugin={plugin} />
           ))}
         </SimpleGrid>
       ) : null}
@@ -108,12 +109,12 @@ function PlaybackOrderSection({ plugins }: { plugins: PluginResponse[] }) {
   const playbackPlugins = plugins.filter(
     (plugin) =>
       (plugin.config.enabled ?? true) &&
-      (plugin.descriptor.capabilities ?? []).includes("playback"),
+      (plugin.descriptor?.capabilities ?? []).includes("playback"),
   );
 
   const handleChange = useCallback(
     (reordered: PluginResponse[]) => {
-      setOrder(reordered.map((plugin) => plugin.descriptor.id));
+      setOrder(reordered.map(pluginId));
     },
     [setOrder],
   );
@@ -129,9 +130,9 @@ function PlaybackOrderSection({ plugins }: { plugins: PluginResponse[] }) {
           {t("playbackOrder")}
         </Text>
         <DraggableChips
-          items={orderPlaybackSources(playbackPlugins, order, (plugin) => plugin.descriptor.id)}
-          getKey={(plugin) => plugin.descriptor.id}
-          getLabel={(plugin) => plugin.descriptor.name}
+          items={orderPlaybackSources(playbackPlugins, order, pluginId)}
+          getKey={pluginId}
+          getLabel={pluginName}
           onChange={handleChange}
           onMove={narrow ? handleChange : undefined}
         />

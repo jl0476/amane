@@ -25,6 +25,13 @@
     "film_metadata": "影片元数据",
     "playback": "播放",
     "actor_profile": "演员档案",
-    "actor_image": "演员头像"
+    "actor_image": "演员头像",
+    "poster_source": "海报源"
+  },
+  "extensions": {
+    "organize_strategy": "整理策略",
+    "template_placeholder": "命名占位符",
+    "watermark_style": "水印样式",
+    "face_detector": "人脸检测"
   }
 }

@@ -25,6 +25,13 @@
     "film_metadata": "Film metadata",
     "playback": "Playback",
     "actor_profile": "Actor profile",
-    "actor_image": "Actor image"
+    "actor_image": "Actor image",
+    "poster_source": "Poster source"
+  },
+  "extensions": {
+    "organize_strategy": "Organize strategy",
+    "template_placeholder": "Naming placeholder",
+    "watermark_style": "Watermark style",
+    "face_detector": "Face detector"
   }
 }

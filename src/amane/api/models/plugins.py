@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 
 from ...plugins.manager import PluginLoadFailure
-from ...plugins.models import PluginConfig, SourceDescriptor
+from ...plugins.models import ExtensionDescriptor, PluginConfig, SourceDescriptor
 
 
 class PluginConfigUpdate(BaseModel):
@@ -10,7 +10,10 @@ class PluginConfigUpdate(BaseModel):
 
 
 class PluginResponse(BaseModel):
-    descriptor: SourceDescriptor
+    """一个插件的管理面条目 (设计 §4.8): 源描述符可空 (纯扩展插件), 扩展描述符列表可空."""
+
+    descriptor: SourceDescriptor | None = None
+    extensions: list[ExtensionDescriptor] = Field(default_factory=list)
     config: PluginConfig
     config_schema: dict[str, object]
     path: str | None = None

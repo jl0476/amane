@@ -5,7 +5,12 @@ import { useTranslation } from "react-i18next";
 import type { PluginResponse } from "@/client/types.gen";
 import { HintedActionIcon } from "@/components/common/hinted-action-icon";
 import { PluginSettingsDialog } from "@/components/plugins/plugin-settings-dialog";
-import { hasConfigurableFields, resolvePluginSchema } from "@/components/plugins/plugin-schema";
+import {
+  hasConfigurableFields,
+  pluginId,
+  pluginName,
+  resolvePluginSchema,
+} from "@/components/plugins/plugin-schema";
 import { useUninstallPlugin, useUpdatePlugin } from "@/hooks/use-plugins";
 import { confirm } from "@/lib/confirm";
 
@@ -23,6 +28,9 @@ export function PluginCard({ plugin }: { plugin: PluginResponse }) {
   const enabled = plugin.config.enabled ?? true;
   const pending = mutation.isPending || uninstall.isPending;
   const configurable = hasConfigurableFields(schema);
+  const id = pluginId(plugin);
+  const name = pluginName(plugin);
+  const version = plugin.descriptor?.version ?? plugin.extensions?.[0]?.version;
 
   const update = (
     nextConfig: Record<string, unknown>,
@@ -30,7 +38,7 @@ export function PluginCard({ plugin }: { plugin: PluginResponse }) {
   ) => {
     mutation.mutate(
       {
-        path: { plugin_id: plugin.descriptor.id },
+        path: { plugin_id: id },
         body: { enabled: options?.enabled ?? enabled, config: nextConfig },
       },
       { onSuccess: options?.onSuccess },
@@ -41,13 +49,13 @@ export function PluginCard({ plugin }: { plugin: PluginResponse }) {
     const ok = await confirm({
       title: t("uninstall"),
       message: t("uninstallConfirm", {
-        name: plugin.descriptor.name,
-        id: plugin.descriptor.id,
+        name,
+        id,
       }),
       confirmLabel: t("common:actions.delete"),
     });
     if (!ok) return;
-    uninstall.mutate({ path: { plugin_id: plugin.descriptor.id } });
+    uninstall.mutate({ path: { plugin_id: id } });
   };
 
   return (
@@ -56,15 +64,15 @@ export function PluginCard({ plugin }: { plugin: PluginResponse }) {
         <Group justify="space-between" align="flex-start" gap="xs" wrap="nowrap">
           <Stack gap={2} style={{ minWidth: 0 }}>
             <Text fw={600} lineClamp={2}>
-              {plugin.descriptor.name}
-              {plugin.descriptor.version ? (
+              {name}
+              {version ? (
                 <Text span size="xs" c="dimmed" ml={6}>
-                  v{plugin.descriptor.version}
+                  v{version}
                 </Text>
               ) : null}
             </Text>
             <Text size="xs" c="dimmed" ff="monospace" lineClamp={1}>
-              {plugin.descriptor.id}
+              {id}
             </Text>
           </Stack>
           <Switch
@@ -77,9 +85,14 @@ export function PluginCard({ plugin }: { plugin: PluginResponse }) {
         </Group>
 
         <Group gap={4}>
-          {(plugin.descriptor.capabilities ?? []).map((capability) => (
+          {(plugin.descriptor?.capabilities ?? []).map((capability) => (
             <Badge key={capability} size="sm" variant="light" color="blue">
               {t(`capabilities.${capability}`, { defaultValue: capability })}
+            </Badge>
+          ))}
+          {(plugin.extensions ?? []).map((extension) => (
+            <Badge key={extension.kind} size="sm" variant="light" color="blue">
+              {t(`extensions.${extension.kind}`, { defaultValue: extension.kind })}
             </Badge>
           ))}
         </Group>

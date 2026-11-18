@@ -2142,6 +2142,60 @@ export const ErrorRowSchema = {
     description: '回合异常; 文案直接进助手气泡.'
 } as const;
 
+export const ExtensionDescriptorSchema = {
+    properties: {
+        id: {
+            type: 'string',
+            title: 'Id',
+            description: 'Owning plugin id; must equal the drop-in directory name'
+        },
+        version: {
+            type: 'string',
+            title: 'Version',
+            default: 'builtin'
+        },
+        api_version: {
+            type: 'string',
+            title: 'Api Version',
+            default: '2'
+        },
+        kind: {
+            type: 'string',
+            title: 'Kind',
+            description: 'ExtensionKind value; unknown values are ignored with a warning'
+        },
+        summary: {
+            type: 'string',
+            title: 'Summary',
+            default: ''
+        },
+        style_names: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Style Names',
+            default: []
+        },
+        placeholder_names: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Placeholder Names',
+            default: []
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+        'id',
+        'kind'
+    ],
+    title: 'ExtensionDescriptor',
+    description: 'Stable description of one non-source extension contributed by a plugin (API v2).\n\n身份 = ``(id, kind)``: ``id`` 必须等于所属插件的 drop-in 目录名, 每插件每 kind 至多\n一个. ``kind`` 是宿主解释的字符串 (取值见 ``ExtensionKind``); 未知取值由发现期\n降级为忽略 (warning), 不阻断加载.'
+} as const;
+
 export const FacetBatchActionSchema = {
     type: 'string',
     enum: [
@@ -3580,7 +3634,8 @@ export const HotSettingsSchema = {
             $ref: '#/components/schemas/OrganizeCommonConfig',
             default: {
                 overwrite_video: false,
-                overwrite_image: true
+                overwrite_image: true,
+                strategy: ''
             }
         },
         naming: {
@@ -7305,6 +7360,11 @@ export const OrganizeCommonConfigSchema = {
             type: 'boolean',
             title: 'Overwrite Image',
             default: true
+        },
+        strategy: {
+            type: 'string',
+            title: 'Strategy',
+            default: ''
         }
     },
     additionalProperties: false,
@@ -7614,6 +7674,11 @@ export const PathTemplatePlaceholderSchema = {
             type: 'array',
             title: 'Map Keys',
             description: '有闭合取值时列出规范 key, 供 `{name|k=v}` 映射校验与 UI 提示. 空则不校验映射 key.'
+        },
+        description: {
+            type: 'string',
+            title: 'Description',
+            default: ''
         }
     },
     type: 'object',
@@ -7969,7 +8034,21 @@ export const PluginLoadFailureSchema = {
 export const PluginResponseSchema = {
     properties: {
         descriptor: {
-            $ref: '#/components/schemas/SourceDescriptor'
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SourceDescriptor'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        extensions: {
+            items: {
+                $ref: '#/components/schemas/ExtensionDescriptor'
+            },
+            type: 'array',
+            title: 'Extensions'
         },
         config: {
             $ref: '#/components/schemas/PluginConfig'
@@ -7993,11 +8072,11 @@ export const PluginResponseSchema = {
     },
     type: 'object',
     required: [
-        'descriptor',
         'config',
         'config_schema'
     ],
-    title: 'PluginResponse'
+    title: 'PluginResponse',
+    description: '一个插件的管理面条目 (设计 §4.8): 源描述符可空 (纯扩展插件), 扩展描述符列表可空.'
 } as const;
 
 export const R18ConfigSchema = {

@@ -1,6 +1,7 @@
 import { Modal, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { PluginResponse } from "@/client/types.gen";
+import { pluginId, pluginName } from "@/components/plugins/plugin-schema";
 import type { JSONSchemaObject } from "@/components/schema-form/schema";
 import { SchemaForm } from "@/components/schema-form/schema-form";
 
@@ -33,14 +34,14 @@ export function PluginSettingsDialog({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={t("settingsTitle", { name: plugin.descriptor.name })}
+      title={t("settingsTitle", { name: pluginName(plugin) })}
       size="48rem"
       centered
       styles={{ body: { paddingBottom: 88 } }}
     >
       <Stack gap="sm">
         <Text size="xs" c="dimmed" ff="monospace">
-          {plugin.descriptor.id}
+          {pluginId(plugin)}
         </Text>
         <SchemaForm
           schema={schema}

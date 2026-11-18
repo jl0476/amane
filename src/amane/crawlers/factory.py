@@ -134,6 +134,7 @@ if TYPE_CHECKING:
     _adapter_connectivity_probe: type[ConnectivityProbe] = _PluginProviderAdapter
     _adapter_actor_fetcher: type[ActorFetcher] = _PluginActorProviderAdapter
     _adapter_poster_crawler_like: type[CrawlerLike] = _PluginPosterProviderAdapter
+    _adapter_poster_connectivity_probe: type[ConnectivityProbe] = _PluginPosterProviderAdapter
 
 
 class CrawlerFactory:

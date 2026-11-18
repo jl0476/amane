@@ -1272,6 +1272,50 @@ export type ErrorRow = {
 };
 
 /**
+ * ExtensionDescriptor
+ *
+ * Stable description of one non-source extension contributed by a plugin (API v2).
+ *
+ * 身份 = ``(id, kind)``: ``id`` 必须等于所属插件的 drop-in 目录名, 每插件每 kind 至多
+ * 一个. ``kind`` 是宿主解释的字符串 (取值见 ``ExtensionKind``); 未知取值由发现期
+ * 降级为忽略 (warning), 不阻断加载.
+ */
+export type ExtensionDescriptor = {
+    /**
+     * Id
+     *
+     * Owning plugin id; must equal the drop-in directory name
+     */
+    id: string;
+    /**
+     * Version
+     */
+    version?: string;
+    /**
+     * Api Version
+     */
+    api_version?: string;
+    /**
+     * Kind
+     *
+     * ExtensionKind value; unknown values are ignored with a warning
+     */
+    kind: string;
+    /**
+     * Summary
+     */
+    summary?: string;
+    /**
+     * Style Names
+     */
+    style_names?: Array<string>;
+    /**
+     * Placeholder Names
+     */
+    placeholder_names?: Array<string>;
+};
+
+/**
  * FacetBatchAction
  *
  * 分类批量动作; 两个动作都是整体赋值且幂等.
@@ -3730,6 +3774,10 @@ export type OrganizeCommonConfig = {
      * Overwrite Image
      */
     overwrite_image?: boolean;
+    /**
+     * Strategy
+     */
+    strategy?: string;
 };
 
 /**
@@ -3934,6 +3982,10 @@ export type PathTemplatePlaceholder = {
      * 有闭合取值时列出规范 key, 供 `{name|k=v}` 映射校验与 UI 提示. 空则不校验映射 key.
      */
     map_keys?: Array<string>;
+    /**
+     * Description
+     */
+    description?: string;
 };
 
 /**
@@ -4172,9 +4224,15 @@ export type PluginLoadFailure = {
 
 /**
  * PluginResponse
+ *
+ * 一个插件的管理面条目 (设计 §4.8): 源描述符可空 (纯扩展插件), 扩展描述符列表可空.
  */
 export type PluginResponse = {
-    descriptor: SourceDescriptor;
+    descriptor?: SourceDescriptor | null;
+    /**
+     * Extensions
+     */
+    extensions?: Array<ExtensionDescriptor>;
     config: PluginConfig;
     /**
      * Config Schema

@@ -1,5 +1,6 @@
 import { isDict, isHidden, resolveSchema } from "@/components/schema-form/schema";
 import type { JSONSchemaObject } from "@/components/schema-form/schema";
+import type { PluginResponse } from "@/client/types.gen";
 import { isRecord } from "@/lib/utils";
 
 function isPluginSchema(value: unknown): value is JSONSchemaObject {
@@ -28,4 +29,17 @@ export function hasConfigurableFields(schema: JSONSchemaObject): boolean {
   if (properties.length > 0) return false;
   // 无 properties 时只有字典形态还有可编辑内容 (DictField 逐项渲染).
   return isDict(schema) && !isHidden(schema.additionalProperties);
+}
+
+/**
+ * 插件 id: 源插件取 descriptor.id; 纯扩展插件取扩展描述符 id (契约上等于 drop-in 目录名).
+ * 两者皆缺的条目后端不会返回, 空串仅为类型完备.
+ */
+export function pluginId(plugin: PluginResponse): string {
+  return plugin.descriptor?.id ?? plugin.extensions?.[0]?.id ?? "";
+}
+
+/** 显示名: 源插件用 descriptor.name, 纯扩展插件退回 id. */
+export function pluginName(plugin: PluginResponse): string {
+  return plugin.descriptor?.name ?? pluginId(plugin);
 }

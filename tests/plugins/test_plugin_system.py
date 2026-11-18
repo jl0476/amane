@@ -155,6 +155,18 @@ def plugin_manager() -> PluginManager:
     return PluginManager({"acme.fake": FakePlugin()}, [])
 
 
+def schema_enum(schema: dict[str, object], *path: str) -> list[object]:
+    """从 augment 后的 schema 按 ``$defs`` 下的路径取 enum 列表, 逐级要求是 dict."""
+    node: object = schema.get("$defs")
+    for key in path:
+        assert isinstance(node, dict), path
+        node = node[key]
+    assert isinstance(node, dict)
+    enum = node.get("enum")
+    assert isinstance(enum, list)
+    return enum
+
+
 def test_plugin_manager_discovers_dropins(tmp_path: Path) -> None:
     write_plugin(tmp_path, "acme.fake")
     write_plugin(tmp_path, "acme.broken", body="class Plugin:\n    pass\n")
@@ -400,7 +412,7 @@ def test_plugin_manager_validates_routes_config_and_schema() -> None:
 
 def test_plugin_manager_augments_route_schema() -> None:
     manager = plugin_manager()
-    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    schema = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     defs = schema.get("$defs")
     assert isinstance(defs, dict)
     scraping = defs.get("ScrapingConfig")
@@ -653,7 +665,7 @@ def test_playback_plugin_cannot_enter_content_routes() -> None:
 
 def test_playback_plugin_not_in_route_schema() -> None:
     manager = PluginManager({"acme.play": FakePlaybackPlugin()}, [])
-    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    schema = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     defs = schema.get("$defs")
     assert isinstance(defs, dict)
     scraping = defs.get("ScrapingConfig")
@@ -1137,7 +1149,7 @@ def test_face_detector_schema_enum_injected(tmp_path: Path) -> None:
     write_plugin(tmp_path, "acme.det", body=face_detector_plugin_source("acme.det"))
     write_plugin(tmp_path, "acme.other", body=plugin_source("acme.other"))
     manager = PluginManager.discover(tmp_path)
-    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    schema = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     defs = schema.get("$defs")
     assert isinstance(defs, dict)
     metadata = defs.get("MetadataConfig")
@@ -1148,7 +1160,7 @@ def test_face_detector_schema_enum_injected(tmp_path: Path) -> None:
     assert isinstance(field, dict)
     assert field.get("enum") == ["yunet", "acme.det"]
 
-    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema())
+    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     empty_defs = empty.get("$defs")
     assert isinstance(empty_defs, dict)
     empty_metadata = empty_defs.get("MetadataConfig")
@@ -1158,6 +1170,27 @@ def test_face_detector_schema_enum_injected(tmp_path: Path) -> None:
     empty_field = empty_properties.get("face_detector")
     assert isinstance(empty_field, dict)
     assert empty_field.get("enum") == ["yunet"]
+
+
+def test_face_detector_schema_enum_filters_disabled(tmp_path: Path) -> None:
+    """face_detector enum 只含内置缺省值与已启用插件的贡献 (设计 §4.7); hot.plugins 未列条目视为启用."""
+    write_plugin(tmp_path, "acme.det", body=face_detector_plugin_source("acme.det"))
+    write_plugin(tmp_path, "acme.det2", body=face_detector_plugin_source("acme.det2"))
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(
+        HotSettings.model_json_schema(),
+        hot=HotSettings.model_validate(
+            {"metadata": {"face_detector": "acme.det"}, "plugins": {"acme.det2": {"config": {}, "enabled": False}}}
+        ),
+    )
+    assert schema_enum(schema, "MetadataConfig", "properties", "face_detector") == ["yunet", "acme.det"]
+
+    all_enabled = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
+    assert schema_enum(all_enabled, "MetadataConfig", "properties", "face_detector") == [
+        "yunet",
+        "acme.det",
+        "acme.det2",
+    ]
 
 
 def test_crawler_factory_builds_face_detector(tmp_path: Path) -> None:
@@ -1443,7 +1476,7 @@ def test_actor_sites_schema_includes_plugin(tmp_path: Path) -> None:
         tmp_path, "acme.img", body=actor_plugin_source("acme.img", capabilities="SourceCapability.ACTOR_IMAGE")
     )
     manager = PluginManager.discover(tmp_path)
-    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    schema = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     defs = schema.get("$defs")
     assert isinstance(defs, dict)
     actor = defs.get("ActorScrapingConfig")
@@ -1462,7 +1495,7 @@ def test_actor_sites_schema_includes_plugin(tmp_path: Path) -> None:
     assert isinstance(image_items, dict)
     assert image_items.get("enum") == [*list(ACTOR_IMAGE_SITES), "acme.img"]
 
-    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema())
+    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     empty_defs = empty.get("$defs")
     assert isinstance(empty_defs, dict)
     empty_actor = empty_defs.get("ActorScrapingConfig")
@@ -1472,6 +1505,25 @@ def test_actor_sites_schema_includes_plugin(tmp_path: Path) -> None:
     empty_profile = empty_properties.get("profile_sites")
     assert isinstance(empty_profile, dict)
     assert empty_profile.get("items") == {"type": "string", "enum": list(ACTOR_PROFILE_SITES)}
+
+
+def test_actor_sites_schema_enum_filters_disabled(tmp_path: Path) -> None:
+    """profile_sites/image_sites enum 只含内置站与已启用插件 id (设计 §4.7)."""
+    write_plugin(tmp_path, "acme.actor", body=actor_plugin_source("acme.actor"))
+    write_plugin(
+        tmp_path,
+        "acme.actor2",
+        body=actor_plugin_source("acme.actor2", capabilities="SourceCapability.ACTOR_PROFILE"),
+    )
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(
+        HotSettings.model_json_schema(),
+        hot=HotSettings.model_validate({"plugins": {"acme.actor2": {"config": {}, "enabled": False}}}),
+    )
+    assert schema_enum(schema, "ActorScrapingConfig", "properties", "profile_sites", "items") == [
+        *list(ACTOR_PROFILE_SITES),
+        "acme.actor",
+    ]
 
 
 def test_actor_sites_unknown_rejected_on_write() -> None:
@@ -1743,12 +1795,25 @@ def test_poster_source_disabled_reference_tolerated_with_warning(caplog: pytest.
     assert "disabled" in caplog.text
 
 
+def test_field_chain_existence_semantics_unchanged(caplog: pytest.LogCaptureFixture) -> None:
+    """显式写入口径 (strict) 下字段链引用失效仍是 v1 容忍语义: warning, 不 422 (设计 §4.7).
+
+    卸载后残留的路由引用不阻断写入; 存在性/能力门禁不进 strict_reference_checks 机制.
+    hot 中唯一不可用的来源是 acme.gone (javdb 为内置), 该 warning 即其引用失效的记录.
+    """
+    manager = plugin_manager()
+    hot = HotSettings.model_validate({"scraping": {"content_routes": {"censored": ["javdb", "acme.gone"]}}})
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert "unavailable in configuration" in caplog.text
+
+
 def test_poster_id_in_route_schema(tmp_path: Path) -> None:
     """content_routes/field_priority/field_blacklist 的 enum 注入海报源 id (与 FILM_METADATA id 合一)."""
     write_plugin(tmp_path, "acme.poster", body=poster_plugin_source("acme.poster"))
     write_plugin(tmp_path, "acme.play", body=playback_plugin_source("acme.play"))
     manager = PluginManager.discover(tmp_path)
-    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    schema = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     defs = schema.get("$defs")
     assert isinstance(defs, dict)
     scraping = defs.get("ScrapingConfig")
@@ -1766,6 +1831,31 @@ def test_poster_id_in_route_schema(tmp_path: Path) -> None:
         assert isinstance(enum, list)
         assert "acme.poster" in enum, field_name
         assert "acme.play" not in enum, field_name
+
+
+def test_field_chain_schema_enum_filters_disabled(tmp_path: Path) -> None:
+    """字段链 enum: 内置站恒在, 插件贡献只含已启用 id (设计 §4.7); v1 的「全部已发现 id」口径收紧为已启用."""
+    write_plugin(tmp_path, "acme.fake", body=plugin_source("acme.fake"))
+    write_plugin(tmp_path, "acme.fake2", body=plugin_source("acme.fake2"))
+    write_plugin(tmp_path, "acme.poster", body=poster_plugin_source("acme.poster"))
+    write_plugin(tmp_path, "acme.poster2", body=poster_plugin_source("acme.poster2"))
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(
+        HotSettings.model_json_schema(),
+        hot=HotSettings.model_validate(
+            {
+                "plugins": {
+                    "acme.fake2": {"config": {}, "enabled": False},
+                    "acme.poster2": {"config": {}, "enabled": False},
+                }
+            }
+        ),
+    )
+    for field_name in ("content_routes", "field_priority", "field_blacklist"):
+        enum = schema_enum(schema, "ScrapingConfig", "properties", field_name, "additionalProperties", "items")
+        assert "javdb" in enum, field_name
+        assert "acme.fake" in enum and "acme.fake2" not in enum, field_name
+        assert "acme.poster" in enum and "acme.poster2" not in enum, field_name
 
 
 @pytest.mark.asyncio
@@ -2076,7 +2166,7 @@ def test_strategy_schema_enum_injected(tmp_path: Path) -> None:
     """augment_config_schema 的 strategy enum 含空串 (内置默认) 与声明 ORGANIZE_STRATEGY 的插件 id."""
     write_plugin(tmp_path, "acme.strategy", body=organize_strategy_plugin_source("acme.strategy"))
     manager = PluginManager.discover(tmp_path)
-    schema = manager.augment_config_schema(HotSettings.model_json_schema())
+    schema = manager.augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     defs = schema.get("$defs")
     assert isinstance(defs, dict)
     organize = defs.get("OrganizeCommonConfig")
@@ -2087,7 +2177,7 @@ def test_strategy_schema_enum_injected(tmp_path: Path) -> None:
     assert isinstance(field, dict)
     assert field.get("enum") == ["", "acme.strategy"]
 
-    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema())
+    empty = PluginManager({}, []).augment_config_schema(HotSettings.model_json_schema(), hot=HotSettings())
     empty_defs = empty.get("$defs")
     assert isinstance(empty_defs, dict)
     empty_organize = empty_defs.get("OrganizeCommonConfig")
@@ -2097,3 +2187,15 @@ def test_strategy_schema_enum_injected(tmp_path: Path) -> None:
     empty_field = empty_properties.get("strategy")
     assert isinstance(empty_field, dict)
     assert empty_field.get("enum") == [""]
+
+
+def test_strategy_schema_enum_filters_disabled(tmp_path: Path) -> None:
+    """strategy enum 只含空串 (内置默认) 与已启用插件的贡献 (设计 §4.7)."""
+    write_plugin(tmp_path, "acme.strategy", body=organize_strategy_plugin_source("acme.strategy"))
+    write_plugin(tmp_path, "acme.strategy2", body=organize_strategy_plugin_source("acme.strategy2"))
+    manager = PluginManager.discover(tmp_path)
+    schema = manager.augment_config_schema(
+        HotSettings.model_json_schema(),
+        hot=HotSettings.model_validate({"plugins": {"acme.strategy2": {"config": {}, "enabled": False}}}),
+    )
+    assert schema_enum(schema, "OrganizeCommonConfig", "properties", "strategy") == ["", "acme.strategy"]

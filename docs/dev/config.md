@@ -102,13 +102,13 @@ payload 键缺失 = 继承, 键存在 = 覆盖; 禁止 JSON null, 可空字段�
 
 演员刮削与影片 `scraping` 分 section: 影片管线不读演员站列表, 演员任务也不读 `field_priority` / `field_blacklist`. 契约 (实现见 `ActorScrapeHandler` / `aggregate.actor`):
 
-- **`profile_sites`** / **`image_sites`**: 资料来源与头像来源的顺序 (单源字段填空优先级, 头像优先于资料来源附图). 默认与静态 schema 枚举都是内置注册表里声明了对应能力的插入序, `augment_config_schema` 再把已发现的演员插件 id 按字典序追加进枚举, 不在配置层手写站点名单.
+- **`profile_sites`** / **`image_sites`**: 资料来源与头像来源的顺序 (单源字段填空优先级, 头像优先于资料来源附图). 默认与静态 schema 枚举都是内置注册表里声明了对应能力的插入序, `augment_config_schema` 再把已启用的演员插件 id 按字典序追加进枚举, 不在配置层手写站点名单.
 - **`download_images`**: 是否经 ResourceStore 缓存头像 (URL 仍为远端 locator).
 - **`auto_scrape`**: 影片刮削成功后自动链式入队该片演员的 `ACTOR_SCRAPE` 任务; 见 [task-system.md](task-system.md).
 - **`auto_push`**: 演员刮削成功后链式入队该演员的 `ACTOR_PUSH`; `media_server` 未配置时静默跳过, 推送失败不回溯父任务.
 - **`gfriends_repo`**: gFriends 仓库 URL, Filetree 缓存在 `data_dir`.
 
-跨角色站点写入会被 section validator 拒绝. 发请求前仍按 `Actor.gender` 与站点性别覆盖再过滤 (见 [crawlers.md](crawlers.md)).
+跨角色站点的内置站名仍被 section validator 拒绝; 插件 id 在解析期只做格式校验 (合法 namespaced id), 存在性 / 能力 / 启用性在显式写入期由 `validate_hot_settings` 的 strict 引用校验拒绝, 生命周期路径仅记录 warning (分层契约见 [plugins.md](plugins.md)). 发请求前仍按 `Actor.gender` 与站点性别覆盖再过滤 (见 [crawlers.md](crawlers.md)).
 
 ## `semantic` (Hot)
 
@@ -126,4 +126,4 @@ Face 裁剪的检测与裁剪必须读同一份源: 两者之间源被换新时,
 
 ## `watermark` (Hot)
 
-只在 ORGANIZE 落盘时按 `targets` 叠印 (thumb / poster 沿本轮写出判定, fanart 为剧照逐张, 分派契约见 [task-system.md](task-system.md)), 不修改 Resource; 片库 CSS overlay 不读 `enabled`. 支持库级覆盖: 任务入口经 `resolve_effective_config` 合成后随 `EffectiveOrganizeConfig` 下传 `src/amane/handlers/file.py::_place_library_images`, 未注入时回全局; 预览端点按同一合成口径试算, 契约见 [api.md](api.md). quality 择优 (`thumb_download_strategy`, 见上文 `metadata` 节) 只挑选图片候选, 与叠印互不影响. 角标高度 = 图高 × `scale` (不按宽、不按 PNG 原图像素); `kinds` / `corners` 是 `x-frozen-keys` 五类映射 — `kinds` 为逐类开关, false 的相位不取章; `corners` 值取四角或 `auto`: 显式角位钉死, `auto` 在 stack 下解析为左上, clockwise 下按相位序自 `start` 起顺时针轮转 (显式角位同时占据其角位, 同角多枚仍向内叠). `offset_x` / `offset_y` 在自动 pad 落点上向内叠加; `gap` 缺省自动推导 `max(4, target_h // 10)`, 显式值对两种布局同义. PNG 覆盖查找链见 `src/amane/media/watermarks/__init__.py::load_stamp`: `custom_folder` 非 None 时完全替代 (仅该目录与内置包); 否则 `style` ≠ default 走 `{data_dir}/watermarks/{style}/`, default 走旧位置 `{data_dir}/watermarks/{stem}.png`, style ≠ default 不回退旧位置.
+只在 ORGANIZE 落盘时按 `targets` 叠印 (thumb / poster 沿本轮写出判定, fanart 为剧照逐张, 分派契约见 [task-system.md](task-system.md)), 不修改 Resource; 片库 CSS overlay 不读 `enabled`. 支持库级覆盖: 任务入口经 `resolve_effective_config` 合成后随 `EffectiveOrganizeConfig` 下传 `src/amane/handlers/file.py::_place_library_images`, 未注入时回全局; 预览端点按同一合成口径试算, 契约见 [api.md](api.md). quality 择优 (`thumb_download_strategy`, 见上文 `metadata` 节) 只挑选图片候选, 与叠印互不影响. 角标高度 = 图高 × `scale` (不按宽、不按 PNG 原图像素); `kinds` / `corners` 是 `x-frozen-keys` 五类映射 — `kinds` 为逐类开关, false 的相位不取章; `corners` 值取四角或 `auto`: 显式角位钉死, `auto` 在 stack 下解析为左上, clockwise 下按相位序自 `start` 起顺时针轮转 (显式角位同时占据其角位, 同角多枚仍向内叠). `offset_x` / `offset_y` 在自动 pad 落点上向内叠加; `gap` 缺省自动推导 `max(4, target_h // 10)`, 显式值对两种布局同义. PNG 覆盖查找链见 `src/amane/media/watermarks/__init__.py::load_stamp`: `custom_folder` 非 None 时完全替代 (仅该目录与内置包); 否则 `style` ≠ default 走 `{data_dir}/watermarks/{style}/`, default 走旧位置 `{data_dir}/watermarks/{stem}.png`, style ≠ default 不回退旧位置; 未命中时查询插件样式 (样式名按发现期声明的 `style_names` 命中, `default` 是内置保留名不可能命中插件), 最后回退内置包.
