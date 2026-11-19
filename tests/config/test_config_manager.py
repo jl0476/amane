@@ -1021,3 +1021,59 @@ class TestSiteCooldown:
     @pytest.mark.parametrize("value", [0, 0.5, 3600])
     def test_accepts_range_including_bounds(self, value: float):
         assert SiteConfig.model_validate({"cooldown_seconds": value}).cooldown_seconds == value
+
+
+# ---------------------------------------------------------------------------
+# P5 T1: site_config 键域放宽 (内置 SiteName 补全语义维持 + 合法 namespaced 插件 id 键直通)
+# ---------------------------------------------------------------------------
+
+
+def test_site_config_accepts_plugin_id() -> None:
+    """合法 namespaced 插件 id 键 → 校验通过, 值按 SiteConfig 解析 (格式校验口径)."""
+    cfg = ScrapingConfig.model_validate(
+        {"site_config": {"acme.carib": {"proxy": "socks5://127.0.0.1:1080", "cookie": {"token": "t"}}}}
+    )
+    site = cfg.site_config.get("acme.carib")
+    assert site is not None
+    assert site.proxy == "socks5://127.0.0.1:1080"
+    assert site.cookie == {"token": "t"}
+
+
+def test_site_config_plugin_id_survives_completer() -> None:
+    """补全校验器: 合法插件 id 键保留, 内置 SiteName 键维持补全, 其余未知键仍丢弃."""
+    cfg = ScrapingConfig.model_validate(
+        {
+            "site_config": {
+                "javdb": {"use_proxy": False},
+                "acme.carib": {"rate_limit": 1.0},
+                "acme.": {"rate_limit": 9.9},
+                "gone": {"rate_limit": 9.9},
+            }
+        }
+    )
+    assert set(cfg.site_config) == {*{str(site) for site in SiteName}, "acme.carib"}
+    assert cfg.site_config[SiteName.JAVDB].use_proxy is False
+    assert cfg.site_config["acme.carib"].rate_limit == 1.0
+
+
+@pytest.mark.parametrize(
+    ("payload", "invalid"),
+    [
+        pytest.param({"proxy": "127.0.0.1:1080"}, True, id="proxy-without-scheme"),
+        pytest.param({"rate_limit": 0.05}, True, id="rate-limit-below-floor"),
+        pytest.param({"cooldown_seconds": -1}, True, id="cooldown-negative"),
+        pytest.param({"use_browser": "sometimes"}, True, id="browser-mode-unknown"),
+        pytest.param({"cookie": "token=1"}, True, id="cookie-not-dict"),
+        pytest.param({"proxy": "   "}, False, id="proxy-blank-normalized"),
+        pytest.param({"cookie": {"token": "t"}}, False, id="cookie-dict-ok"),
+        pytest.param({"cooldown_seconds": 3600}, False, id="cooldown-bound-ok"),
+    ],
+)
+def test_site_config_model_boundaries(payload: dict[str, Any], invalid: bool) -> None:
+    """SiteConfig 参数边界沿用既有校验, 在合法插件 id 键下同样生效."""
+    if invalid:
+        with pytest.raises(ValidationError):
+            ScrapingConfig.model_validate({"site_config": {"acme.carib": payload}})
+        return
+    cfg = ScrapingConfig.model_validate({"site_config": {"acme.carib": payload}})
+    assert cfg.site_config["acme.carib"] == SiteConfig.model_validate(payload)

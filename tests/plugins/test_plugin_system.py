@@ -3,18 +3,20 @@
 import logging
 from pathlib import Path
 from typing import cast
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 from structlog.testing import capture_logs
 
 from amane.aggregate import build_graph, compile_priority
-from amane.config import HotSettings, PluginConfig
+from amane.config import HotSettings, PluginConfig, SiteConfig
 from amane.crawlers.factory import CrawlerFactory
 from amane.crawlers.http import HttpClient
 from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from amane.crawlers.site_roles import ACTOR_IMAGE_SITES, ACTOR_PROFILE_SITES
-from amane.enums import ActorGender, MetadataField
+from amane.crawlers.sites.javdb import JavDBCrawler
+from amane.enums import ActorGender, BrowserBackendName, BrowserMode, MetadataField
 from amane.parsing import ContentType
 from amane.plugin import (
     ActorMetadata,
@@ -149,6 +151,10 @@ class FakePlugin(FilmSourcePlugin):
 
 class _FakeHttp:
     web_client = object()
+
+    def for_source(self, source: str, config: SiteConfig | None) -> _FakeHttp:
+        """镜像 ``HttpClient.for_source`` 契约 (无配置返回原对象): 工厂构建插件 context 时调用."""
+        return self
 
 
 def plugin_manager() -> PluginManager:
@@ -2335,3 +2341,278 @@ class Plugin(WatermarkStyleExtension):
     failure = next(f for f in manager.failures if f.name == "zz.mid")
     assert "template placeholder" in failure.error
     assert not [f for f in manager.failures if f.name == "zzzz.end"]
+
+
+# ---------------------------------------------------------------------------
+# P5 任务 1: 插件源 per-source 网络策略三腿接线
+# (browser = for_source 派生视图 / cookie = PluginContext.site_config 逐请求 / proxy = host 键控)
+# ---------------------------------------------------------------------------
+
+
+class ContextRecordingPlugin(FilmSourcePlugin):
+    """记录 build 收到的 PluginContext, 供接线断言读取."""
+
+    def __init__(self) -> None:
+        self.context: PluginContext | None = None
+
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id="acme.fake",
+            name="Recording plugin",
+            version="0.1.0",
+            capabilities=frozenset({SourceCapability.FILM_METADATA}),
+            content_types=frozenset({"censored"}),
+            urls=("https://plugin.example.test",),
+        )
+
+    def build(self, context: PluginContext, config: BaseModel) -> FilmSourceProvider:
+        self.context = context
+        return FakeProvider()
+
+
+def site_config_hot(payload: dict[str, object]) -> HotSettings:
+    return HotSettings.model_validate({"scraping": {"site_config": payload}})
+
+
+def browser_http() -> tuple[HttpClient, AsyncMock, AsyncMock]:
+    """根 HttpClient + mock web/browser; resolve 固定返回 CAMOUFOX (浏览器可用), 双路径都返回正常页."""
+    web = AsyncMock()
+    browser = AsyncMock()
+    browser.resolve = MagicMock(return_value=BrowserBackendName.CAMOUFOX)
+    browser.get_page.return_value = ("<html><body>ok</body></html>", None)
+    web.get_text.return_value = "<html><body>ok</body></html>"
+    return HttpClient(web=web, browser=browser), web, browser
+
+
+def test_site_config_unknown_id_strict_422() -> None:
+    """strict 写入路径: site_config 引用未注册/已禁用插件 id → ValueError (422 口径); 启用后通过."""
+    manager = plugin_manager()
+    gone = site_config_hot({"acme.gone": {}})
+    with pytest.raises(ValueError, match=r"acme\.gone") as excinfo:
+        manager.validate_hot_settings(gone, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    disabled = HotSettings.model_validate(
+        {
+            "scraping": {"site_config": {"acme.fake": {}}},
+            "plugins": {"acme.fake": {"config": {}, "enabled": False}},
+        }
+    )
+    with pytest.raises(ValueError, match=r"acme\.fake") as excinfo:
+        manager.validate_hot_settings(disabled, require_available=False, strict_reference_checks=True)
+    assert not isinstance(excinfo.value, ValidationError)
+
+    enabled = HotSettings.model_validate(
+        {
+            "scraping": {"site_config": {"acme.fake": {}}},
+            "plugins": {"acme.fake": {"config": {}, "enabled": True}},
+        }
+    )
+    manager.validate_hot_settings(enabled, require_available=False, strict_reference_checks=True)
+
+
+def test_site_config_missing_tolerated(caplog: pytest.LogCaptureFixture) -> None:
+    """生命周期路径 (bootstrap/卸载): site_config 引用未注册/已禁用插件 id → warning 容忍, 不阻断."""
+    manager = plugin_manager()
+    gone = site_config_hot({"acme.gone": {}})
+    disabled = HotSettings.model_validate(
+        {
+            "scraping": {"site_config": {"acme.fake": {}}},
+            "plugins": {"acme.fake": {"config": {}, "enabled": False}},
+        }
+    )
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(gone, require_available=False)
+        manager.validate_hot_settings(disabled, require_available=False)
+    assert "acme.gone" in caplog.text
+    assert "disabled" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plugin_client_derived_for_source(tmp_path: Path) -> None:
+    """browser 腿: site_config 在位 → 插件 context.http_client 为 for_source 派生视图
+    (use_browser/browser_backend 覆盖生效)."""
+    root, web, browser = browser_http()
+    plugin = ContextRecordingPlugin()
+    factory = CrawlerFactory(
+        root,
+        site_configs={
+            "acme.fake": SiteConfig(
+                use_browser=BrowserMode.ALWAYS,
+                browser_backend=BrowserBackendName.CAMOUFOX,
+            )
+        },
+        data_dir=tmp_path,
+        plugin_manager=PluginManager({"acme.fake": plugin}, []),
+    )
+    crawler = await factory.get("acme.fake")
+    assert crawler is not None
+    context = plugin.context
+    assert context is not None
+    assert context.http_client is not root
+
+    text = await context.http_client.get_html("https://plugin.example.test/page")
+    assert text == "<html><body>ok</body></html>"
+    web.get_text.assert_not_awaited()  # use_browser=always → 直连路径不触发
+    call = browser.get_page.await_args
+    assert call.kwargs["scope"] == "acme.fake"
+    assert call.kwargs["backend"] is BrowserBackendName.CAMOUFOX
+
+
+@pytest.mark.asyncio
+async def test_plugin_context_exposes_site_config(tmp_path: Path) -> None:
+    """cookie 腿: PluginContext.site_config 送达该插件 id 的 SiteConfig (插件读取后逐请求显式传参)."""
+    site_config = SiteConfig(base_url="https://configured.example.test", cookie={"token": "abc"})
+    plugin = ContextRecordingPlugin()
+    factory = CrawlerFactory(
+        HttpClient(web=AsyncMock()),
+        site_configs={"acme.fake": site_config},
+        data_dir=tmp_path,
+        plugin_manager=PluginManager({"acme.fake": plugin}, []),
+    )
+    crawler = await factory.get("acme.fake")
+    assert crawler is not None
+    context = plugin.context
+    assert context is not None
+    delivered = context.site_config
+    assert delivered is site_config
+    assert delivered is not None
+    assert delivered.cookie == {"token": "abc"}
+
+
+@pytest.mark.asyncio
+async def test_plugin_without_site_config_baseline(tmp_path: Path) -> None:
+    """无站点配置 → 行为与基线一致: context.http_client 为根客户端, site_config 为 None."""
+    root = HttpClient(web=AsyncMock())
+    plugin = ContextRecordingPlugin()
+    factory = CrawlerFactory(
+        root,
+        data_dir=tmp_path,
+        plugin_manager=PluginManager({"acme.fake": plugin}, []),
+    )
+    crawler = await factory.get("acme.fake")
+    assert crawler is not None
+    context = plugin.context
+    assert context is not None
+    assert context.http_client is root
+    assert context.site_config is None
+
+
+@pytest.mark.asyncio
+async def test_builtin_for_source_unchanged() -> None:
+    """内置站 for_source 语义零改动: 站点配置在位 → 内置爬虫拿派生视图, use_browser 覆盖照常生效."""
+    root, web, browser = browser_http()
+    factory = CrawlerFactory(root, site_configs={"javdb": SiteConfig(use_browser=BrowserMode.ALWAYS)})
+    crawler = await factory.get("javdb")
+    assert isinstance(crawler, JavDBCrawler)
+    assert crawler.client is not root
+
+    await crawler.client.get_html("https://javdb.co/search?q=TEST-001")
+    web.get_text.assert_not_awaited()
+    assert browser.get_page.await_args.kwargs["scope"] == "javdb"
+
+
+def network_probe_plugin_source(plugin_id: str) -> str:
+    """生成探针站点插件: fetch 回传自身 site_config.base_url 并经 context 客户端取 HTML (coexist 断言用)."""
+    return f"""
+from pydantic import BaseModel, ConfigDict
+
+from amane.plugin import (
+    FilmSourcePlugin,
+    FilmSourceProvider,
+    MediaMetadata,
+    PluginContext,
+    SearchQuery,
+    SourceCapability,
+    SourceDescriptor,
+)
+
+
+class _Config(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Provider(FilmSourceProvider):
+    def __init__(self, context: PluginContext) -> None:
+        self._context = context
+
+    async def fetch(self, query: SearchQuery, options=None) -> MediaMetadata:
+        site = self._context.site_config
+        title = site.base_url if site is not None else "baseline"
+        await self._context.http_client.get_html("https://plugin.example.test/page")
+        return MediaMetadata(number=query.number, title=title)
+
+
+class Plugin(FilmSourcePlugin):
+    config_model = _Config
+
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id={plugin_id!r},
+            name="Probe plugin",
+            version="0.1.0",
+            capabilities=frozenset({{SourceCapability.FILM_METADATA}}),
+            content_types=frozenset({{"censored"}}),
+            urls=("https://plugin.example.test",),
+        )
+
+    def build(self, context: PluginContext, config: BaseModel) -> FilmSourceProvider:
+        return _Provider(context)
+"""
+
+
+@pytest.mark.asyncio
+async def test_multiple_site_plugins_coexist(tmp_path: Path) -> None:
+    """两个站点插件同时装载互不干扰: 各自拿到自己的 site_config 与派生客户端, 网络策略不串线."""
+    root, web, browser = browser_http()
+    write_plugin(tmp_path, "acme.one", body=network_probe_plugin_source("acme.one"))
+    write_plugin(tmp_path, "acme.two", body=network_probe_plugin_source("acme.two"))
+    manager = PluginManager.discover(tmp_path)
+    assert not manager.failures
+    factory = CrawlerFactory(
+        root,
+        site_configs={
+            "acme.one": SiteConfig(base_url="https://one.example.test", use_browser=BrowserMode.ALWAYS),
+            "acme.two": SiteConfig(base_url="https://two.example.test"),
+        },
+        data_dir=tmp_path,
+        plugin_manager=manager,
+    )
+    one = await factory.get("acme.one")
+    two = await factory.get("acme.two")
+    assert one is not None and two is not None and one is not two
+
+    result_one = await one.fetch(SearchQuery("TEST-001"))
+    result_two = await two.fetch(SearchQuery("TEST-001"))
+    assert result_one is not None and result_two is not None
+    assert result_one.title == "https://one.example.test"
+    assert result_two.title == "https://two.example.test"
+    # browser 腿互不串线: always 的插件走浏览器 (scope 为其插件 id), 默认 auto 的插件走直连.
+    assert browser.get_page.await_count == 1
+    assert browser.get_page.await_args.kwargs["scope"] == "acme.one"
+    assert web.get_text.await_count == 1
+
+
+def test_poster_route_with_plugin_id_e2e(tmp_path: Path) -> None:
+    """content_routes 引用站点插件 id → 显式写入校验通过, site_config 键随行, 聚合图含该节点 (P4 先例延续)."""
+    write_plugin(tmp_path, "acme.carib", body=plugin_source("acme.carib"))
+    manager = PluginManager.discover(tmp_path)
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {
+                "content_routes": {"censored": ["javdb", "acme.carib"]},
+                "site_config": {"acme.carib": {"base_url": "https://acme.example.test"}},
+            }
+        }
+    )
+    # PATCH /config 预览校验口径 (同 P4 poster 先例): require_available=False + strict_reference_checks=True.
+    manager.validate_hot_settings(hot, require_available=False, strict_reference_checks=True)
+    assert hot.scraping.site_config["acme.carib"].base_url == "https://acme.example.test"
+
+    fp = compile_priority(
+        hot.scraping.content_routes[ContentType.CENSORED], hot.scraping.field_priority, hot.scraping.field_blacklist
+    )
+    graph = build_graph(fp, {})
+    assert [node.site for node in graph.field_chains[MetadataField.TITLE]] == ["javdb", "acme.carib"]

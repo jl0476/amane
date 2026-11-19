@@ -44,7 +44,7 @@ from ..library.rules import DEFAULT_SUBTITLE_EXTENSIONS
 from ..net.bsk import resolve_bsk_path
 from ..organize.path_templates import VIDEO_TEMPLATE_DEFAULT
 from ..parsing import ContentType
-from ..plugins.models import PluginConfig
+from ..plugins.models import PluginConfig, is_external_source_id
 from ..sr import SrPreset
 from ..utils.model import kv
 
@@ -443,7 +443,13 @@ class ScrapingConfig(BaseModel):
     @field_validator("site_config", mode="before")
     @classmethod
     def _complete_site_config(cls, v: Any) -> Any:
-        return _complete_frozen_dict(v, {str(site): {} for site in SiteName})
+        """键域 = 内置 SiteName ∪ 合法 namespaced 插件 id: 内置键维持补全语义, 合法插件 id 键保留直通
+        (插件源 per-source 网络策略), 其余未知键丢弃. 插件 id 的存在性/启用性由
+        plugins/manager.py::validate_hot_settings 分层校验."""
+        if not isinstance(v, dict):
+            return v
+        plugin_keys = {_site_value(key): val for key, val in v.items() if is_external_source_id(_site_value(key))}
+        return {**_complete_frozen_dict(v, {str(site): {} for site in SiteName}), **plugin_keys}
 
     @field_validator("field_priority")
     @classmethod

@@ -29,6 +29,7 @@ from ..parsing.file_info import ContentType, FileInfo, Mosaic
 from .models import ExtensionDescriptor, PluginConfig, SourceDescriptor
 
 if TYPE_CHECKING:
+    from ..config import SiteConfig
     from ..crawlers.actor.models import ActorMetadata
     from ..crawlers.http import HttpClient
     from ..crawlers.models import FetchOptions, MediaMetadata, SearchQuery
@@ -321,12 +322,17 @@ class PluginContext:
 
     ``data_dir`` is a per-plugin subdirectory of the process data dir
     (``{data_dir}/plugins/<plugin_id>``). Plugins must not write outside it.
+
+    ``site_config`` 是该插件 id 的站点网络配置 (cookie/proxy/browser 覆盖): cookie 由插件读取后
+    逐请求显式传参; browser 腿由 ``http_client`` (``for_source`` 派生视图) 承载, proxy 腿由共享
+    WebClient 的 host 键控通道承载. 未配置该插件 id 时为 ``None``.
     """
 
     source_id: str
     http_client: HttpClient
     web_client: WebClient
     data_dir: Path
+    site_config: SiteConfig | None = None
 
 
 class _ConfiguredPlugin(ABC):  # noqa: B024 — 抽象面在子类 (build_*), 本类只提供具体默认

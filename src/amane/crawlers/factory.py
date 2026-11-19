@@ -207,15 +207,20 @@ class CrawlerFactory:
             return None
         if self._data_dir is None:
             raise RuntimeError("data_dir is required for source plugins")
+        site_config = self._site_configs.get(name)
         plugin_dir = self._data_dir / "plugins" / name
         plugin_dir.mkdir(parents=True, exist_ok=True)
         provider = manager.build_plugin_provider(
             name,
             context=PluginContext(
                 source_id=name,
-                http_client=self._http,
+                # browser 腿: for_source 派生视图承载 use_browser/browser_backend 覆盖; proxy 腿由
+                # 共享 WebClient 的 host 键控表按 site_config 自动承载 (无站点配置回退根客户端, 基线行为).
+                http_client=self._http.for_source(name, site_config),
                 web_client=self._http.web_client,
                 data_dir=plugin_dir,
+                # cookie 腿: 配置送达通道, 由插件读取后逐请求显式传参; 未配置为 None (基线行为).
+                site_config=site_config,
             ),
             config=config,
         )

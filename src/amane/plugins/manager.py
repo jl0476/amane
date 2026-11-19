@@ -379,13 +379,14 @@ class PluginManager:
 
         Disabled plugins may remain in routes; Factory skips them at scrape time.
         Missing namespaced third-party IDs are warnings when ``require_available`` is false.
-        ``strict_reference_checks`` 只约束新增引用 (face_detector 等): 用户显式写入路径传 True
-        (引用不存在或已禁用 → ValueError → 422); 生命周期路径缺省 False (warning 容忍);
-        运行期失效按各扩展点降级契约回退.
+        ``strict_reference_checks`` 只约束新增引用 (face_detector / site_config 插件 id 键 等):
+        用户显式写入路径传 True (引用不存在或已禁用 → ValueError → 422); 生命周期路径缺省 False
+        (warning 容忍); 运行期失效按各扩展点降级契约回退.
         """
         self._validate_face_detector_reference(hot, strict=strict_reference_checks)
         self._validate_actor_site_references(hot, strict=strict_reference_checks)
         self._validate_strategy_reference(hot, strict=strict_reference_checks)
+        self._validate_site_config_references(hot, strict=strict_reference_checks)
         known = {descriptor.id: descriptor for descriptor in self.descriptors()}
         for content_type, route in hot.scraping.content_routes.items():
             field = f"scraping.content_routes.{content_type}"
@@ -508,6 +509,26 @@ class PluginManager:
             if strict:
                 raise ValueError(f"organize.strategy references disabled organize strategy plugin {strategy_id!r}")
             logger.warning("organize strategy %s disabled in configuration", strategy_id)
+
+    def _validate_site_config_references(self, hot: HotSettings, *, strict: bool) -> None:
+        """site_config 插件 id 键的存在性/启用性校验 (P5 设计 §3.2): 只看 namespaced 插件 id, 内置 SiteName 键恒合法.
+
+        插件未注册 / 已禁用: strict (用户显式写入) → ValueError (422 口径); 生命周期路径 →
+        warning 容忍 (卸载后残留的站点配置不阻断写入). 运行期缺配置由工厂回退根客户端与
+        ``site_config=None``, 与无站点配置的插件一致.
+        """
+        for plugin_id in hot.scraping.site_config:
+            if not is_external_source_id(plugin_id):
+                continue  # 内置 SiteName 键 (补全校验器已收敛键域)
+            if plugin_id not in self._plugins:
+                if strict:
+                    raise ValueError(f"scraping.site_config references unavailable source plugin {plugin_id!r}")
+                logger.warning("site config %s unavailable in configuration", plugin_id)
+                continue
+            if not hot.plugins.get(plugin_id, PluginConfig()).enabled:
+                if strict:
+                    raise ValueError(f"scraping.site_config references disabled source plugin {plugin_id!r}")
+                logger.warning("site config %s disabled in configuration", plugin_id)
 
     @staticmethod
     def _is_poster_only(descriptor: SourceDescriptor) -> bool:
