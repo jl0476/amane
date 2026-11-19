@@ -76,6 +76,15 @@ class CaribConfig(BaseModel):
     studio: str | None = Field(default=None, min_length=1)
     """片商覆写值: 设置后取代站内频道名 (站内频道名是站点自定的, 与通用片商名未必一致)."""
 
+    channels: tuple[str, ...] = Field(
+        default=("10musume", "muramura", "pacopacomama"),
+        min_length=1,
+    )
+    """兄弟频道名 (列表页路径段). 主站检索覆盖不到兄弟频道条目, 检索会逐个翻它们的列表页."""
+
+    channel_list_pages: int = Field(default=3, ge=1, le=20)
+    """每个兄弟频道翻多少页列表页. 频道条目按发布日期倒序, 近期条目在第一页."""
+
 
 class CaribProvider(FilmSourceProvider):
     """Carib 来源的检索与详情解析."""
@@ -101,13 +110,38 @@ class CaribProvider(FilmSourceProvider):
         return await self._scrape(url, site_id)
 
     async def _search(self, site_id: str) -> str | None:
-        """按检索词逐个检索; 结果条目的影片 ID 与入参同一部才算命中."""
+        """按检索词逐个检索; 结果条目的影片 ID 与入参同一部才算命中.
+
+        主站检索覆盖不到兄弟频道条目 —— 实测 ``/search/?q=<兄弟频道 ID>`` 返回的
+        全是主频道结果, 兄弟频道条目只在各频道的列表页里. 因此主站检索未命中时
+        改走兄弟频道列表页.
+        """
         for term in self._search_terms(site_id):
             html = await self._get(self._search_url(term))
             for href, entry_id in self._entries(html)[: self._config.result_limit]:
                 if entry_id == site_id:
                     return href
+        return await self._search_channel_lists(site_id)
+
+    async def _search_channel_lists(self, site_id: str) -> str | None:
+        """兄弟频道列表页检索.
+
+        兄弟频道（天然むすめ / ムラムラ / パコパコママ 等）在主域名下有各自的列表页
+        ``/listpages/<频道>/all<N>.htm``; 条目地址与主频道同形态
+        （``/moviepages/<ID>/index.html``）.
+        """
+        for channel in self._config.channels:
+            for page in range(1, self._config.channel_list_pages + 1):
+                html = await self._get(self._channel_list_url(channel, page))
+                if html is None:
+                    break
+                for href, entry_id in self._entries(html):
+                    if entry_id == site_id:
+                        return href
         return None
+
+    def _channel_list_url(self, channel: str, page: int) -> str:
+        return f"{self._base_url}/listpages/{quote(channel)}/all{page}.htm"
 
     def _search_terms(self, site_id: str) -> tuple[str, ...]:
         """检索词: 站内写法在前, 入参原样随后.

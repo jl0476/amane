@@ -682,23 +682,27 @@ def test_carib_sibling_channel_release_parsed() -> None:
 
 @pytest.mark.asyncio
 async def test_carib_sibling_channel_release_value() -> None:
-    """兄弟频道端到端: 发行日取到规格表的「配信日」行, 时长取到 ISO 8601 属性."""
+    """兄弟频道端到端: 主站检索未命中 → 走兄弟频道列表页 → 详情页取到发行日与时长.
+
+    实连证据 (2026-11-19): 主站 ``/search/?q=101526_01`` 返回的全是主频道结果,
+    兄弟频道条目只在 ``/listpages/10musume/all1.htm`` 这类列表页里.
+    """
     web = FixtureWeb(
         {
-            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "sibling-search.html"),
-            "caribbeancom.com/moviepages/071426_01/": fixture(CARIB_ID, "sibling-detail.html"),
+            "caribbeancom.com/listpages/": fixture(CARIB_ID, "sibling-list.html"),
+            "caribbeancom.com/moviepages/101526_01/": fixture(CARIB_ID, "sibling-detail-101526.html"),
         }
     )
     provider = build_provider(CARIB_ID, web)
 
-    result = await provider.fetch(SearchQuery("071426_01"))
+    result = await provider.fetch(SearchQuery("101526_01"))
 
     assert result is not None
-    assert result.number == "071426_01"
-    # 站点给的是 ``2026/07/14``, 宿主按落库口径归一成 ``2026-07-14``.
-    assert result.release == "2026-07-14"
-    # ISO 8601 时长属性 ``T01H00M19S`` → 60 分钟 (秒不进位).
-    assert result.runtime == 60
+    assert result.number == "101526_01"
+    # 站点给的是 ``2026/10/15``, 宿主按落库口径归一成 ``2026-10-15``.
+    assert result.release == "2026-10-15"
+    # ISO 8601 时长属性 ``T00H59M54S`` → 59 分钟 (秒不进位).
+    assert result.runtime == 59
 
 
 def test_carib_iso_duration_regex_accepts_site_form() -> None:
@@ -719,17 +723,17 @@ async def test_carib_runtime_uses_iso_duration_attribute() -> None:
     """时长优先取 ``itemprop=duration`` 的 ISO 8601 属性, 换算成分钟 (秒不进位)."""
     web = FixtureWeb(
         {
-            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "sibling-search.html"),
-            "caribbeancom.com/moviepages/071426_01/": fixture(CARIB_ID, "sibling-detail.html"),
+            "caribbeancom.com/listpages/": fixture(CARIB_ID, "sibling-list.html"),
+            "caribbeancom.com/moviepages/101526_01/": fixture(CARIB_ID, "sibling-detail-101526.html"),
         }
     )
     provider = build_provider(CARIB_ID, web)
 
-    result = await provider.fetch(SearchQuery("071426_01"))
+    result = await provider.fetch(SearchQuery("101526_01"))
 
     assert result is not None
-    # 01:00:19 → 60 分钟 (秒不进位).
-    assert result.runtime == 60
+    # T00H59M54S → 59 分钟 (秒不进位).
+    assert result.runtime == 59
 
 
 def test_carib_poster_per_channel() -> None:
