@@ -25,6 +25,12 @@
 
 内置影片来源与插件来源 (影片 / 演员 / 海报) 进入同一个 `CrawlerFactory`、HTTP 客户端、Host 限速器、聚合器和任务记录管线. 仅声明播放能力的插件不进入 `CrawlerFactory`, 也不允许写入 `content_routes` / `field_priority` / `field_blacklist`; 类型路由校验只检查路由里出现的 ID 是否具备影片元数据能力, 配置里只有 `plugins.<id>` 不触发该检查.
 
+## 站点源插件分发
+
+站点来源插件 (国产链、无码链、聚合站一类的刮削站点) 的源码入库在 `plugins-dist/<namespace.local>/`, 与宿主代码分开: 宿主只扫描 `{cold.data_dir}/plugins/sources/`, 因此 `plugins-dist/` 里的目录**不会**被自动发现, 部署走既有安装 API (`POST /api/plugins`). 目录内含 `plugin.py` 与录制页面脱敏后的 `fixtures/`; 夹具只供仓库内的解析测试, 运行时不读取.
+
+`plugins-dist/` 里的插件共用同一套契约 (只从 `amane.plugin` 导入、声明 `content_types` 与 `urls`、站点地址走 `scraping.site_config.<插件 id>`), 与内置来源无差别. 未实现的站点与放弃原因记在 `plugins-dist/ABANDONED.md`.
+
 ## 进程内重建
 
 安装 / 卸载 / 重新扫描 / 启用 / 禁用都不重启进程: 它们共用一把 rebuild 锁, 先处理源码树, 再 `AppRuntime._rebuild()` 构建新网络栈、Factory 和 Worker 并退役旧 Worker — 已认领任务不取消, 用旧插件对象跑到终态, 新任务使用新目录. 安装把一份 zip 解到 `plugins/sources/<id>/` (根目录或单一顶层文件夹里必须有 `plugin.py`), 同 ID 已存在则整棵替换. 安装在提交前对 staging 副本执行与发现期相同的校验 (`plugins/packaging.py::load_plugin`), 插件代码抛出的任何异常都报 422 且不触碰已装版本; 发现期独有的只有目录名与重复 ID 检查, 不允许在两处分别增删校验; 把文件夹直接放到该路径后点「重新扫描」效果相同. zip 拒绝路径穿越和过大载荷. 重建会清理已加载的插件模块, 以便下一轮 `discover()` 执行到新代码; `amane` 本体不会被卸模块, 进程内解释器也无法阻止插件 `import amane.db`. 配置里的第三方来源路由和 `plugins` 段在卸载后可以残留 — 刮削时跳过, 不阻断写入 (见 [config.md](config.md)).
