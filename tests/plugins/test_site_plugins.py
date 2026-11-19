@@ -1271,7 +1271,7 @@ async def test_missav_install_chain(tmp_path: Path) -> None:
     assert manager.has_film_plugin(MISSAV_ID)
     descriptor = manager.descriptor(MISSAV_ID)
     assert descriptor is not None
-    assert descriptor.content_types == frozenset({"censored", "uncensored", "amateur", "fc2"})
+    assert descriptor.content_types == frozenset({"censored", "uncensored", "amateur", "fc2", "chinese"})
 
     factory = CrawlerFactory(
         HttpClient(web=AsyncMock()),
@@ -1384,3 +1384,9 @@ async def test_missav_real_500_raises() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_missav_content_types_declared() -> None:
+    """descriptor 声明站点实际承载的内容类型 —— 含中文系 (站内麻豆傳媒 栏目)."""
+    descriptor = load_plugin(MISSAV_ID).descriptor()
+    assert descriptor.content_types == frozenset({"censored", "uncensored", "amateur", "fc2", "chinese"})

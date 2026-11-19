@@ -9,13 +9,15 @@
 | 字段 | 值 |
 |------|-----|
 | `capabilities` | `{film_metadata}` |
-| `content_types` | `{censored, uncensored, amateur, fc2}` |
+| `content_types` | `{censored, uncensored, amateur, fc2, chinese}` |
 | `urls` | `https://missav.fans`、`https://missav.media`（同源镜像） |
 | `traits` | `{multi_language}` |
 
 站点地址可由 `scraping.site_config["missav.miss_av"].base_url` 覆写；cookie 走同一份 `site_config`，由插件逐请求显式传给 `http_client.get_html`。
 
-`content_types` 的依据是站内栏目：首页导航同时有 `FC2`（`jav_fc2` 链）、`Caribbeancom` / `10musume` / `pacopacomama` / `Gachinco` / `XXX-AV`（无码与素人链）、`中文字幕` / `麻豆傳媒`（中文系），以及常规有码番号（`jav_censored` 链）。
+`content_types` 的依据是站内栏目：首页导航同时有 `FC2`（`jav_fc2` 链）、`Caribbeancom` / `10musume` / `pacopacomama` / `Gachinco` / `XXX-AV`（无码与素人链）、`麻豆傳媒`（中文系，条目番号是 `cus-` 前缀的中文系番号），以及常规有码番号（`jav_censored` 链）。
+
+`chinese` 的依据不止于栏目名：宿主按**番号形态**判定内容类型（`src/amane/parsing/file_info.py::_identify` 里 `MD` 前缀番号归 `ContentType.CHINESE`），`麻豆傳媒` 栏目的条目正是这一类。而 `content_types` 在宿主里是**过滤器**——`scraping.content_routes` 把某个内容类型路由到本源时，未声明该类型会被拒（`src/amane/plugins/manager.py`）。缺声明会让该源无法承接中文系路由。站内另有 `chinese-subtitle`（中文字幕）栏目，那是**有码片配中文字幕**，不是国产片，不单列类型。
 
 ## 语种前缀
 

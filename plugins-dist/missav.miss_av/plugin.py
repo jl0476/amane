@@ -492,7 +492,7 @@ class Plugin(FilmSourcePlugin):
             name="MissAV",
             version="0.1.0",
             capabilities=frozenset({SourceCapability.FILM_METADATA}),
-            content_types=frozenset({"censored", "uncensored", "amateur", "fc2"}),
+            content_types=frozenset({"censored", "uncensored", "amateur", "fc2", "chinese"}),
             urls=("https://missav.fans", "https://missav.media"),
             traits=frozenset({SourceTrait.MULTI_LANGUAGE}),
         )
