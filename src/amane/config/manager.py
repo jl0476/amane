@@ -310,6 +310,12 @@ class SiteConfig(BaseModel):
     browser_backend: BrowserBackendName | None = Field(default=None, json_schema_extra={"x-hidden": True})
     """覆盖 ``network.browser.backend``; 仅在改用浏览器后生效, ``off`` 表示该来源禁用浏览器."""
     cookie: dict[str, str] = {}
+    user_agent: str | None = Field(default=None, min_length=1)
+    """该来源的 User-Agent 覆写.
+
+    缺省用请求栈的浏览器指纹 UA; 部分站点按 UA 判别 (对 macOS UA 返回空壳页), 这类站点
+    需要在此给出可用的 UA.
+    """
 
     @field_validator("proxy")
     @classmethod

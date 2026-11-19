@@ -22,6 +22,7 @@ from amane.net.http import (
     _FingerprintPicker,
     _with_same_origin_referer,
     site_proxy_overrides,
+    site_user_agent_overrides,
 )
 
 if TYPE_CHECKING:
@@ -351,6 +352,7 @@ class TestImpersonateRotation:
 
 _GLOBAL_PROXY = "http://127.0.0.1:7890"
 _SITE_PROXY = "socks5://127.0.0.1:1080"
+_SITE_UA = "SiteUA/1.0"
 
 
 class TestSiteProxyOverrides:
@@ -384,6 +386,77 @@ class TestSiteProxyOverrides:
             {"a": ["https://shared.example"], "b": ["https://shared.example"]},
         )
         assert overrides == {"shared.example": "http://127.0.0.1:2222"}
+
+
+class TestSiteUserAgentOverrides:
+    """站点级 User-Agent 按 host 汇总, host 集合与代理覆写同一口径."""
+
+    @pytest.mark.parametrize(
+        ("config", "site_urls", "expected"),
+        [
+            # 配置了 UA: 该站点的每个 host 都映射到它
+            (
+                SiteConfig(user_agent=_SITE_UA, base_url="https://mirror.example"),
+                {"javdb": ["https://javdb.com", "https://javdb365.com"]},
+                {"javdb.com": _SITE_UA, "javdb365.com": _SITE_UA, "mirror.example": _SITE_UA},
+            ),
+            # 未配置 UA: 该站点不进入结果, 沿用指纹 UA
+            (SiteConfig(), {"javdb": ["https://javdb.com"]}, {}),
+            # 站点没有已知 host: 不产生映射
+            (SiteConfig(user_agent=_SITE_UA), {}, {}),
+        ],
+    )
+    def test_collects_overrides(self, config: SiteConfig, site_urls: dict[str, list[str]], expected: dict):
+        assert site_user_agent_overrides({"javdb": config}, site_urls) == expected
+
+    def test_shared_host_keeps_last_site(self):
+        overrides = site_user_agent_overrides(
+            {"a": SiteConfig(user_agent="UA/a"), "b": SiteConfig(user_agent="UA/b")},
+            {"a": ["https://shared.example"], "b": ["https://shared.example"]},
+        )
+        assert overrides == {"shared.example": "UA/b"}
+
+
+class TestUserAgentResolution:
+    """User-Agent: 站点级覆写按 host 生效, 调用方显式给的请求头优先."""
+
+    @pytest.mark.asyncio
+    async def test_site_override_applies(self, monkeypatch: pytest.MonkeyPatch):
+        client = WebClient(
+            user_agent_overrides={"site.example": _SITE_UA},
+            limiters=RateLimiters(default_rate=100),
+        )
+        session = _StubSession()
+        monkeypatch.setattr(client, "_session", session)
+
+        await client.request("GET", "https://site.example/x")
+
+        assert session.calls[0]["headers"]["User-Agent"] == _SITE_UA
+
+    @pytest.mark.asyncio
+    async def test_explicit_header_wins(self, monkeypatch: pytest.MonkeyPatch):
+        client = WebClient(
+            user_agent_overrides={"site.example": _SITE_UA},
+            limiters=RateLimiters(default_rate=100),
+        )
+        session = _StubSession()
+        monkeypatch.setattr(client, "_session", session)
+
+        await client.request("GET", "https://site.example/x", headers={"User-Agent": "Caller/1.0"})
+
+        assert session.calls[0]["headers"]["User-Agent"] == "Caller/1.0"
+
+    @pytest.mark.asyncio
+    async def test_no_override_keeps_headers_absent(self, monkeypatch: pytest.MonkeyPatch):
+        """没有站点级覆写时不写 User-Agent 头 —— 指纹 UA 由 impersonate 提供."""
+        client = WebClient(limiters=RateLimiters(default_rate=100))
+        session = _StubSession()
+        monkeypatch.setattr(client, "_session", session)
+
+        await client.request("GET", "https://other.example/x")
+
+        headers = session.calls[0]["headers"]
+        assert not headers or not any(key.lower() == "user-agent" for key in headers)
 
 
 class TestProxyResolution:

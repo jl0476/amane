@@ -6,15 +6,21 @@
 
 年龄确认门: 站点根路径与检索页 302 跳到 ``/age_check?redirect=<原路径>``.
 跳转目标页面是 Next.js 应用壳 (正文只有 spinner), 真正的年龄确认由前端脚本完成:
-``age_check`` 页面读到 cookie ``age_check_ok=true`` 才放行, 否则停在确认页.
-因此插件每个请求都带 ``age_check_ok=true`` cookie —— 值是站点的放行标记,
+``age_check`` 页面读到 cookie ``age_check_ok`` 存在且非空即放行 (不校验取值), 否则
+停在确认页. 因此插件每个请求都带 ``age_check_ok=true`` cookie —— 值是站点的放行标记,
 不涉及账号凭据; 用户自带的 cookie 走 ``scraping.site_config``, 与该标记合并.
 
-检索: 站内自由词检索走 ``/search_result/<页>/?q_array[]=<词>``, 检索词匹配的是
-**标题与简介正文**, 不索引 ``product_number`` 字段. 实测: 以 ``product_number``
-原样检索命中 0 条, 以「出现在标题里的品番写法」检索命中 100% —— 差别只在品番是否
-出现在可检索文本里. AV 分类 20000 条里带品番的标题只有 32 条 (0.16%), 因此检索
-路径对大多数条目无效. 命中判定以详情页读回的 ``product_number`` 为准.
+User-Agent 必须覆写: 站内对 macOS UA 一律 302 到 ``/home/`` 空壳页 (正文只有 spinner,
+没有条目数据), 而宿主请求栈的浏览器指纹 UA 全是 macOS. 插件逐请求显式给出非 macOS UA,
+站点配置里的 ``scraping.site_config.<插件 id>.user_agent`` 可覆写.
+
+检索: 站内自由词检索走 ``/search_result/<页>/?q_array[]=<词>``, 检索索引的是
+**标题与简介正文**, 不索引数据块里的 ``product_number`` 字段 —— 同一条目数据块写作
+``evis00489``、标题写作 ``EVIS-489``, 用后者命中 1 条、用前者命中 0 条. 检索**确实按词
+过滤** (``SDMU-321`` 命中 1 条 / ``SDMU`` 2 条 / ``321`` 28 条 / 无此词 0 条), 但能否
+按番号命中取决于该番号是否出现在标题文本里: 标题带番号的条目用标题写法 100% 命中,
+番号只在数据块字段里的条目检索不到 (我方对 AV 分类首屏 285 条全量抽查, 标题与简介里
+出现品番的 0 条). 命中判定以详情页读回的 ``product_number`` 为准, 不依赖检索的准确性.
 
 字段取值: 详情页内嵌一段 GTM 数据 (``gtmSetItemList(item_list_name, 0, {...})``),
 里面是完整条目对象 —— 品番 / 片名 / 简介 / 演员 / 标签 / 导演 / 系列 / 厂商 /
@@ -44,6 +50,7 @@ from amane.plugin import (
     FilmSourceProvider,
     MediaMetadata,
     PluginContext,
+    RequestError,
     SearchQuery,
     SourceCapability,
     SourceDescriptor,
@@ -51,10 +58,15 @@ from amane.plugin import (
     SourceTrait,
 )
 
-#: 年龄确认门的放行 cookie —— 站点前端脚本读到 ``age_check_ok=true`` 才放行.
+#: 年龄确认门的放行 cookie —— 站点前端脚本读到该 cookie 存在且非空即放行.
 _AGE_COOKIE: Final = "age_check_ok"
-#: 放行 cookie 的取值 (站点只看是不是这个字符串).
+#: 放行 cookie 的取值 (站点只看它存在且非空, 不校验取值).
 _AGE_COOKIE_VALUE: Final = "true"
+#: 缺省 User-Agent —— 站内对 macOS UA 一律 302 到空壳页, 宿主指纹 UA 全是 macOS,
+#: 故用 Windows UA 兜底; 部署侧可用 ``scraping.site_config.<插件 id>.user_agent`` 覆写.
+_DEFAULT_USER_AGENT: Final = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 #: 站内影片 ID: 纯数字 (``/contents/<影片 ID>`` 与详情页地址都用它).
 _CONTENT_ID_RE: Final = re.compile(r"^\d+$")
 #: 品番的一个分段: 字母段 + 数字段 (``SDMU321`` / ``evis00489`` / ``13gvg``).
@@ -89,12 +101,16 @@ class HboxConfig(BaseModel):
     留给需要手工处理该门的部署环境.
     """
 
-    use_search: bool = Field(default=True)
+    use_search: bool = Field(default=False)
     """是否先走检索页再取详情.
 
-    关掉后直接按**站内影片 ID** 取详情页 (``/contents/<影片 ID>``) —— 该地址与栏目无关,
-    一次请求拿到条目, 不受「品番是否出现在可检索文本里」的限制. 但入参得是影片 ID,
-    不是品番 —— 该开关给部署侧已知「番号 → 影片 ID」映射的场景用.
+    缺省关闭: 站点的 ``robots.txt`` 声明 ``Disallow: /search_result/``, 而检索走的正是
+    该路径 —— 启用需部署侧明确 opt-in.
+
+    打开后先走检索页再取详情. 关掉则直接按**站内影片 ID** 取详情页
+    (``/contents/<影片 ID>``) —— 该地址与栏目无关, 一次请求拿到条目, 不受「品番是否
+    出现在可检索文本里」的限制. 但入参得是影片 ID, 不是品番 —— 该开关给部署侧已知
+    「番号 → 影片 ID」映射的场景用.
     """
 
 
@@ -141,6 +157,8 @@ class HboxProvider(FilmSourceProvider):
         在标题里不存在, 折了反而检索不到.
         """
         html = await self._get(self._search_url(number))
+        if html is None:
+            return None
         for href, title in self._entries(html)[: self._config.result_limit]:
             if same_number_in(title, number):
                 return href
@@ -149,13 +167,28 @@ class HboxProvider(FilmSourceProvider):
     def _search_url(self, number: str) -> str:
         return f"{self._base_url}/search_result/1/?q_array%5B%5D={quote(number)}"
 
-    async def _get(self, url: str) -> str:
-        """取页面正文; cookie 由站点配置逐请求显式传参."""
+    async def _get(self, url: str) -> str | None:
+        """取页面正文; cookie 由站点配置逐请求显式传参.
+
+        User-Agent 走站点配置 (``scraping.site_config.<插件 id>.user_agent``), 未配置时
+        用缺省值 —— 站内对 macOS UA 一律 302 到空壳页, 而宿主指纹 UA 全是 macOS.
+
+        站内对不存在的影片 ID 返回 HTTP 404 —— 宿主对 4xx 抛 ``RequestError`` 且不把
+        响应体交给插件, 所以这里把 404 归一为 None (未命中); 其余状态码照常冒泡.
+        """
         site_config = self._context.site_config
         cookies = dict(site_config.cookie) if site_config and site_config.cookie else {}
         if self._config.age_gate_cookie:
             cookies.setdefault(_AGE_COOKIE, _AGE_COOKIE_VALUE)
-        return await self._context.http_client.get_html(url, cookies=cookies or None)
+        user_agent = site_config.user_agent if site_config and site_config.user_agent else _DEFAULT_USER_AGENT
+        try:
+            return await self._context.http_client.get_html(
+                url, cookies=cookies or None, headers={"User-Agent": user_agent}
+            )
+        except RequestError as exc:
+            if exc.http_status == 404:
+                return None
+            raise
 
     def _entries(self, html: str) -> list[tuple[str, str]]:
         """检索结果里的 (详情页地址, 条目标题)."""
@@ -174,6 +207,8 @@ class HboxProvider(FilmSourceProvider):
     async def _scrape(self, url: str, number: str) -> MediaMetadata | None:
         """取详情页并解析; 站内没有该条目返 None, 结构不可解析抛 SourceError."""
         html = await self._get(url)
+        if html is None:
+            return None
         entry = self.detail_entry(html, url)
         if entry is None:
             return None

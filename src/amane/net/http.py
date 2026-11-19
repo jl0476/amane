@@ -241,6 +241,26 @@ def site_proxy_overrides(
     return overrides
 
 
+def site_user_agent_overrides(
+    site_configs: Mapping[str, SiteConfig],
+    site_urls: Mapping[str, list[str]],
+) -> dict[str, str]:
+    """按 host 汇总站点级 User-Agent 覆写.
+
+    host 集合与 ``site_proxy_overrides`` 一致（来源 profile 的 URL 与配置的 ``base_url``）;
+    多个站点共享 host 时按遍历顺序最后一次写入生效. 未出现在结果里的 host 用请求栈的浏览器指纹 UA.
+    """
+    overrides: dict[str, str] = {}
+    for site, cfg in site_configs.items():
+        if not cfg.user_agent:
+            continue
+        for url in (*site_urls.get(str(site), []), cfg.base_url):
+            host = httpx.URL(url).host if url else None
+            if host:
+                overrides[host] = cfg.user_agent
+    return overrides
+
+
 def _failure_body(resp: Response | None) -> bytes | None:
     if resp is None:
         return None
@@ -278,6 +298,7 @@ class WebClient:
         *,
         proxy: str | None = None,
         proxy_overrides: Mapping[str, str | None] | None = None,
+        user_agent_overrides: Mapping[str, str] | None = None,
         timeout: float = 30.0,
         max_retries: int = 2,
         max_clients: int = 50,
@@ -290,6 +311,7 @@ class WebClient:
     ):
         self._proxy = proxy
         self._proxy_overrides = dict(proxy_overrides or {})
+        self._user_agent_overrides = dict(user_agent_overrides or {})
         self._timeout = timeout
         self._max_retries = max_retries
         self._limiters = limiters
@@ -318,6 +340,21 @@ class WebClient:
         if host in self._proxy_overrides:
             return self._proxy_overrides[host]
         return self._proxy
+
+    def _with_user_agent(self, host: str | None, headers: dict[str, str] | None) -> dict[str, str] | None:
+        """该 host 的 User-Agent: 调用方显式给的值优先, 否则用站点级覆写, 都没有则用指纹 UA.
+
+        部分站点按 UA 判别 (对 macOS UA 返回空壳页), 站点级覆写让这类站点可用;
+        指纹 UA 由 ``impersonate`` 提供, 这里只在有覆写时写请求头.
+        """
+        if headers and any(key.lower() == "user-agent" for key in headers):
+            return headers
+        override = self._user_agent_overrides.get(host or "")
+        if not override:
+            return headers
+        merged = dict(headers or {})
+        merged["User-Agent"] = override
+        return merged
 
     async def request(
         self,
@@ -421,6 +458,7 @@ class WebClient:
         """单次请求的尝试循环; 重定向策略由 ``request`` 决定."""
         host = httpx.URL(url).host
         headers = _with_same_origin_referer(host, headers, self._same_origin_referer_hosts)
+        headers = self._with_user_agent(host, headers)
         await self._limiters.get(host).acquire()
 
         key = host or url

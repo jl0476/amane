@@ -38,7 +38,13 @@ from ..handlers import (
 from ..library import InventoryStore
 from ..llm import TranslationCache, TranslationCoalescer, build_translator
 from ..net.browser import BrowserPool
-from ..net.http import HostCooldowns, RateLimiters, WebClient, site_proxy_overrides
+from ..net.http import (
+    HostCooldowns,
+    RateLimiters,
+    WebClient,
+    site_proxy_overrides,
+    site_user_agent_overrides,
+)
 from ..organize import recover_organize_journals
 from ..parsing import ParseRuleSet
 from ..playback import PlaybackFactory, PlaybackState
@@ -134,6 +140,7 @@ def build_network_stack(
     web_client = WebClient(
         proxy=hot.network.proxy,
         proxy_overrides=site_proxy_overrides(hot.scraping.site_config, site_urls),
+        user_agent_overrides=site_user_agent_overrides(hot.scraping.site_config, site_urls),
         timeout=hot.network.timeout,
         max_retries=hot.network.max_retries,
         max_clients=hot.network.max_clients,

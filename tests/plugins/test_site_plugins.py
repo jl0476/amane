@@ -1470,7 +1470,7 @@ def test_hbox_jp_config_model_boundaries() -> None:
 async def test_hbox_jp_search_and_detail_parsed() -> None:
     """hbox.jp 回放: 检索命中 → 详情 → 番号 / 片名 / 演员 / 标签 / 片商 / 发行日 / 时长 / 封面齐全."""
     web = hbox_web()
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
 
     result = await provider.fetch(SearchQuery(HBOX_NUMBER))
 
@@ -1500,7 +1500,7 @@ async def test_hbox_jp_age_gate_handling() -> None:
     写进 cookie, 插件逐请求显式带上.
     """
     web = hbox_web()
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
 
     await provider.fetch(SearchQuery(HBOX_NUMBER))
 
@@ -1521,7 +1521,7 @@ async def test_hbox_jp_age_gate_cookie_from_site_config() -> None:
         data_dir=PLUGIN_DIST / HBOX_ID,
         site_config=SiteConfig(cookie={"session": "abc"}),
     )
-    provider = plugin.build(context, plugin.configuration_model().model_validate({}))
+    provider = plugin.build(context, plugin.configuration_model().model_validate({"use_search": True}))
 
     await provider.fetch(SearchQuery(HBOX_NUMBER))
 
@@ -1543,7 +1543,7 @@ def test_hbox_jp_content_types_declared() -> None:
 async def test_hbox_jp_miss_returns_none() -> None:
     """检索未命中 → None; 详情页明确没有该条目 → None."""
     web = FixtureWeb({"hbox.jp/search_result/": fixture(HBOX_ID, "no_result.html")})
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
     assert await provider.fetch(SearchQuery("ZZZZ-999")) is None
 
     missing = FixtureWeb(
@@ -1565,7 +1565,7 @@ async def test_hbox_jp_source_error_classification() -> None:
             "hbox.jp/category/movie/av/=/cid/694195": "<html><body><div>没有条目结构</div></body></html>",
         }
     )
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
     with pytest.raises(SourceError):
         await provider.fetch(SearchQuery(HBOX_NUMBER))
 
@@ -1630,7 +1630,7 @@ async def test_hbox_jp_install_chain(tmp_path: Path) -> None:
 async def test_hbox_jp_number_normalization(query: str, expected: str) -> None:
     """番号归一: 检索词用入参原样写法 —— 站内标题里写什么就用什么, 折叠写法反而检索不到."""
     web = hbox_web()
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
     await provider.fetch(SearchQuery(query))
 
     search_urls = [url for url in web.requested if "/search_result/" in url]
@@ -1654,7 +1654,7 @@ async def test_hbox_jp_number_normalization(query: str, expected: str) -> None:
 async def test_hbox_jp_invalid_number_returns_none(query: str) -> None:
     """非法番号不发检索请求, 直接返 None (未命中语义)."""
     web = hbox_web()
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
 
     assert await provider.fetch(SearchQuery(query)) is None
     assert not [url for url in web.requested if "/search_result/" in url]
@@ -1673,7 +1673,7 @@ async def test_hbox_jp_detail_number_mismatch_returns_none() -> None:
             "hbox.jp/category/movie/av/=/cid/694195": patched,
         }
     )
-    provider = build_provider(HBOX_ID, web)
+    provider = build_provider(HBOX_ID, web, config={"use_search": True})
 
     assert await provider.fetch(SearchQuery(HBOX_NUMBER)) is None
 
@@ -1721,3 +1721,108 @@ async def test_hbox_jp_content_id_path() -> None:
     assert web.requested == ["https://hbox.jp/contents/694195"]
     # 品番不是影片 ID —— 直取路径下返未命中.
     assert await provider.fetch(SearchQuery(HBOX_NUMBER)) is None
+
+
+# -- hbox: User-Agent 覆写与未命中语义 (真实 HTTP 链路) ------------------------
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_user_agent_overridden_in_real_request() -> None:
+    """UA 必须覆写: 站内对 macOS UA 返回空壳页, 对其它 UA 返回正常页面.
+
+    宿主请求栈的浏览器指纹 UA 全是 macOS —— 若不覆写, 插件在生产链路上取不到条目数据.
+    本用例起一个本地服务模拟「按 UA 降级」, 用真实 WebClient 打过去.
+    """
+    import http.server
+    import threading
+
+    normal = "<html><body>real page</body></html>"
+    shell = "<html><body>spinner</body></html>"
+    seen: list[str] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            ua = self.headers.get("User-Agent", "")
+            seen.append(ua)
+            payload = (shell if "Macintosh" in ua else normal).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        web = WebClient(limiters=RateLimiters(default_rate=300))
+        http = HttpClient(web=web)
+        plugin = load_plugin(HBOX_ID)
+        context = PluginContext(
+            source_id=HBOX_ID,
+            http_client=http,
+            web_client=web,
+            data_dir=PLUGIN_DIST / HBOX_ID,
+            site_config=SiteConfig(base_url=f"http://127.0.0.1:{port}", cookie={"age_check_ok": "true"}),
+        )
+        provider = plugin.build(context, plugin.configuration_model().model_validate({}))
+        # 走 contents 路径 (use_search 缺省关闭), 详情页结构不可解析时是 SourceError,
+        # 但请求本身必须已经带上非 macOS 的 UA —— 否则拿到的是空壳页.
+        with pytest.raises(SourceError):
+            await provider.fetch(SearchQuery("694195"))
+        assert seen, "未发起请求"
+        assert all("Macintosh" not in ua for ua in seen), seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_real_404_returns_none() -> None:
+    """站内对不存在的影片 ID 返回 HTTP 404 —— 未命中语义成立 (走真实 WebClient)."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            payload = b"<html><body>404 Not Found</body></html>"
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        web = WebClient(limiters=RateLimiters(default_rate=300), max_retries=0)
+        http = HttpClient(web=web)
+        plugin = load_plugin(HBOX_ID)
+        context = PluginContext(
+            source_id=HBOX_ID,
+            http_client=http,
+            web_client=web,
+            data_dir=PLUGIN_DIST / HBOX_ID,
+            site_config=SiteConfig(base_url=f"http://127.0.0.1:{port}"),
+        )
+        provider = plugin.build(context, plugin.configuration_model().model_validate({}))
+        assert await provider.fetch(SearchQuery("999999999")) is None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_hbox_jp_search_disabled_by_default() -> None:
+    """检索缺省关闭 —— 站点的 robots.txt 禁止 /search_result/, 启用需显式 opt-in."""
+    plugin = load_plugin(HBOX_ID)
+    defaults = plugin.configuration_model().model_validate({}).model_dump()
+    assert defaults["use_search"] is False

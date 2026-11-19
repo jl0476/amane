@@ -90,15 +90,16 @@ descriptor 声明来源能力、支持的内容类型、语言、访问 URL、`t
 
 插件通过 `PluginContext` 得到共享 `HttpClient`、`WebClient`、`data_dir` 和 `site_config`. 使用共享客户端是契约的一部分: 插件请求必须遵守 Amane 的代理、重试、Host 限速和任务 HTTP 记录. HTML 用 `http_client.get_html` (拦截页抛 `SourceError`), JSON API 用 `get_json`. `data_dir` 是 `{cold.data_dir}/plugins/<plugin_id>`, 插件不允许写入该目录之外. 插件短 JSON 仍经由 `context.http_client`; 需要输出本机文件时声明 `file` 目标由主机打开, 插件不自行读盘.
 
-插件源的 per-source 网络策略 (代理、cookie、浏览器渲染) 走 `scraping.site_config.<plugin_id>` 键, 与内置来源同一套 `SiteConfig` 模型, 分三腿送达:
+插件源的 per-source 网络策略 (代理、cookie、User-Agent、浏览器渲染) 走 `scraping.site_config.<plugin_id>` 键, 与内置来源同一套 `SiteConfig` 模型, 分四腿送达:
 
 - **browser 腿**: `context.http_client` 是按该插件 id 与其站点配置派生的视图, `use_browser` / `browser_backend` 覆盖在此生效.
 - **cookie 腿**: `context.site_config` 送达该插件 id 的 `SiteConfig`, cookie 由插件读取后逐请求显式传参; 未配置该插件 id 时为 `None`.
 - **proxy 腿**: 共享 `WebClient` 的 host 键控表自动承载, host 取自 descriptor 的 `urls` 与配置的 `base_url`; 限速与冷却同此口径.
+- **User-Agent 腿**: `SiteConfig.user_agent` 按同一 host 键控表覆写请求头; 调用方显式给的 `User-Agent` 优先. 缺省用请求栈的浏览器指纹 UA (目前全是 macOS) —— 部分站点按 UA 判别, 这类站点需在 `site_config` 里给出可用的 UA.
 
-三腿之外的网络参数 (分类、排序、语言等站点个性化参数) 放在插件自己的 `plugins.<id>.config`, 由插件提供的 Pydantic model 校验.
+四腿之外的网络参数 (分类、排序、语言等站点个性化参数) 放在插件自己的 `plugins.<id>.config`, 由插件提供的 Pydantic model 校验.
 
-`fetch` 未命中返回 `None`; 网络 / 拦截 / 可分类业务失败抛 `SourceError` (含 `RequestError`), 由 `invoke_source` 记入与内置来源同一套 `SiteOutcomeRecord`. 不允许 `except RequestError: return None`, 也不允许裸 `except Exception` — 忽略异常会被记为 `no_usable_metadata`, 任务不失败.
+`fetch` 未命中返回 `None`; 网络 / 拦截 / 可分类业务失败抛 `SourceError` (含 `RequestError`), 由 `invoke_source` 记入与内置来源同一套 `SiteOutcomeRecord`. 不允许 `except RequestError: return None`, 也不允许裸 `except Exception` — 忽略异常会被记为 `no_usable_metadata`, 任务不失败. 唯一例外: 站点以 HTTP 404 表示「没有该条目」时, 插件可捕获 `RequestError` 且 `http_status == 404` 归一为未命中返回 `None` (宿主对 4xx 不把响应体交给插件, 页面内的 404 标记看不到); 其余状态码照常冒泡.
 
 `FilmSourceProvider.check_connectivity` 是可选钩子, 供「网络检测」页探测本源: 返回 `None` = 未声明 (主机按 descriptor 的首个 URL 探测), 入口不是该 URL (登录页 / 需要 token 的 API) 或凭据缺失时须覆盖它, 后者返回 `ConnectivityOutcome.skipped(SkipReason.MISSING_CREDENTIAL)`. `detail` 会被界面原样渲染, 因此只放语言中立的补充 (例如缺失的配置项名), 不写中文句子. 这是向后兼容的增量, 已有插件不实现也能被探测, `PLUGIN_API_VERSION` 不变.
 
