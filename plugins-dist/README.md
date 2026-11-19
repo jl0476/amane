@@ -33,7 +33,9 @@
 
 | 插件 id | 站点 | 类型 | 说明 |
 | --- | --- | --- | --- |
+| `carib.caribbeancom` | カリビアンコム (caribbeancom.com) | `uncensored` / `amateur` | [README](carib.caribbeancom/README.md) |
 | `mdou.madou` | 麻豆社 (madou.club) | `chinese` | [README](mdou.madou/README.md) |
 | `mdou.madouqu` | 麻豆区 (madouqu.com) | `chinese` | [README](mdou.madouqu/README.md) |
+| `missav.miss_av` | MissAV (missav.fans / missav.media) | `censored` / `uncensored` / `amateur` / `fc2` | [README](missav.miss_av/README.md) |
 
 未实现的来源与原因见 [ABANDONED.md](ABANDONED.md).

@@ -17,3 +17,21 @@
 - **判定依据**: 本迭代设计规格 §0 决策 7 (侦察失败 → 显式放弃记录) 与 §5.1 (T2 中文系分组).
 - **影响**: MDC `cn` 链 4 源中, 本迭代补齐 2 个 (Madouqu / Madou); xhs 与 Mmtv (任务 4) 未覆盖.
   `cn` 链仍有 Madouqu → Madou 两个来源可用.
+
+## mmtv (7mmtv)
+
+- **站点**: 7mmtv (`7mmtv.tv` 一族域名)
+- **对应 MDC 源**: `mmtv` (MDC `cn` 链第 4 位, `jav_censored` / `jav_uncensored` / `jav_amateur` / `jav_fc2` 四链亦有)
+- **放弃原因**: 域名族已不可考 —— 原域名不可达, 其余同名域名已易主为博彩站, 站点内容无从取得.
+- **实测证据** (2026-11-19, u01 侧):
+  - 直连: `7mmtv.tv` 连接超时 (无 HTTP 响应); 同族其余 17 个变体 (`7mmtv.net` / `.live` / `.pro` /
+    `.vip` / `.sbs` / `.so` / `.online` / `.cc` / `.mobi` / `.site` / `.info` / `.la` / `.work` /
+    `.cn` / `.io` / `.xyz` / `.me`) 同样不可达.
+  - 可达的少数域名 (`.net` / `.pro` / `.vip` / `.live`) 已是博彩站: 页面标题分别为
+    `7mmtv - Casino Live Malaysia, Baccarat, 4D` / `7mmtv – Sportsbook, Live Casino & Slot Online Hàng Đầu` /
+    `7mmtv - Trải nghiệm giải trí trực tuyến đỉnh cao dành cho người Việt`; `.live` 302 跳到 `ww38.7mmtv.live`.
+  - 经部署侧代理 `http://192.168.50.68:6789`: `7mmtv.tv` 仍无响应.
+  - 因此无法确认页面结构, 也无法录制解析所需的夹具.
+- **判定依据**: 本迭代设计规格 §0 决策 7 (侦察失败 → 显式放弃记录) 与 §5.3 (T4 聚合站分组).
+- **影响**: MDC `cn` 链 4 源中, 本迭代补齐 2 个 (Madouqu / Madou); xhs 与 Mmtv 均未覆盖.
+  `cn` 链仍有 Madouqu → Madou 两个来源可用. T4 的另一站 (miss_av) 已实现.

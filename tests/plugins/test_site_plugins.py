@@ -1,7 +1,8 @@
-"""P5 任务 2/3: 站点插件族 (Madou / Madouqu / Carib).
+"""P5 任务 2/3/4: 站点插件族 (Madou / Madouqu / Carib / miss_av).
 
 任务 2 的两站同属麻豆族, 共享族码骨架 (检索 → 详情 → 字段), 每站差异只在配置与页面选择器.
 任务 3 的 Carib 是单站, 页面为 EUC-JP 编码, 番号即站内影片 ID.
+任务 4 的 miss_av 是聚合站, 详情页按语种前缀分片, 番号无站名前缀.
 
 夹具是 2026-11-19 录制的真实页面 (脱敏见 ``plugins-dist/*/fixtures/README.md``).
 
@@ -35,6 +36,7 @@ PLUGIN_DIST = Path(__file__).resolve().parents[2] / "plugins-dist"
 MADOU_ID = "mdou.madou"
 MADOUQU_ID = "mdou.madouqu"
 CARIB_ID = "carib.caribbeancom"
+MISSAV_ID = "missav.miss_av"
 
 #: 夹具里的条目标题 (番号 + 中文片名) 与解析结果.
 MADOU_NUMBER = "MD0362"
@@ -911,3 +913,228 @@ async def test_madou_detail_page_fetched_once() -> None:
     # 播放页仍要取一次 (演员在播放页标题里).
     dash_requests = [url for url in web.requested if "dash.madou.club" in url]
     assert len(dash_requests) == 1, dash_requests
+
+
+# ---------------------------------------------------------------------------
+# 任务 4: miss_av 聚合站插件
+# ---------------------------------------------------------------------------
+
+#: MissAV 站点内的番号 (无站名前缀, 纯 `<字母><数字>` 形态); 详情页规格表里的大小写即站内写法.
+MISSAV_NUMBER = "SSIS-276"
+#: 繁体中文语种下的片名 (og:title 首段之后的部分).
+MISSAV_TITLE = "超然的舌頭和四肢技術 音城早矢香是一種極限射精方法，通過擺弄乳頭來擠壓直到射空 - 乙白沙也加"
+#: 日文原题 —— 各语种下规格表的片名行都是它.
+MISSAV_ORIGINAL_TITLE = (
+    "ベロと手足の超絶テク乳首いじりで焦らし倒してカラ欠になるまで搾り取る限界射精メソッド 乙白さやか"
+)
+#: 女优栏带别名写法 (站内原样), 落库时由宿主拆成规范名 + 别名.
+MISSAV_ACTRESS = "乙白沙也加 (乙白さやか)"
+MISSAV_ACTORS = ("ゴロー", "森林原人")
+MISSAV_GENRES = ("痴女", "高妹", "單體作品", "手淫", "M男", "超薄格", "高清", "獨家")
+MISSAV_STUDIO = "S1"
+MISSAV_LABEL = "S1 NO.1 STYLE"
+MISSAV_DIRECTOR = "らくだ"
+MISSAV_RELEASE = "2021-12-24"
+#: 站内时长以秒计 (og:video:duration); 宿主 runtime 口径是分钟.
+MISSAV_RUNTIME = 143
+MISSAV_COVER = "https://fourhoi.mrstcdn.store/ssis-276/cover-n.jpg"
+
+
+def missav_web() -> FixtureWeb:
+    """MissAV 回放: 检索页 → 详情页; 检索结果的链接是站内条目地址."""
+    return FixtureWeb(
+        {
+            "missav.fans/zh/search/": fixture(MISSAV_ID, "search.html"),
+            "missav.fans/ssis-276": fixture(MISSAV_ID, "detail.html"),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("payload", "ok"),
+    [
+        pytest.param({}, True, id="empty-config-allowed"),
+        pytest.param({"unknown": 1}, False, id="extra-key-rejected"),
+        pytest.param({"locale": ""}, False, id="empty-locale-rejected"),
+        pytest.param({"locale": "zh"}, True, id="known-locale-allowed"),
+        pytest.param({"locale": "ja"}, True, id="known-locale-allowed-ja"),
+        pytest.param({"locale": "xx"}, False, id="unknown-locale-rejected"),
+        pytest.param({"result_limit": 0}, False, id="zero-result-limit-rejected"),
+        pytest.param({"result_limit": -1}, False, id="negative-result-limit-rejected"),
+        pytest.param({"result_limit": 200}, False, id="too-large-result-limit-rejected"),
+        pytest.param({"result_limit": "many"}, False, id="non-numeric-result-limit-rejected"),
+        pytest.param({"result_limit": 1.5}, False, id="fractional-result-limit-rejected"),
+        pytest.param({"result_limit": 20}, True, id="in-range-result-limit-allowed"),
+        pytest.param({"use_search": False}, True, id="search-toggle-allowed"),
+    ],
+)
+def test_missav_config_model_boundaries(payload: dict[str, Any], ok: bool) -> None:
+    """config_model 参数边界: 空配置合法, 多余键 / 未知语种 / 越界值 / 错类型一律拒绝."""
+    model = load_plugin(MISSAV_ID).configuration_model()
+    if ok:
+        assert model.model_validate(payload) is not None
+        return
+    with pytest.raises(ValidationError):
+        model.model_validate(payload)
+
+
+@pytest.mark.asyncio
+async def test_missav_search_and_detail_parsed() -> None:
+    """missav 回放: 检索命中 → 详情 → 番号 / 片名 / 演员 / 类型 / 片商 / 发行日 / 时长 / 封面齐全."""
+    web = missav_web()
+    provider = build_provider(MISSAV_ID, web)
+
+    result = await provider.fetch(SearchQuery(MISSAV_NUMBER))
+
+    assert result is not None
+    assert result.number == MISSAV_NUMBER
+    assert result.title == MISSAV_TITLE
+    assert result.original_title == MISSAV_ORIGINAL_TITLE
+    assert result.field_languages == {"original_title": "jp"}
+    # 女优栏与男优栏分列 —— 性别由所在栏确定.
+    assert tuple(actor.name for actor in result.actors) == (MISSAV_ACTRESS, *MISSAV_ACTORS)
+    assert [actor.gender.value for actor in result.actors] == ["female", "male", "male"]
+    assert set(MISSAV_GENRES) <= set(result.tags)
+    assert result.studio == MISSAV_STUDIO
+    assert result.publisher == MISSAV_LABEL
+    assert result.directors == [MISSAV_DIRECTOR]
+    assert result.release == MISSAV_RELEASE
+    assert result.runtime == MISSAV_RUNTIME
+    assert result.poster_urls == [MISSAV_COVER]
+    assert result.source_url is not None
+    assert result.source_url.startswith("https://missav.fans/")
+    # 检索先于详情: 请求序列里搜索页在详情页之前.
+    assert web.requested[0].startswith("https://missav.fans/zh/search/")
+
+
+@pytest.mark.asyncio
+async def test_missav_miss_returns_none() -> None:
+    """检索未命中 → None; 详情页明确没有该条目 → None."""
+    web = FixtureWeb({"missav.fans/zh/search/": fixture(MISSAV_ID, "no_result.html")})
+    provider = build_provider(MISSAV_ID, web)
+    assert await provider.fetch(SearchQuery("ABC-999")) is None
+
+    missing = FixtureWeb(
+        {
+            "missav.fans/zh/search/": fixture(MISSAV_ID, "search.html"),
+            "missav.fans/ssis-276": fixture(MISSAV_ID, "missing.html"),
+        }
+    )
+    provider = build_provider(MISSAV_ID, missing)
+    assert await provider.fetch(SearchQuery(MISSAV_NUMBER)) is None
+
+
+@pytest.mark.asyncio
+async def test_missav_source_error_classification() -> None:
+    """详情页结构不可解析 → SourceError (不静默返回 None)."""
+    web = FixtureWeb(
+        {
+            "missav.fans/zh/search/": fixture(MISSAV_ID, "search.html"),
+            "missav.fans/ssis-276": "<html><body><div>没有条目结构</div></body></html>",
+        }
+    )
+    provider = build_provider(MISSAV_ID, web)
+    with pytest.raises(SourceError):
+        await provider.fetch(SearchQuery(MISSAV_NUMBER))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        pytest.param("SSIS-276", "SSIS-276", id="site-form"),
+        pytest.param("ssis-276", "SSIS-276", id="lower-case-normalized"),
+        pytest.param("  SSIS-276  ", "SSIS-276", id="surrounding-space"),
+        pytest.param("ssis276", "SSIS276", id="no-separator"),
+        pytest.param("FC2-PPV-5006733", "FC2-PPV-5006733", id="fc2-form"),
+        pytest.param("PONDO-102026_001", "PONDO-102026_001", id="pondo-form"),
+        pytest.param("HEYZO-1234", "HEYZO-1234", id="heyzo-form"),
+        pytest.param("041218-01", "041218-01", id="date-form"),
+    ],
+)
+async def test_missav_number_normalization(query: str, expected: str) -> None:
+    """番号归一: 站内番号无站名前缀, 字母段全大写; 入参大小写差异按站内写法检索."""
+    web = missav_web()
+    provider = build_provider(MISSAV_ID, web)
+    await provider.fetch(SearchQuery(query))
+
+    search_urls = [url for url in web.requested if "/search/" in url]
+    assert search_urls, "未发起检索请求"
+    assert search_urls[0].endswith(expected), search_urls[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="blank"),
+        pytest.param("not-a-number", id="not-a-number"),
+        pytest.param("SSIS-ABC", id="letters-only"),
+        pytest.param("276", id="digits-only"),
+        pytest.param("-SSIS-276", id="leading-separator"),
+        pytest.param("SSIS 276", id="space-inside"),
+        pytest.param("SSIS-276!", id="punctuation"),
+    ],
+)
+async def test_missav_invalid_number_returns_none(query: str) -> None:
+    """非法番号不发检索请求, 直接返 None (未命中语义)."""
+    web = missav_web()
+    provider = build_provider(MISSAV_ID, web)
+
+    assert await provider.fetch(SearchQuery(query)) is None
+    assert not [url for url in web.requested if "/search/" in url]
+
+
+@pytest.mark.asyncio
+async def test_missav_install_chain(tmp_path: Path) -> None:
+    """安装 API 全链: HTTP 安装端点 → 发现 → descriptor 可见 → provider 构建成功."""
+    from httpx2 import ASGITransport, AsyncClient
+
+    from amane.api.routes import API_PREFIX
+    from amane.config import HotSettings
+    from tests.api.conftest import make_app
+
+    data_dir = tmp_path / "data"
+    app = make_app(HotSettings(), data_dir, tmp_path / "logs", tmp_path / "files", safe_dirs="ALLOW_ALL")
+    ctx = app.router.lifespan_context(app)
+    await ctx.__aenter__()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/") as client:
+            response = await client.post("plugins", data={"path": str(PLUGIN_DIST / MISSAV_ID)})
+            assert response.status_code == 201, response.text
+            ids = {item["descriptor"]["id"] for item in response.json()["items"]}
+            assert MISSAV_ID in ids
+            assert response.json()["failures"] == []
+    finally:
+        await ctx.__aexit__(None, None, None)
+
+    manager = PluginManager.discover(data_dir)
+    assert not manager.failures, [failure.error for failure in manager.failures]
+    assert manager.has_film_plugin(MISSAV_ID)
+    descriptor = manager.descriptor(MISSAV_ID)
+    assert descriptor is not None
+    assert descriptor.content_types == frozenset({"censored", "uncensored", "amateur", "fc2"})
+
+    factory = CrawlerFactory(
+        HttpClient(web=AsyncMock()),
+        data_dir=data_dir,
+        plugin_manager=manager,
+    )
+    provider = await factory.get(MISSAV_ID)
+    assert provider is not None
+    assert isinstance(provider, FilmSourceProvider)
+
+
+def test_mmtv_abandoned_recorded() -> None:
+    """Mmtv 按设计 §0 决策 7 放弃: 交付集合内不含该站, 且放弃记录可查."""
+    delivered = {path.name for path in PLUGIN_DIST.iterdir() if path.is_dir()}
+    assert MISSAV_ID in delivered
+    assert not any("mmtv" in name.lower() for name in delivered)
+
+    record = PLUGIN_DIST / "ABANDONED.md"
+    assert record.is_file()
+    text = record.read_text(encoding="utf-8")
+    assert "mmtv" in text.lower()
+    assert "7mmtv" in text.lower()
