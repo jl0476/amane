@@ -37,9 +37,11 @@ descriptor 声明来源能力、支持的内容类型、语言、访问 URL、`t
 
 ## 配置
 
-持久化配置放在 HotSettings 的 `plugins` 字典中, 每个 key 是插件 ID, 值包含 `enabled` 和插件自己的 `config` 对象; 插件通过 `configuration_model()` 提供 Pydantic 校验模型和 JSON Schema. 外部插件配置不复用内置 `SiteConfig` (后者仍负责内置来源的 cookie、域名与通用站点参数).
+持久化配置放在 HotSettings 的 `plugins` 字典中, 每个 key 是插件 ID, 值包含 `enabled` 和插件自己的 `config` 对象; 插件通过 `configuration_model()` 提供 Pydantic 校验模型和 JSON Schema. 插件自身的参数不复用内置 `SiteConfig` (`plugins.<id>.config`); 插件源的站点网络参数 (cookie、域名、代理、浏览器渲染) 走 `scraping.site_config.<plugin_id>` 键, 与内置来源同一套模型与同一套 host 键控通道.
 
-写入顺序是: 构造候选 HotSettings → 由当前插件目录校验路由和插件配置 → 原子写入 TOML → 重建网络栈、Factory 和 Worker; 校验失败不修改当前配置. 引用校验按调用路径分层 (`plugins/manager.py::validate_hot_settings`): 用户显式写入 (`PATCH /api/config`、`PATCH /api/plugins/{id}`) 对三类新增引用 (face_detector、整理 strategy、演员 profile_sites / image_sites) 按 strict 校验 —— 不存在或已禁用的插件 → 422 (显式选择须先启用); 生命周期路径 (启动、安装 / 卸载 / 重扫描重建) 缺省宽容 —— 引用失效仅记录 warning, 卸载被引用插件照常成功, 停机期间目录被移除不阻断启动 (卸载残留见「进程内重建」). 字段链 (content_routes 等) 的存在性 / 能力门禁不在 strict 机制内, 显式写入仍容忍. `enabled=false` 只让 Factory 跳过该来源, 不必先从路由里删掉, 配置仍可写入; 更新单个插件配置时不会因为路由里还有其它缺失插件而拒绝. 目录端点每项同时给出源 descriptor (纯扩展插件为 null) 与扩展描述符列表, `GET /api/config` 的各 enum 只含内置缺省值与已启用插件的贡献. 端点 (目录 / 安装 / 重扫描 / 单个插件的读写删) 见 [api.md](api.md) 的 `plugins` 行.
+写入顺序是: 构造候选 HotSettings → 由当前插件目录校验路由和插件配置 → 原子写入 TOML → 重建网络栈、Factory 和 Worker; 校验失败不修改当前配置. 引用校验按调用路径分层 (`plugins/manager.py::validate_hot_settings`): 用户显式写入 (`PATCH /api/config`、`PATCH /api/plugins/{id}`) 对四类新增引用 (face_detector、整理 strategy、演员 profile_sites / image_sites、`scraping.site_config` 的插件 id 键) 按 strict 校验 —— 不存在或已禁用的插件 → 422 (显式选择须先启用); 生命周期路径 (启动、安装 / 卸载 / 重扫描重建) 缺省宽容 —— 引用失效仅记录 warning, 卸载被引用插件照常成功, 停机期间目录被移除不阻断启动 (卸载残留见「进程内重建」). 字段链 (content_routes 等) 的存在性 / 能力门禁不在 strict 机制内, 显式写入仍容忍. `enabled=false` 只让 Factory 跳过该来源, 不必先从路由里删掉, 配置仍可写入; 更新单个插件配置时不会因为路由里还有其它缺失插件而拒绝. 目录端点每项同时给出源 descriptor (纯扩展插件为 null) 与扩展描述符列表, `GET /api/config` 的各 enum 只含内置缺省值与已启用插件的贡献. 端点 (目录 / 安装 / 重扫描 / 单个插件的读写删) 见 [api.md](api.md) 的 `plugins` 行.
+
+`scraping.site_config` 的插件 id 键在 strict 下对「未注册」与「已禁用」都报错, 与海报源「禁用只记 warning 不阻断」的字段链豁免口径不同: 该键写的是将要发起的抓取策略, 指向未注册或已禁用的插件没有意义, 因此显式写入须先启用. 校验只针对本次请求实际改动的键 (取值与当前配置不同的键): 插件卸载后残留的键不阻塞与该插件无关的写入, 整段回传 `site_config` 时未编辑的残留键同样不参与判定. 生命周期路径 (require_available=False 且 strict_reference_checks=False) 对残留键只记 warning.
 
 ## 播放源
 
@@ -78,7 +80,15 @@ descriptor 声明来源能力、支持的内容类型、语言、访问 URL、`t
 
 ## 网络和运行时
 
-插件通过 `PluginContext` 得到共享 `HttpClient`、`WebClient` 和 `data_dir`. 使用共享客户端是契约的一部分: 插件请求必须遵守 Amane 的代理、重试、Host 限速和任务 HTTP 记录. HTML 用 `http_client.get_html` (拦截页抛 `SourceError`), JSON API 用 `get_json`. `data_dir` 是 `{cold.data_dir}/plugins/<plugin_id>`, 插件不允许写入该目录之外. 插件短 JSON 仍经由 `context.http_client`; 需要输出本机文件时声明 `file` 目标由主机打开, 插件不自行读盘.
+插件通过 `PluginContext` 得到共享 `HttpClient`、`WebClient`、`data_dir` 和 `site_config`. 使用共享客户端是契约的一部分: 插件请求必须遵守 Amane 的代理、重试、Host 限速和任务 HTTP 记录. HTML 用 `http_client.get_html` (拦截页抛 `SourceError`), JSON API 用 `get_json`. `data_dir` 是 `{cold.data_dir}/plugins/<plugin_id>`, 插件不允许写入该目录之外. 插件短 JSON 仍经由 `context.http_client`; 需要输出本机文件时声明 `file` 目标由主机打开, 插件不自行读盘.
+
+插件源的 per-source 网络策略 (代理、cookie、浏览器渲染) 走 `scraping.site_config.<plugin_id>` 键, 与内置来源同一套 `SiteConfig` 模型, 分三腿送达:
+
+- **browser 腿**: `context.http_client` 是按该插件 id 与其站点配置派生的视图, `use_browser` / `browser_backend` 覆盖在此生效.
+- **cookie 腿**: `context.site_config` 送达该插件 id 的 `SiteConfig`, cookie 由插件读取后逐请求显式传参; 未配置该插件 id 时为 `None`.
+- **proxy 腿**: 共享 `WebClient` 的 host 键控表自动承载, host 取自 descriptor 的 `urls` 与配置的 `base_url`; 限速与冷却同此口径.
+
+三腿之外的网络参数 (分类、排序、语言等站点个性化参数) 放在插件自己的 `plugins.<id>.config`, 由插件提供的 Pydantic model 校验.
 
 `fetch` 未命中返回 `None`; 网络 / 拦截 / 可分类业务失败抛 `SourceError` (含 `RequestError`), 由 `invoke_source` 记入与内置来源同一套 `SiteOutcomeRecord`. 不允许 `except RequestError: return None`, 也不允许裸 `except Exception` — 忽略异常会被记为 `no_usable_metadata`, 任务不失败.
 
