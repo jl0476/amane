@@ -6,8 +6,9 @@
 演员名不在详情页单独列出 —— 标签栏把出演者与题材混在一起 (``乔乔`` 与 ``少妇`` 同形).
 可靠信号在播放页: 详情页的 iframe 指向播放页, 播放页标题 = 详情页标题 + 末尾的出演者段
 (``… 少林肉棒替女信徒消灾解厄 梁冪 苡若 欣晴 乔乔.mp4在线播放``).
-因此出演者 = 播放页标题里详情页标题**没有**的那一段, 再与标签栏交叉核对 (出演者必在标签栏里),
-并剔除站内热门标签云里的题材词.
+因此出演者 = 播放页标题里详情页标题**没有**的那一段的尾部连续段, 再与标签栏交叉核对
+(出演者必在标签栏里). 站内热门标签云不做排除 —— 标签云里混着出演者 (固定台柱演员「斑斑」),
+拿它做白名单式排除会把这批条目整批漏解析.
 
 详情页的 slug 带中文, 长中文地址被上游拒绝, 因此检索一律走「搜索 → 从结果取详情链接」路径,
 不自行拼详情地址.
@@ -16,7 +17,7 @@
 from __future__ import annotations
 
 import re
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from parsel import Selector
 from pydantic import BaseModel
@@ -33,7 +34,12 @@ from amane.plugin import (
     film_actors,
 )
 
-from .madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
+if TYPE_CHECKING:
+    # 类型检查期用绝对导入: 插件目录名带点, 相对导入在静态分析里解析不了,
+    # 会让基类变成未知类型, 连带成员访问检查失效.
+    from madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
+else:
+    from .madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
 
 #: 播放页标题里的片名后缀 (``…mp4在线播放`` / ``…TS在线播放``).
 _DASH_SUFFIX_RE = re.compile(r"\.(?:mp4|TS|MKV|avi|wmv|mov|flv|webm)在线播放$", re.IGNORECASE)
@@ -54,22 +60,24 @@ def _extras(detail_title: str, dash_title: str) -> list[str]:
     return extras
 
 
-def trailing_actors(detail_title: str, dash_title: str, tags: list[str], popular: list[str]) -> list[str]:
-    """出演者: 播放页标题末尾的一段标签词, 且不在站内热门标签云里.
+def trailing_actors(detail_title: str, dash_title: str, tags: list[str]) -> list[str]:
+    """出演者: 播放页标题末尾的一段标签词.
 
-    题材词与出演者在标签栏里同形, 只有热门标签云能把两者分开 —— 取不到热门标签云时
-    返回空列表 (宁缺勿猜).
+    判定分两步: 播放页标题 = 详情页标题 + 末尾的出演者段, 差集 (逐词比对) 的**尾部连续段**
+    就是出演者; 再与详情页标签栏交叉核对 —— 出演者必在标签栏里 (题材词也在, 但题材词不会
+    出现在播放页标题的末尾段里).
+
+    不拿站内热门标签云做排除: 标签云里混着出演者 (「斑斑」是固定台柱演员, 有
+    ``madou.club/tag/斑斑`` 归档页), 白名单式排除会把这些条目整批漏解析; 而标签云里
+    出演者与题材词的条目数量级相当 (斑斑 194 个条目, 题材词「女友」193 个), 分不出两者.
     """
-    if not popular:
-        return []
     known = set(tags)
-    excluded = set(popular)
     run: list[str] = []
     for word in reversed(_extras(detail_title, dash_title)):
         if word not in known:
             break
         run.append(word)
-    return [word for word in reversed(run) if word not in excluded]
+    return list(reversed(run))
 
 
 class _MadouProvider(MadouProvider):
@@ -123,14 +131,11 @@ class _MadouProvider(MadouProvider):
         """出演者在播放页的标题里; 详情页正文已取到, 不重复请求同一页."""
         selector = Selector(text=html)
         heading = selector.css("h1.article-title::text").get() or ""
-        popular = [
-            text.strip() for text in selector.css("div.tagcloud a.tag-cloud-link::text").getall() if text.strip()
-        ]
-        actors = await self._dash_actors(selector, heading, popular, entry.tags)
+        actors = await self._dash_actors(selector, heading, entry.tags)
         if actors:
             entry.actors = film_actors(actors)
 
-    async def _dash_actors(self, selector: Selector, heading: str, popular: list[str], tags: list[str]) -> list[str]:
+    async def _dash_actors(self, selector: Selector, heading: str, tags: list[str]) -> list[str]:
         """播放页标题末尾的出演者段."""
         dash_url = selector.css("article.article-content iframe::attr(src)").get()
         if not dash_url:
@@ -139,7 +144,7 @@ class _MadouProvider(MadouProvider):
         dash_title = dash.css("title::text").get()
         if not dash_title:
             return []
-        return trailing_actors(heading, dash_title, tags, popular)
+        return trailing_actors(heading, dash_title, tags)
 
 
 class Plugin(FilmSourcePlugin):

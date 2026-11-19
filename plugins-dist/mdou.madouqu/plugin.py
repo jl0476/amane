@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import re
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from parsel import Selector
 from pydantic import BaseModel
@@ -27,7 +27,12 @@ from amane.plugin import (
     film_actors,
 )
 
-from .madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
+if TYPE_CHECKING:
+    # 类型检查期用绝对导入: 插件目录名带点, 相对导入在静态分析里解析不了,
+    # 会让基类变成未知类型, 连带成员访问检查失效.
+    from madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
+else:
+    from .madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
 
 #: 正文里的字段行: ``麻豆番号：`` / ``麻豆片名：`` / ``麻豆女郎：``.
 #: 站点正文用简体「号」(U+53F7), 与繁体「號」(U+865F) 不是同一个字.

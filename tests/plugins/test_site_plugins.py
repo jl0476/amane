@@ -557,6 +557,30 @@ async def test_carib_prefix_stripped(query: str, expected: str) -> None:
     assert search_urls[0].endswith(expected), search_urls[0]
 
 
+@pytest.mark.parametrize(
+    ("number", "expected"),
+    [
+        # 序号段位数按入参原样保留, 不做零填充.
+        # 实连证据 (2026-11-19): https://www.caribbeancom.com/moviepages/101526_01/ → 301 → 200,
+        # 而零填充得到的 https://www.caribbeancom.com/moviepages/101526_001/ → 301 → 404 ——
+        # 站内 ID 的序号段位数不固定, 补足三位得到的是不存在的 ID.
+        pytest.param("101526_01", "101526_01", id="sibling-two-digit-seq"),
+        pytest.param("101526-01", "101526-01", id="sibling-two-digit-seq-hyphen"),
+        pytest.param("032913_849", "032913_849", id="sibling-three-digit-seq"),
+        pytest.param("120916_001", "120916_001", id="main-three-digit-seq"),
+        pytest.param("120916-001", "120916-001", id="main-three-digit-seq-hyphen"),
+        pytest.param("caribbeancom-101526_01", "101526_01", id="prefix-stripped-sibling"),
+    ],
+)
+def test_carib_site_id_keeps_seq_digits(number: str, expected: str) -> None:
+    """站内影片 ID: 分隔符与序号段位数都按入参原样保留, 不做零填充.
+
+    实连证据 (2026-11-19): ``/moviepages/101526_01/`` 返回 200, ``/moviepages/101526_001/`` 返回 404.
+    """
+    module = _load_carib_module()
+    assert module.site_id_of(number) == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "query",
@@ -627,6 +651,106 @@ def test_carib_cf_rendered_fixture() -> None:
     assert 'class="spec-title">シリーズ' in detail
     assert 'class="spec-title">タグ' in detail
     assert "grid is-movie" in search
+
+
+def test_carib_main_channel_has_no_release_field() -> None:
+    """主频道详情页**没有**发行日字段 —— 实连 9 个主频道条目均无 ``配信日`` 行.
+
+    实连证据 (2026-11-19): ``/moviepages/120916-001/`` 等 9 个主频道条目的页面里
+    ``uploadDate`` / ``datePublished`` 计数均为 0, 规格表也只有「出演 / 再生時間 / シリーズ /
+    タグ / ユーザー評価」五行; 只有兄弟频道 (天然むすめ / ムラムラ / パコパコママ) 的页面才带
+    「配信日」行. 因此主频道的 ``release`` 恒为 None.
+    """
+    detail = fixture(CARIB_ID, "detail.html")
+    assert "uploadDate" not in detail
+    assert "datePublished" not in detail
+    assert "配信日" not in detail
+
+
+def test_carib_sibling_channel_release_parsed() -> None:
+    """兄弟频道详情页带「配信日」行 (``span[itemprop=uploadDate]``), 取到发行日.
+
+    夹具是兄弟频道条目 ``071426_01`` 的真实页面 (脱敏见 fixtures/README.md).
+    """
+    sibling = fixture(CARIB_ID, "sibling-detail.html")
+    assert 'itemprop="uploadDate"' in sibling
+    assert 'class="spec-title">配信日' in sibling
+
+
+@pytest.mark.asyncio
+async def test_carib_sibling_channel_release_value() -> None:
+    """兄弟频道端到端: 发行日取到规格表的「配信日」行, 时长取到 ISO 8601 属性."""
+    web = FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "sibling-search.html"),
+            "caribbeancom.com/moviepages/071426_01/": fixture(CARIB_ID, "sibling-detail.html"),
+        }
+    )
+    provider = build_provider(CARIB_ID, web)
+
+    result = await provider.fetch(SearchQuery("071426_01"))
+
+    assert result is not None
+    assert result.number == "071426_01"
+    # 站点给的是 ``2026/07/14``, 宿主按落库口径归一成 ``2026-07-14``.
+    assert result.release == "2026-07-14"
+    # ISO 8601 时长属性 ``T01H00M19S`` → 60 分钟 (秒不进位).
+    assert result.runtime == 60
+
+
+def test_carib_iso_duration_regex_accepts_site_form() -> None:
+    """站点的 ISO 8601 时长属性**没有** ``P`` 前缀 (``T00H17M50S``), 正则必须命中.
+
+    实连证据 (2026-11-19): 规格表 ``<span itemprop="duration" content="T00H17M50S">``.
+    """
+    module = _load_carib_module()
+    match = module._ISO_DURATION_RE.match("T00H17M50S")
+    assert match is not None
+    assert match.group("h") == "00"
+    assert match.group("m") == "17"
+    assert match.group("s") == "50"
+
+
+@pytest.mark.asyncio
+async def test_carib_runtime_uses_iso_duration_attribute() -> None:
+    """时长优先取 ``itemprop=duration`` 的 ISO 8601 属性, 换算成分钟 (秒不进位)."""
+    web = FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "sibling-search.html"),
+            "caribbeancom.com/moviepages/071426_01/": fixture(CARIB_ID, "sibling-detail.html"),
+        }
+    )
+    provider = build_provider(CARIB_ID, web)
+
+    result = await provider.fetch(SearchQuery("071426_01"))
+
+    assert result is not None
+    # 01:00:19 → 60 分钟 (秒不进位).
+    assert result.runtime == 60
+
+
+def test_carib_poster_per_channel() -> None:
+    """封面按频道分形态: 主频道 ``/moviepages/<ID>/images/l_l.jpg``, 兄弟频道 ``<频道站>/assets/sample/<ID>/<文件名>``.
+
+    实连证据 (2026-11-19): 兄弟频道页面脚本写着 ``"site_name":"10musume.com"`` (天然むすめ) /
+    ``"site_name":"muramura.tv"`` (ムラムラ) / ``"site_name":"pacopacomama.com"`` (パコパコママ),
+    封面文件名也随频道不同 (``"image_name":"str.jpg"`` / ``"l_hd.jpg"``); 主频道页面没有
+    ``site_name``, 封面是 ``/moviepages/<ID>/images/l_l.jpg``. 站内详情页**没有** ``og:image``.
+    """
+    module = _load_carib_module()
+    from parsel import Selector
+
+    main = Selector(text=fixture(CARIB_ID, "detail.html"))
+    sibling = Selector(text=fixture(CARIB_ID, "sibling-detail.html"))
+
+    assert module.CaribProvider._poster(main, "120916-001") == (
+        "https://www.caribbeancom.com/moviepages/120916-001/images/l_l.jpg"
+    )
+    assert module.CaribProvider._poster(sibling, "071426_01") == (
+        "https://www.10musume.com/assets/sample/071426_01/str.jpg"
+    )
+    # 站内详情页没有 og:image, 封面不得从该属性取.
+    assert main.css('meta[property="og:image"]::attr(content)').get() is None
 
 
 @pytest.mark.asyncio
@@ -793,54 +917,48 @@ def _load_madou_module() -> Any:
     return load_plugin_module(MADOU_ID, PLUGIN_DIST / MADOU_ID)
 
 
+def _load_carib_module() -> Any:
+    """加载 carib 插件模块 (取模块级纯函数)."""
+    from amane.plugins.packaging import load_plugin_module
+
+    return load_plugin_module(CARIB_ID, PLUGIN_DIST / CARIB_ID)
+
+
 @pytest.mark.parametrize(
-    ("dash_title", "detail_title", "tags", "popular", "expected"),
+    ("dash_title", "detail_title", "tags", "expected"),
     [
         pytest.param(
             "MD0362 少妇.mp4在线播放",
             "MD0362 少妇",
             ["少妇"],
-            ["少妇", "白虎"],
             [],
             id="topic-word-only-not-actor",
         ),
         pytest.param(
-            "MD0362 少妇.mp4在线播放",
-            "MD0362",
-            ["少妇"],
-            ["少妇", "白虎"],
-            [],
-            id="topic-word-as-trailing-segment-not-actor",
+            "MKYHM008 空降情欲按摩 痴女催眠师的色欲 唐霏.TS在线播放",
+            "MKYHM008 空降情欲按摩 痴女催眠师的色欲",
+            ["唐霏", "按摩", "痴女"],
+            ["唐霏"],
+            id="real-page-topic-word-in-title-not-actor",
         ),
         pytest.param(
-            "MD0362 某片 梁冪 少妇.mp4在线播放",
-            "MD0362 某片",
-            ["梁冪", "少妇"],
-            ["少妇", "白虎"],
-            ["梁冪"],
-            id="topic-word-after-actor-excluded",
+            "MDSR0002-EP4 性工作者 娼妓 母亲的秘密 苏语棠 李蓉蓉.TS在线播放",
+            "MDSR0002-EP4 性工作者 / 娼妓 母亲的秘密",
+            ["少妇", "李蓉蓉", "美魔女", "苏语棠"],
+            ["苏语棠", "李蓉蓉"],
+            id="real-page-two-actors",
         ),
         pytest.param(
             "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇 中条爱莉.mp4在线播放",
             "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇",
             ["中条爱莉", "口交", "少妇", "无套", "日本"],
-            ["少妇", "口交", "白虎", "骑乘位"],
             ["中条爱莉"],
             id="real-page-topic-word-not-actor",
-        ),
-        pytest.param(
-            "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇 中条爱莉.mp4在线播放",
-            "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇",
-            ["中条爱莉", "口交", "少妇", "无套", "日本"],
-            [],
-            [],
-            id="no-popular-list-yields-no-actor",
         ),
         pytest.param(
             "MD0362 踢爆 少林肉棒替女信徒消灾解厄 梁冪 苡若 欣晴 乔乔.mp4在线播放",
             "MD0362 踢爆 淫僧释永信禅房偷拍实录 少林肉棒替女信徒消灾解厄",
             ["69", "乔乔", "创意", "口交", "后入", "少妇", "梁冪", "欣晴", "白虎", "苡若", "雷梦娜", "骑乘位"],
-            ["3P", "NTR", "OL", "丝袜", "乱伦", "人妻", "企划", "兄妹", "内射", "创意"],
             ["梁冪", "苡若", "欣晴", "乔乔"],
             id="real-page-actors",
         ),
@@ -848,19 +966,54 @@ def _load_madou_module() -> Any:
             "兔子先生 樱花妹性爱实录EP39 第一人称沉浸式性爱 铃木美樱.mp4在线播放",
             "兔子先生 樱花妹性爱实录EP39 第一人称沉浸式性爱",
             ["POV", "口交", "无套", "日本", "白虎", "美臀", "铃木美樱"],
-            ["POV", "口交", "白虎", "美臀"],
             ["铃木美樱"],
             id="real-page-actors-non-numbered-title",
         ),
+        pytest.param(
+            "JDSY210 为了遗产与小叔子乱伦 斑斑.mp4在线播放",
+            "JDSY210 为了遗产与小叔子乱伦",
+            ["乱伦", "斑斑", "无套", "爆乳", "白虎"],
+            ["斑斑"],
+            id="real-page-actor-in-popular-tagcloud",
+        ),
     ],
 )
-def test_madou_actor_extraction(
-    dash_title: str, detail_title: str, tags: list[str], popular: list[str], expected: list[str]
-) -> None:
-    """出演者 = 播放页标题末尾多出来的那一段标签词, 题材词 (热门标签云里的) 不得算演出者."""
+def test_madou_actor_extraction(dash_title: str, detail_title: str, tags: list[str], expected: list[str]) -> None:
+    """出演者 = 播放页标题末尾多出来的那一段标签词, 题材词不得算演出者.
+
+    题材词靠「播放页标题里详情页标题没有的那一段」本身就能分开 —— 实连 150 个真实条目里,
+    播放页标题的末尾段**没有出现过任何题材词**, 末尾段里的词全是出演者名 (与标签栏交叉核对).
+    """
     module = _load_madou_module()
-    actors = module.trailing_actors(detail_title, dash_title, tags, popular)
+    actors = module.trailing_actors(detail_title, dash_title, tags)
     assert actors == expected
+
+
+@pytest.mark.asyncio
+async def test_madou_actor_in_popular_tagcloud_still_parsed() -> None:
+    """假阴性用例: 出演者名进了热门标签云, 仍必须取到该出演者.
+
+    样本是站内真实条目 JDSY210 (为了遗产与小叔子乱伦): 详情页标签栏是
+    ``['乱伦', '斑斑', '无套', '爆乳', '白虎']``, 播放页标题是
+    ``JDSY210 为了遗产与小叔子乱伦 斑斑.mp4在线播放`` —— 出演者「斑斑」是站内的固定台柱
+    演员 (有 ``madou.club/tag/斑斑`` 归档页, 20 个条目), 也在详情页侧栏的热门标签云里
+    (45 项). 热门标签云分不出出演者与题材词 (「斑斑」条目数 194, 与题材词「女友」193 同量级),
+    拿它做白名单式排除会把这批条目全部漏解析.
+    """
+    web = FixtureWeb(
+        {
+            "madou.club/?s=": fixture(MADOU_ID, "jdsy210-search.html"),
+            "dash.madou.club/share/": fixture(MADOU_ID, "jdsy210-dash.html"),
+            "madou.club/jdsy210-": fixture(MADOU_ID, "jdsy210-detail.html"),
+        }
+    )
+    provider = build_provider(MADOU_ID, web)
+
+    result = await provider.fetch(SearchQuery("JDSY210"))
+
+    assert result is not None
+    assert result.number == "JDSY210"
+    assert tuple(actor.name for actor in result.actors) == ("斑斑",)
 
 
 @pytest.mark.asyncio

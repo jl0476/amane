@@ -117,12 +117,6 @@ include = ["src/amane/semantic/onnx.py", "src/amane/media/optional_cv2.py"]
 [tool.ty.overrides.rules]
 unresolved-import = "ignore"
 
-[[tool.ty.overrides]]
-# 插件目录名带点 (mdou.madou), 不是合法 Python 包名 —— 插件之间的相对导入解析不了,
-# 只放宽这一项, 其余类型错误照常报.
-include = ["plugins-dist/"]
-rules = { unresolved-import = "ignore" }
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]

@@ -3,11 +3,13 @@
 站内形态: 条目按**影片 ID** 组织, 详情页地址即 ``/moviepages/<影片 ID>/index.html``.
 影片 ID 形如 ``120916-001`` (六位日期段 + 分隔符 + 三位序号段), 同一批兄弟频道
 (天然むすめ / ムラムラ / パコパコママ) 用下划线写法 (``101526_01``).
+序号段位数站内不固定 (两位 / 三位都有), 分隔符与位数都按入参原样保留.
 
-页脚形态: 详情页的规格表逐行列出「出演 / 配信日 / 再生時間 / シリーズ / タグ」;
-片名在 ``h1[itemprop=name]``, 简介在 ``p[itemprop=description]``; 剧照在
-``a.gallery-item`` 的 ``href`` (``/moviepages/<ID>/images/l/NNN.jpg``), 播放器的封面
-地址在页面脚本里写成 ``/moviepages/<ID>/images/l_l.jpg``.
+页脚形态: 详情页的规格表逐行列出「出演 / 再生時間 / シリーズ / タグ」;
+兄弟频道的页面多一行「配信日」; 片名在 ``h1[itemprop=name]``, 简介在
+``p[itemprop=description]``; 剧照在 ``a.gallery-item`` 的 ``href``
+(``/moviepages/<ID>/images/l/NNN.jpg``), 播放器的封面地址在页面脚本里写成
+``/moviepages/<ID>/images/l_l.jpg``.
 
 编号前缀: 站外索引站把来源名写在番号前 (``caribbeancom-120916-001``), 比对与取值前
 先剥除 —— 与内置 airav / iqqtv 源同一先例.
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import re
 from typing import ClassVar
+from urllib.parse import quote
 
 from parsel import Selector
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,12 +46,17 @@ _ID_RE = re.compile(r"^\d{6}[-_]\d{2,3}$")
 _SOURCE_LABEL = "caribbeancom"
 #: 详情页地址里的影片 ID.
 _DETAIL_ID_RE = re.compile(r"/moviepages/(?P<id>\d{6}[-_]\d{2,3})/")
+#: 页面脚本里写着的频道域名与封面文件名 (兄弟频道的封面地址用它拼):
+#: ``"site_name":"10musume.com"`` / ``"image_name":"str.jpg"``.
+_CHANNEL_HOST_RE = re.compile(r'"site_name"\s*:\s*"(?P<host>[a-z0-9.]+)"')
+_CHANNEL_IMAGE_RE = re.compile(r'"image_name"\s*:\s*"(?P<name>[\w.]+)"')
 #: 站内没有该条目时的页面标记.
 _MISSING_MARKERS = ("404 NOT FOUND", "ページが見つかりません")
 #: 播放时间写法 ``HH:MM:SS``.
 _DURATION_RE = re.compile(r"^(?P<h>\d{1,2}):(?P<m>\d{2}):(?P<s>\d{2})$")
-#: schema.org 的 ``duration`` 属性是 ISO 8601 时长 (``T00H17M50S`` / ``PT17M50S``).
-_ISO_DURATION_RE = re.compile(r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+)S)?)?$")
+#: schema.org 的 ``duration`` 属性是 ISO 8601 时长; 站点给的是**无 ``P`` 前缀**的形态
+#: (``T00H17M50S``), 标准的 ``PT17M50S`` 形态一并接受.
+_ISO_DURATION_RE = re.compile(r"^(?:P(?:(?P<days>\d+)D)?)?(?:T(?:(?P<h>\d+)H)?(?:(?P<m>\d+)M)?(?:(?P<s>\d+)S)?)?$")
 
 
 class CaribConfig(BaseModel):
@@ -104,17 +112,15 @@ class CaribProvider(FilmSourceProvider):
     def _search_terms(self, site_id: str) -> tuple[str, ...]:
         """检索词: 站内写法在前, 入参原样随后.
 
-        站内写法只有一处差异 —— 序号段补足三位 (``101526_01`` → ``101526-001``):
-        兄弟频道的序号段本就两位, 补足会落到另一部片上, 因此只对原本就短的入参补.
+        站内影片 ID 的分隔符与序号段位数都按入参原样保留 —— 兄弟频道的序号段本就两位,
+        补足三位会落到另一部 (或不存在的) 片上, 因此不做位数改写.
         """
-        terms = [site_id, site_id.replace("-", "_")]
+        terms = [site_id]
         if "-" in site_id:
-            terms.append(site_id.replace("-", ""))
+            terms.append(site_id.replace("-", "_"))
         return tuple(dict.fromkeys(term for term in terms if term))[: self._config.search_variants]
 
     def _search_url(self, term: str) -> str:
-        from urllib.parse import quote
-
         return f"{self._base_url}/search/?q={quote(term)}"
 
     async def _get(self, url: str) -> str:
@@ -249,7 +255,11 @@ class CaribProvider(FilmSourceProvider):
 
     @staticmethod
     def _release(selector: Selector) -> str | None:
-        """配信日: ``2026/11/19`` 形态, 落库前交给宿主归一."""
+        """配信日: 规格表「配信日」一行的 ``span[itemprop=uploadDate]`` 文本 (``2026/10/15`` 形态).
+
+        只有兄弟频道 (天然むすめ / ムラムラ / パコパコママ) 的页面带这一行; 主频道的详情页
+        没有任何日期字段, 此时返回 None (宿主按缺字段处理).
+        """
         value = selector.css('span[itemprop="uploadDate"]::text').get()
         if value is None:
             return None
@@ -289,10 +299,20 @@ class CaribProvider(FilmSourceProvider):
 
     @staticmethod
     def _poster(selector: Selector, site_id: str) -> str | None:
-        """封面: 播放器用的横版图 ``/moviepages/<ID>/images/l_l.jpg``."""
-        poster = selector.css('meta[property="og:image"]::attr(content)').get()
-        if poster:
-            return poster.strip() or None
+        """封面: 按频道分两种形态.
+
+        主频道 (カリビアンコム) 的封面是 ``/moviepages/<ID>/images/l_l.jpg``; 兄弟频道
+        (天然むすめ / ムラムラ / パコパコママ) 的页面没有这个地址, 封面在各自频道站点的
+        ``/assets/sample/<ID>/<文件名>`` —— 频道域名与文件名写在页面脚本的 ``site_name`` /
+        ``image_name`` 里 (各频道文件名不同: ``str.jpg`` / ``l_hd.jpg``).
+        站内详情页**没有** ``og:image``.
+        """
+        text = selector.get()
+        channel = _CHANNEL_HOST_RE.search(text)
+        if channel is not None:
+            image = _CHANNEL_IMAGE_RE.search(text)
+            name = image.group("name") if image is not None else "str.jpg"
+            return f"https://www.{channel.group('host')}/assets/sample/{site_id}/{name}"
         return f"https://www.caribbeancom.com/moviepages/{site_id}/images/l_l.jpg"
 
     @staticmethod
@@ -316,7 +336,9 @@ def site_id_of(number: str) -> str | None:
     """入参 → 站内影片 ID; 不是站内 ID 形态时返回 None.
 
     剥除站外索引写法的前缀 (``caribbeancom-120916-001`` / ``caribbeancom_120916-001``),
-    与内置 airav / iqqtv 源同一先例; 分隔符与序号段位数按站内写法归一.
+    与内置 airav / iqqtv 源同一先例; 分隔符与序号段位数按入参原样保留 —— 站内 ID 的序号段
+    位数不固定 (兄弟频道两位 ``101526_01``, 主频道三位 ``120916-001``), 补足位数得到的是
+    不存在的 ID.
     """
     text = number.strip()
     if not text:
@@ -331,9 +353,7 @@ def site_id_of(number: str) -> str | None:
         text = rest
     if not _ID_RE.fullmatch(text):
         return None
-    date_part, seq_part = text.split("-", 1) if "-" in text else text.split("_", 1)
-    separator = "-" if "-" in text else "_"
-    return f"{date_part}{separator}{seq_part.zfill(3)}"
+    return text
 
 
 class Plugin(FilmSourcePlugin):

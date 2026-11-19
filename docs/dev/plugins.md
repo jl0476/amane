@@ -31,7 +31,7 @@
 
 `plugins-dist/` 里的插件共用同一套契约 (只从 `amane.plugin` 导入、声明 `content_types` 与 `urls`、站点地址走 `scraping.site_config.<插件 id>`), 与内置来源无差别. 未实现的站点与放弃原因记在 `plugins-dist/ABANDONED.md`.
 
-`plugins-dist/` 的源码与宿主代码受同一套门禁约束: `ruff` / `pyright` / `ty` 都覆盖该目录 (`Justfile` 的 `CHECK_DIRS` 与 `pyproject.toml` 的 `[tool.pyright] include` / `[tool.ty] src`). 插件目录名带点 (`mdou.madou`), 不是合法 Python 包名, 因此 `ty` 对该目录放宽 `unresolved-import` 一项, 其余类型错误照常报.
+`plugins-dist/` 的源码与宿主代码受同一套门禁约束: `ruff` / `pyright` / `ty` 都覆盖该目录 (`Justfile` 的 `CHECK_DIRS` 与 `pyproject.toml` 的 `[tool.pyright] include` / `[tool.ty] src`). 插件目录名带点 (`mdou.madou`), 不是合法 Python 包名, `ty` 静态解析不了插件之间的相对导入 —— 插件因此在 `if TYPE_CHECKING:` 分支里改用绝对导入 (`from madou_family import ...`), 运行期仍走相对导入; 这样 `ty` 能解析到基类, 成员访问检查照常生效, 无需豁免任何规则.
 
 ## 进程内重建
 

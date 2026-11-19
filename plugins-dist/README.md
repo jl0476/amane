@@ -26,8 +26,9 @@
 
 本目录的源码与宿主代码受同一套门禁约束: `ruff` / `pyright` / `ty` 都覆盖 `plugins-dist/`
 (`Justfile` 的 `CHECK_DIRS` 与 `pyproject.toml` 的 `[tool.pyright] include` / `[tool.ty] src`).
-插件目录名带点 (`mdou.madou`), 不是合法 Python 包名, 因此 `ty` 对本目录放宽
-`unresolved-import` 一项, 其余类型错误照常报.
+插件目录名带点 (`mdou.madou`), 不是合法 Python 包名, `ty` 静态解析不了插件之间的相对导入 ——
+插件因此在 `if TYPE_CHECKING:` 分支里改用绝对导入, 运行期仍走相对导入. 这样 `ty` 能解析到基类,
+成员访问等类型检查照常生效, 无需豁免任何规则.
 
 ## 目录清单
 
