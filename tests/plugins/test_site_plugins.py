@@ -20,13 +20,16 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import ValidationError
 
+from amane.config import SiteConfig
 from amane.crawlers.factory import CrawlerFactory
 from amane.crawlers.http import HttpClient
 from amane.crawlers.models import SearchQuery
+from amane.net.http import RateLimiters, WebClient
 from amane.plugin import (
     FilmSourcePlugin,
     FilmSourceProvider,
     PluginContext,
+    RequestError,
     SourceCapability,
     SourceError,
 )
@@ -1291,3 +1294,93 @@ def test_mmtv_abandoned_recorded() -> None:
     text = record.read_text(encoding="utf-8")
     assert "mmtv" in text.lower()
     assert "7mmtv" in text.lower()
+
+
+# -- miss_av 未命中语义: 走真实 HTTP 链路 (替身掩盖了 HTTP 状态码) ----------------
+
+
+@pytest.mark.asyncio
+async def test_missav_real_404_returns_none() -> None:
+    """详情页返 HTTP 404 时未命中语义成立 —— 走真实 WebClient 链路.
+
+    替身 FixtureWeb 直接返回正文, 绕过了宿主对 404 抛 RequestError 的行为, 因此
+    夹具回放测不到这条路径. 本用例起一个本地 HTTP 服务返回 404 与正文, 用真实
+    WebClient/HttpClient 打过去.
+    """
+    import http.server
+    import threading
+
+    body = "<html><body>404</body></html>"
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            payload = body.encode()
+            self.send_response(404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        web = WebClient(limiters=RateLimiters(default_rate=300))
+        http = HttpClient(web=web)
+        plugin = load_plugin(MISSAV_ID)
+        context = PluginContext(
+            source_id=MISSAV_ID,
+            http_client=http,
+            web_client=web,
+            data_dir=PLUGIN_DIST / MISSAV_ID,
+            site_config=SiteConfig(base_url=f"http://127.0.0.1:{port}"),
+        )
+        provider = plugin.build(context, plugin.configuration_model().model_validate({}))
+        assert await provider.fetch(SearchQuery("SSIS-276")) is None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.asyncio
+async def test_missav_real_500_raises() -> None:
+    """非 404 的失败仍冒泡 —— 只有「站内没有该条目」才归一为未命中."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            payload = b"server error"
+            self.send_response(500)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        web = WebClient(limiters=RateLimiters(default_rate=300), max_retries=0)
+        http = HttpClient(web=web)
+        plugin = load_plugin(MISSAV_ID)
+        context = PluginContext(
+            source_id=MISSAV_ID,
+            http_client=http,
+            web_client=web,
+            data_dir=PLUGIN_DIST / MISSAV_ID,
+            site_config=SiteConfig(base_url=f"http://127.0.0.1:{port}"),
+        )
+        provider = plugin.build(context, plugin.configuration_model().model_validate({}))
+        with pytest.raises(RequestError):
+            await provider.fetch(SearchQuery("SSIS-276"))
+    finally:
+        server.shutdown()
+        server.server_close()

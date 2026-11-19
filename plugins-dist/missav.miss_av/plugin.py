@@ -45,6 +45,7 @@ from amane.plugin import (
     Language,
     MediaMetadata,
     PluginContext,
+    RequestError,
     SearchQuery,
     SourceCapability,
     SourceDescriptor,
@@ -186,6 +187,8 @@ class MissavProvider(FilmSourceProvider):
     async def _search(self, locale: str, number: str) -> str | None:
         """检索页取条目地址; 结果 slug 与入参同番号才算命中."""
         html = await self._get(self._search_url(locale, number))
+        if html is None:
+            return None
         for href, slug in self._entries(html)[: self._config.result_limit]:
             if self._slug_matches(slug, number):
                 return href
@@ -197,11 +200,20 @@ class MissavProvider(FilmSourceProvider):
     def _detail_url(self, locale: str, number: str) -> str:
         return f"{self._base_url}/{locale}/{quote(number)}"
 
-    async def _get(self, url: str) -> str:
-        """取页面正文; cookie 由站点配置逐请求显式传参."""
+    async def _get(self, url: str) -> str | None:
+        """取页面正文; cookie 由站点配置逐请求显式传参.
+
+        站内没有该条目时下发的是 HTTP 404 —— 宿主对 404 抛 RequestError 且不把响应体
+        交给插件, 所以这里把 404 归一为 None (未命中); 其余状态码照常冒泡.
+        """
         site_config = self._context.site_config
         cookies = dict(site_config.cookie) if site_config and site_config.cookie else None
-        return await self._context.http_client.get_html(url, cookies=cookies)
+        try:
+            return await self._context.http_client.get_html(url, cookies=cookies)
+        except RequestError as exc:
+            if exc.http_status == 404:
+                return None
+            raise
 
     def _entries(self, html: str) -> list[tuple[str, str]]:
         """检索结果里的 (详情页地址, 条目 slug)."""
@@ -238,6 +250,8 @@ class MissavProvider(FilmSourceProvider):
     async def _scrape(self, url: str, number: str) -> MediaMetadata | None:
         """取详情页并解析; 站内没有该条目返 None, 结构不可解析抛 SourceError."""
         html = await self._get(url)
+        if html is None:
+            return None
         entry = self.detail_entry(html, url)
         if entry is None:
             return None
