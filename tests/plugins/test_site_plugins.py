@@ -70,6 +70,8 @@ class FixtureWeb:
     def __init__(self, routes: dict[str, str]) -> None:
         self._routes = routes
         self.requested: list[str] = []
+        self.cookies: list[dict[str, str]] = []
+        """逐请求带上的 cookie —— 年龄确认门一类断言看它."""
 
     async def get_text(
         self,
@@ -80,6 +82,7 @@ class FixtureWeb:
         encoding: str = "utf-8",
     ) -> str:
         self.requested.append(url)
+        self.cookies.append(dict(cookies or {}))
         for pattern, body in self._routes.items():
             if pattern in url:
                 return body
@@ -1394,3 +1397,327 @@ def test_missav_content_types_declared() -> None:
     """descriptor 声明站点实际承载的内容类型 —— 含中文系 (站内麻豆傳媒 栏目)."""
     descriptor = load_plugin(MISSAV_ID).descriptor()
     assert descriptor.content_types == frozenset({"censored", "uncensored", "amateur", "fc2", "chinese"})
+
+
+# ---------------------------------------------------------------------------
+# 任务 5: hbox_jp 厂商站插件
+# ---------------------------------------------------------------------------
+
+HBOX_ID = "hbox.hbox_jp"
+
+#: 夹具条目的站内品番 (厂商自有品番) —— 页面标题里写作 ``EVIS-489``.
+HBOX_NUMBER = "EVIS-489"
+#: 详情页 GTM 数据块里的品番是站内写法 (小写 + 无连字符).
+HBOX_PRODUCT_NUMBER = "evis00489"
+HBOX_TITLE = "濃厚口臭鼻舐めレズ EVIS-489"
+HBOX_ACTORS = (
+    "阿部乃みく",
+    "北乃みれい",
+    "小春",
+    "斉藤みゆ",
+    "瀬戸すみれ",
+    "冬愛ことね",
+    "夏日風",
+    "NIMO",
+    "日向菜々子",
+    "星あめり",
+    "宮沢ゆかり",
+)
+HBOX_TAGS = ("淫語", "レズ", "痴女", "出演者多数")
+HBOX_LABEL = "ゑびすさん/妄想族"
+HBOX_MAKER = "株式会社DMM.com"
+HBOX_SERIES = "濃厚口臭鼻舐めレズ"
+HBOX_RELEASE = "2023-10-03"
+#: 站内时长以秒计 (GTM 数据块的 screen_time); 宿主 runtime 口径是分钟.
+HBOX_RUNTIME = 120
+HBOX_COVER = "https://hbox.jp/image3/content/694195/cover.jpg"
+HBOX_GALLERY = "https://hbox.jp/image3/content/694195/gallery_1.jpg"
+HBOX_DETAIL_URL = "https://hbox.jp/category/movie/av/=/cid/694195"
+
+
+def hbox_web() -> FixtureWeb:
+    """HBOX 回放: 检索页 → 详情页; 检索结果的链接是站内条目地址."""
+    return FixtureWeb(
+        {
+            "hbox.jp/search_result/": fixture(HBOX_ID, "search.html"),
+            "hbox.jp/category/movie/av/=/cid/694195": fixture(HBOX_ID, "detail.html"),
+        }
+    )
+
+
+def test_hbox_jp_config_model_boundaries() -> None:
+    """config_model 参数边界: 空配置合法, 多余键 / 越界值 / 错类型一律拒绝.
+
+    布尔项按宿主既有口径 (pydantic 默认宽松转换) 处理, 与其它插件一致.
+    """
+    model = load_plugin(HBOX_ID).configuration_model()
+    assert model.model_validate({}) is not None
+    assert model.model_validate({"result_limit": 1}) is not None
+    assert model.model_validate({"age_gate_cookie": False}) is not None
+    for payload in (
+        {"unknown": 1},
+        {"result_limit": 0},
+        {"result_limit": -1},
+        {"result_limit": 200},
+        {"result_limit": "many"},
+        {"result_limit": 1.5},
+    ):
+        with pytest.raises(ValidationError):
+            model.model_validate(payload)
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_search_and_detail_parsed() -> None:
+    """hbox.jp 回放: 检索命中 → 详情 → 番号 / 片名 / 演员 / 标签 / 片商 / 发行日 / 时长 / 封面齐全."""
+    web = hbox_web()
+    provider = build_provider(HBOX_ID, web)
+
+    result = await provider.fetch(SearchQuery(HBOX_NUMBER))
+
+    assert result is not None
+    assert result.number == HBOX_NUMBER
+    assert result.external_id == HBOX_PRODUCT_NUMBER
+    assert result.title == HBOX_TITLE
+    assert tuple(actor.name for actor in result.actors) == HBOX_ACTORS
+    assert set(HBOX_TAGS) <= set(result.tags)
+    assert result.studio == HBOX_LABEL
+    assert result.publisher == HBOX_MAKER
+    assert result.series == HBOX_SERIES
+    assert result.release == HBOX_RELEASE
+    assert result.runtime == HBOX_RUNTIME
+    assert result.poster_urls == [HBOX_COVER]
+    assert HBOX_GALLERY in result.thumb_urls
+    assert result.source_url == HBOX_DETAIL_URL
+    # 检索先于详情: 请求序列里搜索页在详情页之前.
+    assert web.requested[0].startswith("https://hbox.jp/search_result/")
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_age_gate_handling() -> None:
+    """年龄确认门: 每个请求都带放行 cookie ``age_check_ok=true``.
+
+    站点根路径与检索页在缺 cookie 时 302 到 ``/age_check`` —— 放行标记由前端脚本
+    写进 cookie, 插件逐请求显式带上.
+    """
+    web = hbox_web()
+    provider = build_provider(HBOX_ID, web)
+
+    await provider.fetch(SearchQuery(HBOX_NUMBER))
+
+    assert web.cookies, "未发出任何带 cookie 的请求"
+    assert all(cookies.get("age_check_ok") == "true" for cookies in web.cookies), web.cookies
+    assert len(web.cookies) == len(web.requested)
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_age_gate_cookie_from_site_config() -> None:
+    """站点配置里的 cookie 与放行标记合并 —— 用户凭据不被年龄确认标记覆盖."""
+    web = hbox_web()
+    plugin = load_plugin(HBOX_ID)
+    context = PluginContext(
+        source_id=HBOX_ID,
+        http_client=HttpClient(web=cast(Any, web)),
+        web_client=cast(Any, web),
+        data_dir=PLUGIN_DIST / HBOX_ID,
+        site_config=SiteConfig(cookie={"session": "abc"}),
+    )
+    provider = plugin.build(context, plugin.configuration_model().model_validate({}))
+
+    await provider.fetch(SearchQuery(HBOX_NUMBER))
+
+    assert web.cookies
+    for cookies in web.cookies:
+        assert cookies.get("session") == "abc"
+        assert cookies.get("age_check_ok") == "true"
+
+
+def test_hbox_jp_content_types_declared() -> None:
+    """descriptor 的 content_types 为 {censored, amateur} (站内 AV 与素人两大栏目)."""
+    descriptor = load_plugin(HBOX_ID).descriptor()
+    assert descriptor.content_types == frozenset({"censored", "amateur"})
+    assert descriptor.supports(SourceCapability.FILM_METADATA)
+    assert descriptor.urls[0].startswith("https://hbox.jp")
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_miss_returns_none() -> None:
+    """检索未命中 → None; 详情页明确没有该条目 → None."""
+    web = FixtureWeb({"hbox.jp/search_result/": fixture(HBOX_ID, "no_result.html")})
+    provider = build_provider(HBOX_ID, web)
+    assert await provider.fetch(SearchQuery("ZZZZ-999")) is None
+
+    missing = FixtureWeb(
+        {
+            "hbox.jp/search_result/": fixture(HBOX_ID, "search.html"),
+            "hbox.jp/category/movie/av/=/cid/694195": fixture(HBOX_ID, "missing.html"),
+        }
+    )
+    provider = build_provider(HBOX_ID, missing)
+    assert await provider.fetch(SearchQuery(HBOX_NUMBER)) is None
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_source_error_classification() -> None:
+    """详情页结构不可解析 → SourceError (不静默返回 None)."""
+    web = FixtureWeb(
+        {
+            "hbox.jp/search_result/": fixture(HBOX_ID, "search.html"),
+            "hbox.jp/category/movie/av/=/cid/694195": "<html><body><div>没有条目结构</div></body></html>",
+        }
+    )
+    provider = build_provider(HBOX_ID, web)
+    with pytest.raises(SourceError):
+        await provider.fetch(SearchQuery(HBOX_NUMBER))
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_install_chain(tmp_path: Path) -> None:
+    """安装 API 全链: HTTP 安装端点 → 发现 → descriptor 可见 → provider 构建成功."""
+    from httpx2 import ASGITransport, AsyncClient
+
+    from amane.api.routes import API_PREFIX
+    from amane.config import HotSettings
+    from tests.api.conftest import make_app
+
+    data_dir = tmp_path / "data"
+    app = make_app(HotSettings(), data_dir, tmp_path / "logs", tmp_path / "files", safe_dirs="ALLOW_ALL")
+    ctx = app.router.lifespan_context(app)
+    await ctx.__aenter__()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/") as client:
+            response = await client.post("plugins", data={"path": str(PLUGIN_DIST / HBOX_ID)})
+            assert response.status_code == 201, response.text
+            ids = {item["descriptor"]["id"] for item in response.json()["items"]}
+            assert HBOX_ID in ids
+            assert response.json()["failures"] == []
+    finally:
+        await ctx.__aexit__(None, None, None)
+
+    manager = PluginManager.discover(data_dir)
+    assert not manager.failures, [failure.error for failure in manager.failures]
+    assert manager.has_film_plugin(HBOX_ID)
+    descriptor = manager.descriptor(HBOX_ID)
+    assert descriptor is not None
+    assert descriptor.content_types == frozenset({"censored", "amateur"})
+
+    factory = CrawlerFactory(
+        HttpClient(web=AsyncMock()),
+        data_dir=data_dir,
+        plugin_manager=manager,
+    )
+    provider = await factory.get(HBOX_ID)
+    assert provider is not None
+    assert isinstance(provider, FilmSourceProvider)
+
+
+# ---------------------------------------------------------------------------
+# 番号归一: 站内写法差异
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        pytest.param("EVIS-489", "EVIS-489", id="site-form"),
+        pytest.param("evis-489", "evis-489", id="lower-case"),
+        pytest.param("  EVIS-489  ", "EVIS-489", id="surrounding-space"),
+        pytest.param("EVIS489", "EVIS489", id="no-separator"),
+        pytest.param("EVIS_489", "EVIS_489", id="underscore-separator"),
+    ],
+)
+async def test_hbox_jp_number_normalization(query: str, expected: str) -> None:
+    """番号归一: 检索词用入参原样写法 —— 站内标题里写什么就用什么, 折叠写法反而检索不到."""
+    web = hbox_web()
+    provider = build_provider(HBOX_ID, web)
+    await provider.fetch(SearchQuery(query))
+
+    search_urls = [url for url in web.requested if "/search_result/" in url]
+    assert search_urls, "未发起检索请求"
+    assert search_urls[0].endswith(expected.replace("-", "-")), search_urls[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="blank"),
+        pytest.param("not-a-number", id="no-digits"),
+        pytest.param("ABC", id="letters-only"),
+        pytest.param("123", id="digits-only"),
+        pytest.param("-EVIS-489", id="leading-separator"),
+        pytest.param("EVIS 489", id="space-inside"),
+    ],
+)
+async def test_hbox_jp_invalid_number_returns_none(query: str) -> None:
+    """非法番号不发检索请求, 直接返 None (未命中语义)."""
+    web = hbox_web()
+    provider = build_provider(HBOX_ID, web)
+
+    assert await provider.fetch(SearchQuery(query)) is None
+    assert not [url for url in web.requested if "/search_result/" in url]
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_detail_number_mismatch_returns_none() -> None:
+    """详情页的站内品番与入参不一致 → None (拿到的不是同一部, 不能静默返回)."""
+    detail = fixture(HBOX_ID, "detail.html")
+    patched = detail.replace('"product_number":"evis00489"', '"product_number":"evis00490"')
+    assert patched != detail, "夹具未改动, 用例失去意义"
+
+    web = FixtureWeb(
+        {
+            "hbox.jp/search_result/": fixture(HBOX_ID, "search.html"),
+            "hbox.jp/category/movie/av/=/cid/694195": patched,
+        }
+    )
+    provider = build_provider(HBOX_ID, web)
+
+    assert await provider.fetch(SearchQuery(HBOX_NUMBER)) is None
+
+
+def test_hbox_jp_number_folding() -> None:
+    """站内品番的折叠比较: 只留字母段 + 数字段 (分隔符 / 大小写 / 前导零 / 尾段不参与)."""
+    from amane.plugins.packaging import load_plugin_module
+
+    module = load_plugin_module(HBOX_ID, PLUGIN_DIST / HBOX_ID)
+    same = module.same_number
+
+    # 站内同一部的写法差异.
+    assert same("evis00489", "EVIS-489")
+    assert same("SDMU-321", "SDMU-321")
+    assert same("SDMM-132-01", "SDMM-132")
+    assert same("h_910vrtm00141", "VRTM-00141")
+    assert same("MXGS070", "MXGS-070")
+    assert same("SDMM070", "SDMM-70")
+    # 不同一部.
+    assert not same("EVIS-489", "EVIS-490")
+    assert not same("EVIS-489", "SDMU-321")
+    assert not same("SDMM-132-01", "SDMM-242")
+    # 不是番号形态.
+    for invalid in ("", "   ", "not-a-number", "ABC", "123", "EVIS 489"):
+        assert module.canonical_number(invalid) is None, invalid
+
+
+@pytest.mark.asyncio
+async def test_hbox_jp_content_id_path() -> None:
+    """关掉检索后按站内影片 ID 直取详情页 (``/contents/<影片 ID>``).
+
+    该地址与栏目无关, 一次请求拿到条目 —— 不受「品番是否出现在可检索文本里」的限制.
+    """
+    web = FixtureWeb({"hbox.jp/contents/694195": fixture(HBOX_ID, "contents.html")})
+    provider = build_provider(HBOX_ID, web, config={"use_search": False})
+
+    result = await provider.fetch(SearchQuery("694195"))
+
+    assert result is not None
+    assert result.number == "694195"
+    assert result.external_id == HBOX_PRODUCT_NUMBER
+    assert result.title == HBOX_TITLE
+    assert tuple(actor.name for actor in result.actors) == HBOX_ACTORS
+    # 直取详情页: 不发检索请求.
+    assert web.requested == ["https://hbox.jp/contents/694195"]
+    # 品番不是影片 ID —— 直取路径下返未命中.
+    assert await provider.fetch(SearchQuery(HBOX_NUMBER)) is None
