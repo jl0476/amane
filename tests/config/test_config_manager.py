@@ -1077,3 +1077,69 @@ def test_site_config_model_boundaries(payload: dict[str, Any], invalid: bool) ->
         return
     cfg = ScrapingConfig.model_validate({"site_config": {"acme.carib": payload}})
     assert cfg.site_config["acme.carib"] == SiteConfig.model_validate(payload)
+
+
+def test_site_config_plugin_key_value_is_copied() -> None:
+    """插件 id 键的值与调用方对象不共享引用 (与内置键同口径).
+
+    ``SiteConfig`` 未 frozen (cookie 字典可原地改), 直传原值会让用户传入对象与内部配置互相影响.
+    """
+    source = SiteConfig(cookie={"token": "t"})
+    cfg = ScrapingConfig.model_validate({"site_config": {"acme.carib": source}})
+
+    stored = cfg.site_config["acme.carib"]
+    assert stored is not source
+    stored.cookie["token"] = "mutated"
+
+    assert source.cookie == {"token": "t"}, "内部配置不得改写调用方传入的对象"
+
+
+def test_site_config_builtin_key_value_is_copied() -> None:
+    """内置键与插件 id 键同口径: 值与调用方对象不共享引用."""
+    source = SiteConfig(cookie={"token": "t"})
+    cfg = ScrapingConfig.model_validate({"site_config": {"javdb": source}})
+
+    stored = cfg.site_config["javdb"]
+    assert stored is not source
+    stored.cookie["token"] = "mutated"
+
+    assert source.cookie == {"token": "t"}, "内部配置不得改写调用方传入的对象"
+
+
+def test_site_config_plugin_key_value_isolated_from_builtin_key() -> None:
+    """同名插件 id 键与内置键的值互不共享 cookie 字典."""
+    cfg = ScrapingConfig.model_validate(
+        {"site_config": {"javdb": {"cookie": {"token": "t"}}, "acme.carib": {"cookie": {"token": "t"}}}}
+    )
+
+    assert cfg.site_config["javdb"].cookie is not cfg.site_config["acme.carib"].cookie
+
+
+def test_changed_site_config_keys_detects_actual_changes() -> None:
+    """changed_site_config_keys: 只报实际改动的键 (前端按整段回传, 未编辑的键原样返回)."""
+    hot = HotSettings.model_validate(
+        {"scraping": {"site_config": {"javdb": {"use_proxy": False}, "acme.carib": {"rate_limit": 1.0}}}}
+    )
+    manager = ConfigManager(cold=ColdSettings(), hot=hot)
+
+    unchanged = manager.changed_site_config_keys(
+        {"scraping": {"site_config": {"javdb": {"use_proxy": False}, "acme.carib": {"rate_limit": 1.0}}}}
+    )
+    assert unchanged == ()
+
+    changed = manager.changed_site_config_keys(
+        {"scraping": {"site_config": {"javdb": {"use_proxy": True}, "acme.carib": {"rate_limit": 1.0}}}}
+    )
+    assert changed == ("javdb",)
+
+    added = manager.changed_site_config_keys({"scraping": {"site_config": {"acme.new": {}}}})
+    assert added == ("acme.new",)
+
+
+def test_changed_site_config_keys_ignores_other_sections() -> None:
+    """本次不触及 site_config (改别的 section) → 无写入键."""
+    hot = HotSettings()
+    manager = ConfigManager(cold=ColdSettings(), hot=hot)
+
+    assert manager.changed_site_config_keys({"network": {"timeout": 20.0}}) == ()
+    assert manager.changed_site_config_keys({"scraping": {"crop_poster": False}}) == ()

@@ -448,8 +448,10 @@ class ScrapingConfig(BaseModel):
         plugins/manager.py::validate_hot_settings 分层校验."""
         if not isinstance(v, dict):
             return v
-        plugin_keys = {_site_value(key): val for key, val in v.items() if is_external_source_id(_site_value(key))}
-        return {**_complete_frozen_dict(v, {str(site): {} for site in SiteName}), **plugin_keys}
+        normalized = {_site_value(key): val for key, val in v.items()}
+        builtin = _complete_frozen_dict(normalized, {str(site): {} for site in SiteName})
+        plugin_keys = {key: val for key, val in normalized.items() if is_external_source_id(key)}
+        return {**_copy_site_config_values(builtin), **_copy_site_config_values(plugin_keys)}
 
     @field_validator("field_priority")
     @classmethod
@@ -550,6 +552,18 @@ def _complete_frozen_dict(provided: Any, defaults: dict[str, Any]) -> Any:
         return provided
     overlay = {_site_value(k): val for k, val in provided.items() if _site_value(k) in defaults}
     return {k: overlay[k] if k in overlay else copy(v) for k, v in defaults.items()}
+
+
+def _copy_site_config_values(values: dict[str, Any]) -> dict[str, Any]:
+    """拷贝各键的值: ``SiteConfig`` 未 frozen (cookie 字典可原地改), 与调用方共享引用会让
+    用户传入对象与内部配置互相影响. 内置键与插件 id 键同口径.
+
+    ``SiteConfig`` 实例按深拷贝处理 (含 cookie / official_routes / languages); 原始 dict 由
+    pydantic 校验时新建模型与嵌套对象, 无需另行拷贝.
+    """
+    return {
+        key: value.model_copy(deep=True) if isinstance(value, SiteConfig) else value for key, value in values.items()
+    }
 
 
 def _reorder_route(eligible: list[Any], order: list[str]) -> list[str]:
@@ -1226,6 +1240,34 @@ class ConfigManager:
         current = self._hot.model_dump()
         merged = _deep_merge(current, patch)
         return HotSettings(**merged)
+
+    def changed_site_config_keys(self, patch: HotSettings | dict) -> tuple[str, ...]:
+        """本次补丁实际改动的 ``scraping.site_config`` 键.
+
+        ``site_config`` 是全量 dict (前端按整段回传), patch 里列出的键不等于本次改动的键:
+        未编辑的键原样回传, 不应参与「本次写入」的引用校验 (否则插件卸载后的残留键会阻塞
+        无关写入). 只有取值与当前配置不同的键算改动; 删除的键不在 patch 里, 不参与判定
+        (删除残留键本就该放行).
+        """
+        if isinstance(patch, HotSettings):
+            patch = patch.model_dump(exclude_unset=True)
+        if not isinstance(patch, dict):
+            return ()
+        scraping = patch.get("scraping")
+        if not isinstance(scraping, dict):
+            return ()
+        site_config = scraping.get("site_config")
+        if not isinstance(site_config, dict):
+            return ()
+
+        current = self._hot.scraping.site_config
+        changed: list[str] = []
+        for key, value in site_config.items():
+            name = str(key)
+            existing = current.get(name)
+            if existing is None or existing != SiteConfig.model_validate(value):
+                changed.append(name)
+        return tuple(changed)
 
     def _persist(self, hot: HotSettings) -> None:
         """临时文件 + os.replace."""

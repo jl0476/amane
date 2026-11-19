@@ -13,27 +13,25 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 from urllib.parse import urljoin
 
 import numpy as np
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
+from ..config import SiteConfig
+from ..crawlers.actor.models import ActorMetadata
+from ..crawlers.http import HttpClient
+from ..crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from ..db.models import Metadata
 from ..enums import LinkMode, MoveMode
 from ..media.crop import FaceDetector as FaceDetector
 from ..net.connectivity import ConnectivityOutcome
 from ..net.errors import FailureReason, SourceError
+from ..net.http import WebClient
 from ..parsing.file_info import ContentType, FileInfo, Mosaic
 from .models import ExtensionDescriptor, PluginConfig, SourceDescriptor
-
-if TYPE_CHECKING:
-    from ..config import SiteConfig
-    from ..crawlers.actor.models import ActorMetadata
-    from ..crawlers.http import HttpClient
-    from ..crawlers.models import FetchOptions, MediaMetadata, SearchQuery
-    from ..net.http import WebClient
 
 
 class EmptyPluginConfig(BaseModel):

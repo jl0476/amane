@@ -93,9 +93,15 @@ async def update_plugin(
     patch = {"plugins": {plugin_id: merged.model_dump(mode="json")}}
     try:
         preview = config.preview(patch)
-        # 显式写入路径 (设计 §4.7): 同 PATCH /config — require_available 保持 False, 三类新增
+        # 显式写入路径 (设计 §4.7): 同 PATCH /config — require_available 保持 False, 四类新增
         # 引用按 strict 校验; 引用已禁用插件 (例如停用被 face_detector 引用的插件) 同样 422.
-        manager.validate_hot_settings(preview, require_available=False, strict_reference_checks=True)
+        # site_config 的存在性校验只看本次写入的键: 其它插件卸载后的残留键不阻塞本请求.
+        manager.validate_hot_settings(
+            preview,
+            require_available=False,
+            strict_reference_checks=True,
+            written_site_config_keys=config.changed_site_config_keys(patch),
+        )
         config.update(patch)
     except (KeyError, ValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

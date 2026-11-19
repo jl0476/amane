@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from structlog.testing import capture_logs
 
 from amane.aggregate import build_graph, compile_priority
+from amane.app.runtime import build_network_stack
 from amane.config import HotSettings, PluginConfig, SiteConfig
 from amane.crawlers.factory import CrawlerFactory
 from amane.crawlers.http import HttpClient
@@ -2616,3 +2617,156 @@ def test_poster_route_with_plugin_id_e2e(tmp_path: Path) -> None:
     )
     graph = build_graph(fp, {})
     assert [node.site for node in graph.field_chains[MetadataField.TITLE]] == ["javdb", "acme.carib"]
+
+
+# ---------------------------------------------------------------------------
+# P5 任务 1 审核 P2-3: strict 的存在性/启用性校验只针对本次写入的 site_config 键
+# ---------------------------------------------------------------------------
+
+
+def test_site_config_strict_only_checks_written_keys() -> None:
+    """残留键 + 无关写入 → 通过: 历史残留键不阻塞与该插件无关的写入.
+
+    卸载插件后 ``scraping.site_config.<plugin_id>`` 成为残留键; strict 校验只看本次请求
+    实际写入的键, 残留键不参与判定.
+    """
+    manager = plugin_manager()
+    hot = site_config_hot({"acme.gone": {}})
+    manager.validate_hot_settings(
+        hot,
+        require_available=False,
+        strict_reference_checks=True,
+        written_site_config_keys=(),
+    )
+
+
+def test_site_config_strict_rejects_written_unregistered_key() -> None:
+    """本次显式写入未注册插件 id 键 → strict 报错 (显式写入须先注册)."""
+    manager = plugin_manager()
+    hot = site_config_hot({"acme.gone": {}})
+    with pytest.raises(ValueError, match=r"acme\.gone"):
+        manager.validate_hot_settings(
+            hot,
+            require_available=False,
+            strict_reference_checks=True,
+            written_site_config_keys=("acme.gone",),
+        )
+
+
+def test_site_config_strict_rejects_written_disabled_key() -> None:
+    """本次显式写入已禁用插件 id 键 → strict 报错 (显式写入须先启用)."""
+    manager = plugin_manager()
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {"site_config": {"acme.fake": {}}},
+            "plugins": {"acme.fake": {"config": {}, "enabled": False}},
+        }
+    )
+    with pytest.raises(ValueError, match=r"acme\.fake"):
+        manager.validate_hot_settings(
+            hot,
+            require_available=False,
+            strict_reference_checks=True,
+            written_site_config_keys=("acme.fake",),
+        )
+
+
+def test_site_config_strict_accepts_written_enabled_key() -> None:
+    """本次显式写入已启用插件 id 键 → 通过."""
+    manager = plugin_manager()
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {"site_config": {"acme.fake": {}}},
+            "plugins": {"acme.fake": {"config": {}, "enabled": True}},
+        }
+    )
+    manager.validate_hot_settings(
+        hot,
+        require_available=False,
+        strict_reference_checks=True,
+        written_site_config_keys=("acme.fake",),
+    )
+
+
+def test_site_config_lifecycle_path_tolerates_written_missing_key(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """生命周期路径 (require_available=False 且 strict_reference_checks=False) → warning 容忍."""
+    manager = plugin_manager()
+    hot = site_config_hot({"acme.gone": {}})
+    with caplog.at_level(logging.WARNING, logger="amane.plugins.manager"):
+        manager.validate_hot_settings(
+            hot,
+            require_available=False,
+            written_site_config_keys=("acme.gone",),
+        )
+    assert "acme.gone" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plugin_site_config_proxy_leg(tmp_path: Path) -> None:
+    """proxy 腿: 插件 id 键进入 site_urls 后, 站点代理对该插件 descriptor 的 host 生效.
+
+    三腿中的 proxy 腿由共享 WebClient 的 host 键控表自动承载: 键为插件 id, host 取自
+    descriptor.urls 与配置的 base_url, 与内置站同口径.
+    """
+    hot = HotSettings.model_validate(
+        {
+            "network": {"proxy": "http://127.0.0.1:7890"},
+            "scraping": {
+                "site_config": {
+                    "acme.fake": {"proxy": "socks5://127.0.0.1:1080", "base_url": "https://mirror.example.test"}
+                }
+            },
+        }
+    )
+    manager = PluginManager({"acme.fake": ContextRecordingPlugin()}, [])
+
+    stack = build_network_stack(hot, plugin_manager=manager)
+
+    # descriptor.urls 的 host 与配置的 base_url host 均按站点代理发出.
+    assert stack.web_client._proxy_for("plugin.example.test") == "socks5://127.0.0.1:1080"
+    assert stack.web_client._proxy_for("mirror.example.test") == "socks5://127.0.0.1:1080"
+    # 未配置的 host 仍走全局代理.
+    assert stack.web_client._proxy_for("never-configured.example.com") == "http://127.0.0.1:7890"
+    await stack.web_client.close()
+
+
+@pytest.mark.asyncio
+async def test_plugin_site_config_use_proxy_false_goes_direct(tmp_path: Path) -> None:
+    """插件 id 键 ``use_proxy=false`` → 该插件的 host 直连 (站点代理与全局代理都不使用)."""
+    hot = HotSettings.model_validate(
+        {
+            "network": {"proxy": "http://127.0.0.1:7890"},
+            "scraping": {"site_config": {"acme.fake": {"use_proxy": False, "proxy": "socks5://127.0.0.1:1080"}}},
+        }
+    )
+    manager = PluginManager({"acme.fake": ContextRecordingPlugin()}, [])
+
+    stack = build_network_stack(hot, plugin_manager=manager)
+
+    assert stack.web_client._proxy_for("plugin.example.test") is None
+    assert stack.web_client._proxy_for("never-configured.example.com") == "http://127.0.0.1:7890"
+    await stack.web_client.close()
+
+
+@pytest.mark.asyncio
+async def test_plugin_site_config_rate_and_cooldown_legs(tmp_path: Path) -> None:
+    """插件 id 键的 rate_limit 与 cooldown_seconds 同样按 host 键控生效 (与内置站同口径)."""
+    hot = HotSettings.model_validate(
+        {
+            "scraping": {
+                "site_config": {
+                    "acme.fake": {"rate_limit": 3.0, "cooldown_seconds": 7.0},
+                }
+            }
+        }
+    )
+    manager = PluginManager({"acme.fake": ContextRecordingPlugin()}, [])
+
+    stack = build_network_stack(hot, plugin_manager=manager)
+
+    limiters = stack.web_client._limiters._limiters
+    assert limiters["plugin.example.test"].time_period == pytest.approx(1 / 3.0)
+    assert stack.web_client._cooldowns.table["plugin.example.test"] == 7.0
+    await stack.web_client.close()

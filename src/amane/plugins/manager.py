@@ -373,7 +373,12 @@ class PluginManager:
         return out
 
     def validate_hot_settings(
-        self, hot: HotSettings, *, require_available: bool = True, strict_reference_checks: bool = False
+        self,
+        hot: HotSettings,
+        *,
+        require_available: bool = True,
+        strict_reference_checks: bool = False,
+        written_site_config_keys: Sequence[str] | None = None,
     ) -> None:
         """Validate routes and plugin configs against the session source catalog.
 
@@ -382,11 +387,20 @@ class PluginManager:
         ``strict_reference_checks`` 只约束新增引用 (face_detector / site_config 插件 id 键 等):
         用户显式写入路径传 True (引用不存在或已禁用 → ValueError → 422); 生命周期路径缺省 False
         (warning 容忍); 运行期失效按各扩展点降级契约回退.
+
+        ``written_site_config_keys`` 是本次请求实际写入的 ``scraping.site_config`` 键集合:
+        site_config 插件 id 键的存在性/启用性 strict 校验只针对该集合 —— 历史残留键
+        (插件卸载后留在配置里的) 不阻塞与该插件无关的写入. 缺省为 ``None`` = 全量校验
+        (生命周期路径: 残留键只记 warning).
         """
         self._validate_face_detector_reference(hot, strict=strict_reference_checks)
         self._validate_actor_site_references(hot, strict=strict_reference_checks)
         self._validate_strategy_reference(hot, strict=strict_reference_checks)
-        self._validate_site_config_references(hot, strict=strict_reference_checks)
+        self._validate_site_config_references(
+            hot,
+            strict=strict_reference_checks,
+            written_keys=written_site_config_keys,
+        )
         known = {descriptor.id: descriptor for descriptor in self.descriptors()}
         for content_type, route in hot.scraping.content_routes.items():
             field = f"scraping.content_routes.{content_type}"
@@ -510,14 +524,19 @@ class PluginManager:
                 raise ValueError(f"organize.strategy references disabled organize strategy plugin {strategy_id!r}")
             logger.warning("organize strategy %s disabled in configuration", strategy_id)
 
-    def _validate_site_config_references(self, hot: HotSettings, *, strict: bool) -> None:
+    def _validate_site_config_references(
+        self, hot: HotSettings, *, strict: bool, written_keys: Sequence[str] | None = None
+    ) -> None:
         """site_config 插件 id 键的存在性/启用性校验 (P5 设计 §3.2): 只看 namespaced 插件 id, 内置 SiteName 键恒合法.
 
-        插件未注册 / 已禁用: strict (用户显式写入) → ValueError (422 口径); 生命周期路径 →
-        warning 容忍 (卸载后残留的站点配置不阻断写入). 运行期缺配置由工厂回退根客户端与
-        ``site_config=None``, 与无站点配置的插件一致.
+        strict 判定只针对本次请求实际写入的键 (``written_keys``): 插件卸载后残留的键不阻塞
+        与该插件无关的写入; 显式写入未注册/已禁用插件 id 键则报错 (写入的是将要发起的抓取策略,
+        指向已禁用插件无意义). 生命周期路径 (strict=False) 缺省全量校验, 失效引用只记 warning.
+
+        运行期缺配置由工厂回退根客户端与 ``site_config=None``, 与无站点配置的插件一致.
         """
-        for plugin_id in hot.scraping.site_config:
+        checked = set(written_keys) if written_keys is not None else set(hot.scraping.site_config)
+        for plugin_id in checked:
             if not is_external_source_id(plugin_id):
                 continue  # 内置 SiteName 键 (补全校验器已收敛键域)
             if plugin_id not in self._plugins:

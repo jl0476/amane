@@ -5,6 +5,7 @@ Plugin drop-ins should import only from this module. Host code uses
 This is a documentation and import-path boundary, not a runtime sandbox.
 """
 
+from ..config import SiteConfig
 from ..crawlers.actor.models import ActorMetadata
 from ..crawlers.http import HttpClient
 from ..crawlers.models import FetchOptions, FilmActor, MediaMetadata, SearchQuery, film_actors
@@ -113,6 +114,7 @@ __all__ = [
     "RelativeHlsLocator",
     "RequestError",
     "SearchQuery",
+    "SiteConfig",
     "SkipReason",
     "SourceCapability",
     "SourceDescriptor",

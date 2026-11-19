@@ -81,9 +81,15 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
         preview = config.preview(req)
         await _validate_naming_patch(req, config.hot.naming, preview, runtime.repo, runtime.factory.placeholder_specs())
         if runtime.plugin_manager is not None:
-            # 显式写入路径 (设计 §4.7): require_available 保持 False (v1 语义零扰动), 三类新增
+            # 显式写入路径 (设计 §4.7): require_available 保持 False (v1 语义零扰动), 四类新增
             # 引用按 strict 校验 (不存在/已禁用 → 422); 字段链与 hot.plugins 条目不受影响.
-            runtime.plugin_manager.validate_hot_settings(preview, require_available=False, strict_reference_checks=True)
+            # site_config 的存在性校验只看本次写入的键: 插件卸载后的残留键不阻塞无关写入.
+            runtime.plugin_manager.validate_hot_settings(
+                preview,
+                require_available=False,
+                strict_reference_checks=True,
+                written_site_config_keys=config.changed_site_config_keys(req),
+            )
         config.update(req)
     except (KeyError, ValidationError, ValueError) as e:
         logger.warning("config update rejected", error=str(e), sections=changed_sections)

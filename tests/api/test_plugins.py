@@ -267,3 +267,106 @@ class TestPluginsApi:
         assert response.status_code == 201, response.text
         ids = [item["descriptor"]["id"] for item in response.json()["items"]]
         assert "acme.extra" in ids
+
+
+class TestSiteConfigResidualKeys:
+    """插件卸载后残留的 site_config 键不阻塞与该插件无关的写入 (P2-3)."""
+
+    @pytest.fixture
+    def residual_app(self, tmp_path: Path):
+        """配置里留有已卸载插件的 site_config 键 (残留键), 且装有另一个插件."""
+        data_dir = tmp_path / "data"
+        write_plugin(data_dir, "acme.other")
+        hot = HotSettings.model_validate(
+            {
+                "scraping": {"site_config": {"acme.gone": {"base_url": "https://gone.example.test"}}},
+                "plugins": {"acme.other": {"config": {}}},
+            }
+        )
+        return make_app(hot, data_dir, tmp_path / "logs", tmp_path / "files")
+
+    @pytest_asyncio.fixture
+    async def residual_client(self, residual_app: FastAPI):
+        async for client in _lifespan_client(residual_app):
+            yield client
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_unrelated_config_write_succeeds(self, residual_client):
+        """残留键 + 无关写入 (改 network.timeout) → 200, 不再 422."""
+        resp = await residual_client.patch("config", json={"network": {"timeout": 20.0}})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["network"]["timeout"] == 20.0
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_unrelated_plugin_write_succeeds(self, residual_client):
+        """残留键 + 改另一个插件的配置 → 200."""
+        resp = await residual_client.patch("plugins/acme.other", json={"config": {"endpoint": "https://x.test"}})
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_explicit_write_of_unregistered_key_rejected(self, residual_client):
+        """显式写入未注册插件 id 键 → 422 (显式写入须先注册)."""
+        resp = await residual_client.patch(
+            "config", json={"scraping": {"site_config": {"acme.absent": {"base_url": "https://a.test"}}}}
+        )
+        assert resp.status_code == 422, resp.text
+        assert "acme.absent" in resp.json()["detail"]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_explicit_write_of_disabled_key_rejected(self, residual_client):
+        """显式写入已禁用插件 id 键 → 422 (显式写入须先启用)."""
+        disabled = await residual_client.patch("plugins/acme.other", json={"enabled": False})
+        assert disabled.status_code == 200, disabled.text
+        resp = await residual_client.patch(
+            "config", json={"scraping": {"site_config": {"acme.other": {"base_url": "https://o.test"}}}}
+        )
+        assert resp.status_code == 422, resp.text
+        assert "acme.other" in resp.json()["detail"]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_whole_dict_resubmit_tolerates_residual_key(self, residual_client):
+        """前端按整段回传 site_config (全量 dict) → 未编辑的残留键不参与 strict 校验."""
+        current = (await residual_client.get("config")).json()
+        site_config = current["scraping"]["site_config"]
+
+        resp = await residual_client.patch("config", json={"scraping": {"site_config": site_config}})
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_resubmit_with_edited_residual_key_rejected(self, residual_client):
+        """整段回传且编辑了残留键 → 该键算本次写入 → strict 报错."""
+        current = (await residual_client.get("config")).json()
+        site_config = current["scraping"]["site_config"]
+        site_config["acme.gone"] = {"base_url": "https://edited.example.test"}
+
+        resp = await residual_client.patch("config", json={"scraping": {"site_config": site_config}})
+        assert resp.status_code == 422, resp.text
+        assert "acme.gone" in resp.json()["detail"]
+
+
+class TestSiteConfigPluginDisable:
+    """停用已配置站点配置的插件: 本次写入不触及 site_config → 不报错 (P2-3)."""
+
+    @pytest.fixture
+    def configured_app(self, tmp_path: Path):
+        data_dir = tmp_path / "data"
+        write_plugin(data_dir, "acme.fake")
+        hot = HotSettings.model_validate(
+            {
+                "scraping": {"site_config": {"acme.fake": {"base_url": "https://plugin.example.test"}}},
+                "plugins": {"acme.fake": {"config": {}}},
+            }
+        )
+        return make_app(hot, data_dir, tmp_path / "logs", tmp_path / "files")
+
+    @pytest_asyncio.fixture
+    async def configured_client(self, configured_app: FastAPI):
+        async for client in _lifespan_client(configured_app):
+            yield client
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_disable_plugin_with_site_config_succeeds(self, configured_client):
+        """停用已配置站点配置的插件 → 200 (停用不写 site_config, 该键不是本次写入)."""
+        resp = await configured_client.patch("plugins/acme.fake", json={"enabled": False})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["config"]["enabled"] is False

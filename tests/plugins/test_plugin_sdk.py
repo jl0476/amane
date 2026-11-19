@@ -1,9 +1,12 @@
 """第三方来源经 ``amane.plugin`` 导入宿主契约, 取到的对象与宿主侧为同一份."""
 
+import typing
+
 import pytest
 from pydantic import ValidationError
 
 import amane.plugin as sdk
+from amane.config import SiteConfig
 from amane.crawlers.actor.models import ActorMetadata
 from amane.crawlers.http import HttpClient
 from amane.crawlers.models import FetchOptions, FilmActor, MediaMetadata, SearchQuery, film_actors
@@ -112,6 +115,7 @@ _REEXPORTS: tuple[tuple[str, object], ...] = (
     ("RelativeHlsLocator", RelativeHlsLocator),
     ("RequestError", RequestError),
     ("SearchQuery", SearchQuery),
+    ("SiteConfig", SiteConfig),
     ("SkipReason", SkipReason),
     ("SourceCapability", SourceCapability),
     ("SourceDescriptor", SourceDescriptor),
@@ -171,3 +175,16 @@ def test_sdk_hides_host_runtime() -> None:
     for name in ("PluginManager", "PluginOrigin", "PluginConfig", "PluginLoadFailure"):
         assert name not in sdk.__all__
         assert not hasattr(sdk, name)
+
+
+def test_plugin_context_type_hints_resolve() -> None:
+    """插件作者按 ``amane.plugin`` 面取 ``PluginContext`` 的字段类型: 全部类型须可解析.
+
+    类型提示经 ``typing.get_type_hints`` 解析, 上下文里出现的每个类型都须在 SDK 面上可得;
+    否则插件作者无法标注 ``context.site_config`` 的类型.
+    """
+    hints = typing.get_type_hints(PluginContext)
+
+    assert hints["site_config"] == SiteConfig | None
+    assert hints["http_client"] is HttpClient
+    assert hints["web_client"] is WebClient
