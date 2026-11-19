@@ -1,7 +1,9 @@
-"""P5 任务 2: 中文系站点插件 (Madou / Madouqu).
+"""P5 任务 2/3: 站点插件族 (Madou / Madouqu / Carib).
 
-两站同属麻豆族, 共享族码骨架 (检索 → 详情 → 字段), 每站差异只在配置与页面选择器.
-夹具是 2026-11-19 经部署侧代理录制的真实页面 (脱敏见 ``plugins-dist/*/fixtures/README.md``).
+任务 2 的两站同属麻豆族, 共享族码骨架 (检索 → 详情 → 字段), 每站差异只在配置与页面选择器.
+任务 3 的 Carib 是单站, 页面为 EUC-JP 编码, 番号即站内影片 ID.
+
+夹具是 2026-11-19 录制的真实页面 (脱敏见 ``plugins-dist/*/fixtures/README.md``).
 
 测试用 ``http_client`` 替身回放夹具: 宿主侧的 WebClient 被替换成按 URL 路由的替身,
 插件侧仍走 ``context.http_client.get_html`` (设计 §4 的 fetch 路径).
@@ -31,6 +33,7 @@ from amane.plugins.manager import PluginManager
 PLUGIN_DIST = Path(__file__).resolve().parents[2] / "plugins-dist"
 MADOU_ID = "mdou.madou"
 MADOUQU_ID = "mdou.madouqu"
+CARIB_ID = "carib.caribbeancom"
 
 #: 夹具里的条目标题 (番号 + 中文片名) 与解析结果.
 MADOU_NUMBER = "MD0362"
@@ -98,6 +101,28 @@ def madouqu_web() -> FixtureWeb:
         {
             "madouqu.com/?s=": fixture(MADOUQU_ID, "search.html"),
             "madouqu.com/video/md-0362": fixture(MADOUQU_ID, "detail.html"),
+        }
+    )
+
+
+#: Carib 的站内番号即影片 ID: 六位日期段 + 分隔符 + 序号段.
+CARIB_NUMBER = "120916-001"
+CARIB_TITLE = "縦型動画 001 〜麻生希のハメ撮り〜"
+CARIB_ACTORS = ("麻生希",)
+CARIB_TAGS = ("オリジナル動画", "美乳", "中出し", "巨乳", "スレンダー")
+CARIB_SERIES = "縦型動画"
+#: 宿主 runtime 口径是分钟（与内置站 parse_runtime 一致）。
+CARIB_RUNTIME = 17
+CARIB_COVER = "https://www.caribbeancom.com/moviepages/120916-001/images/l_l.jpg"
+CARIB_GALLERY = "https://www.caribbeancom.com/moviepages/120916-001/images/l/001.jpg"
+
+
+def carib_web() -> FixtureWeb:
+    """Carib 回放: 检索页 → 详情页; 详情页地址与站内影片 ID 一一对应."""
+    return FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "search.html"),
+            "caribbeancom.com/moviepages/120916-001/": fixture(CARIB_ID, "detail.html"),
         }
     )
 
@@ -436,3 +461,207 @@ def test_plugins_dist_not_scanned_by_host(tmp_path: Path) -> None:
     manager = PluginManager.discover(tmp_path)
     assert not manager.has_plugin(MADOU_ID)
     assert not manager.has_plugin(MADOUQU_ID)
+    assert not manager.has_plugin(CARIB_ID)
+
+
+# ---------------------------------------------------------------------------
+# 任务 3: Carib 站点插件 (无码链头部)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("payload", "ok"),
+    [
+        pytest.param({}, True, id="empty-config-allowed"),
+        pytest.param({"unknown": 1}, False, id="extra-key-rejected"),
+        pytest.param({"result_limit": 0}, False, id="zero-result-limit-rejected"),
+        pytest.param({"result_limit": -1}, False, id="negative-result-limit-rejected"),
+        pytest.param({"result_limit": 200}, False, id="too-large-result-limit-rejected"),
+        pytest.param({"result_limit": "many"}, False, id="non-numeric-result-limit-rejected"),
+        pytest.param({"result_limit": 1.5}, False, id="fractional-result-limit-rejected"),
+        pytest.param({"search_variants": 0}, False, id="zero-search-variants-rejected"),
+        pytest.param({"search_variants": 6}, False, id="too-large-search-variants-rejected"),
+        pytest.param({"search_variants": 1}, True, id="in-range-search-variants-allowed"),
+        pytest.param({"result_limit": 20}, True, id="in-range-result-limit-allowed"),
+        pytest.param({"studio": "自定义片商"}, True, id="studio-override-allowed"),
+        pytest.param({"studio": ""}, False, id="empty-studio-rejected"),
+    ],
+)
+def test_carib_config_model_boundaries(payload: dict[str, Any], ok: bool) -> None:
+    """config_model 参数边界: 空配置合法, 多余键 / 越界值 / 错类型 / 空片商一律拒绝."""
+    model = load_plugin(CARIB_ID).configuration_model()
+    if ok:
+        assert model.model_validate(payload) is not None
+        return
+    with pytest.raises(ValidationError):
+        model.model_validate(payload)
+
+
+@pytest.mark.asyncio
+async def test_carib_search_and_detail_parsed() -> None:
+    """caribbeancom.com 回放: 检索命中 → 详情 → 番号 / 片名 / 演员 / 标签 / 系列 / 时长 / 封面齐全."""
+    web = carib_web()
+    provider = build_provider(CARIB_ID, web)
+
+    result = await provider.fetch(SearchQuery(CARIB_NUMBER))
+
+    assert result is not None
+    assert result.number == CARIB_NUMBER
+    assert result.title == CARIB_TITLE
+    assert tuple(actor.name for actor in result.actors) == CARIB_ACTORS
+    assert set(CARIB_TAGS) <= set(result.tags)
+    assert result.series == CARIB_SERIES
+    assert result.runtime == CARIB_RUNTIME
+    assert result.poster_urls == [CARIB_COVER]
+    assert CARIB_GALLERY in result.thumb_urls
+    assert result.source_url == "https://www.caribbeancom.com/moviepages/120916-001/index.html"
+    # 检索先于详情: 请求序列里搜索页在详情页之前.
+    assert web.requested[0].startswith("https://www.caribbeancom.com/search/?q=")
+
+
+def test_carib_content_types_declared() -> None:
+    """descriptor 的 content_types 为 {uncensored, amateur} (MDC 无码链头部 + amateur 链第二位)."""
+    descriptor = load_plugin(CARIB_ID).descriptor()
+    assert descriptor.content_types == frozenset({"uncensored", "amateur"})
+    assert descriptor.supports(SourceCapability.FILM_METADATA)
+    assert descriptor.urls[0].startswith("https://www.caribbeancom.com")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        pytest.param("120916-001", "120916-001", id="site-form"),
+        pytest.param("caribbeancom-120916-001", "120916-001", id="prefix-stripped-hyphen"),
+        pytest.param("caribbeancom_120916-001", "120916-001", id="prefix-stripped-underscore"),
+        pytest.param("CARIBBEANCOM-120916-001", "120916-001", id="prefix-stripped-upper"),
+        pytest.param(" 120916-001 ", "120916-001", id="surrounding-space"),
+        pytest.param("120916_001", "120916_001", id="underscore-separator"),
+    ],
+)
+async def test_carib_prefix_stripped(query: str, expected: str) -> None:
+    """番号归一: 剥除 caribbeancom 前缀 (airav/iqqtv 先例), 再按站内写法检索.
+
+    站内影片 ID 恒带分隔符 (``120916-001`` / ``032913_849``), 无分隔符形态不是站内 ID;
+    分隔符按入参原样保留 —— 下划线是兄弟频道 (天然むすめ / ムラムラ / パコパコママ) 的真实写法.
+    """
+    web = carib_web()
+    provider = build_provider(CARIB_ID, web)
+    await provider.fetch(SearchQuery(query))
+
+    search_urls = [url for url in web.requested if "/search/?q=" in url]
+    assert search_urls, "未发起检索请求"
+    assert search_urls[0].endswith(expected), search_urls[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param("not-a-carib-number", id="unparsable"),
+        pytest.param("caribbeancom-", id="prefix-only"),
+        pytest.param("120916", id="too-short"),
+        pytest.param("120916001", id="missing-separator"),
+        pytest.param("caribbeancom-120916001", id="prefix-stripped-missing-separator"),
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="blank"),
+    ],
+)
+async def test_carib_invalid_number_returns_none(query: str) -> None:
+    """非法番号不发检索请求, 直接返 None (未命中语义)."""
+    web = carib_web()
+    provider = build_provider(CARIB_ID, web)
+
+    assert await provider.fetch(SearchQuery(query)) is None
+    assert not [url for url in web.requested if "/search/?q=" in url]
+
+
+@pytest.mark.asyncio
+async def test_carib_miss_returns_none() -> None:
+    """检索未命中 → None; 详情页明确没有该条目 → None."""
+    web = FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "search.html"),
+            "caribbeancom.com/moviepages/120916-001/": fixture(CARIB_ID, "missing.html"),
+        }
+    )
+    provider = build_provider(CARIB_ID, web)
+    assert await provider.fetch(SearchQuery(CARIB_NUMBER)) is None
+
+
+@pytest.mark.asyncio
+async def test_carib_source_error_classification() -> None:
+    """详情页结构不可解析 → SourceError (不静默返回 None)."""
+    web = FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "search.html"),
+            "caribbeancom.com/moviepages/120916-001/": "<html><body><div>没有条目结构</div></body></html>",
+        }
+    )
+    provider = build_provider(CARIB_ID, web)
+    with pytest.raises(SourceError):
+        await provider.fetch(SearchQuery(CARIB_NUMBER))
+
+
+def test_carib_cf_rendered_fixture() -> None:
+    """夹具是站点直连下发的完整页面 (非 Cloudflare 挑战页): 解析所需结构齐备且无挑战标记.
+
+    站点在部分出口会先下发挑战页, 那种响应按 ``classify_block`` 判为 ``CLOUDFLARE_CHALLENGE``,
+    宿主自动切浏览器重取 —— 插件侧的请求约定因此固定走 ``get_html``.
+    """
+    detail = fixture(CARIB_ID, "detail.html")
+    search = fixture(CARIB_ID, "search.html")
+
+    for text in (detail, search):
+        assert "_cf_chl_opt" not in text
+        assert "Just a moment" not in text
+        assert "年齢認証" not in text
+
+    # 页面自带完整条目结构: 片名 / 出演 / 配信日 / 再生時間 / シリーズ / タグ.
+    assert '<h1 itemprop="name">' in detail
+    assert 'class="spec-title">出演' in detail
+    assert 'class="spec-title">再生時間' in detail
+    assert 'class="spec-title">シリーズ' in detail
+    assert 'class="spec-title">タグ' in detail
+    assert "grid is-movie" in search
+
+
+@pytest.mark.asyncio
+async def test_carib_install_chain(tmp_path: Path) -> None:
+    """安装 API 全链: HTTP 安装端点 → 发现 → descriptor 可见 → provider 构建成功."""
+    from httpx2 import ASGITransport, AsyncClient
+
+    from amane.api.routes import API_PREFIX
+    from amane.config import HotSettings
+    from tests.api.conftest import make_app
+
+    data_dir = tmp_path / "data"
+    app = make_app(HotSettings(), data_dir, tmp_path / "logs", tmp_path / "files", safe_dirs="ALLOW_ALL")
+    ctx = app.router.lifespan_context(app)
+    await ctx.__aenter__()
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/") as client:
+            response = await client.post("plugins", data={"path": str(PLUGIN_DIST / CARIB_ID)})
+            assert response.status_code == 201, response.text
+            ids = {item["descriptor"]["id"] for item in response.json()["items"]}
+            assert CARIB_ID in ids
+            assert response.json()["failures"] == []
+    finally:
+        await ctx.__aexit__(None, None, None)
+
+    manager = PluginManager.discover(data_dir)
+    assert not manager.failures, [failure.error for failure in manager.failures]
+    assert manager.has_film_plugin(CARIB_ID)
+    descriptor = manager.descriptor(CARIB_ID)
+    assert descriptor is not None
+    assert descriptor.content_types == frozenset({"uncensored", "amateur"})
+
+    factory = CrawlerFactory(
+        HttpClient(web=AsyncMock()),
+        data_dir=data_dir,
+        plugin_manager=manager,
+    )
+    provider = await factory.get(CARIB_ID)
+    assert provider is not None
+    assert isinstance(provider, FilmSourceProvider)

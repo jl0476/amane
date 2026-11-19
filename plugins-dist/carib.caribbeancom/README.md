@@ -1,0 +1,49 @@
+# carib.caribbeancom — カリビアンコム 来源插件
+
+## 插件 id
+
+`carib.caribbeancom`（命名空间 `carib`，过 `validate_external_source_id`）。
+
+## descriptor
+
+| 字段 | 值 |
+|------|-----|
+| `capabilities` | `{film_metadata}` |
+| `content_types` | `{uncensored, amateur}` |
+| `urls` | `https://www.caribbeancom.com` |
+
+站点地址可由 `scraping.site_config["carib.caribbeancom"].base_url` 覆写；cookie 走同一份 `site_config`，由插件逐请求显式传给 `http_client.get_html`。
+
+## config_model（`CaribConfig`）
+
+| 字段 | 默认 | 范围 | 含义 |
+|------|------|------|------|
+| `search_variants` | 2 | 1–5 | 检索词尝试次数上限：站内写法在前，入参原样随后，命中即止 |
+| `result_limit` | 10 | 1–50 | 单次检索最多读取的结果条目数 |
+| `studio` | 无 | 非空字符串 | 片商覆写值；设置后取代站内频道名 |
+
+`extra="forbid"`：多余键被拒绝。
+
+## 解析字段映射
+
+| 字段 | 来源 |
+|------|------|
+| 番号 | 站内影片 ID（`120916-001` / `032913_849`），入参前缀 `caribbeancom-` / `caribbeancom_` 被剥除 |
+| 片名 | `h1[itemprop=name]` |
+| 演员 | 规格表「出演」行的 `a[itemprop=actor] span[itemprop=name]` |
+| 标签 | 规格表「タグ」行的 `a.spec-item` |
+| 系列 | 规格表「シリーズ」行的链接文本 |
+| 发行日 | `span[itemprop=uploadDate]`（`2026/11/19` 形态，落库前由宿主归一） |
+| 时长 | `span[itemprop=duration]` 的 ISO 8601 时长（`T00H17M50S`），规格表文本 `00:17:50` 为后备；换算成**分钟**，秒不进位（与宿主 runtime 口径一致） |
+| 简介 | `p[itemprop=description]` |
+| 封面 | `meta[property=og:image]`，缺失时回落到 `/moviepages/<ID>/images/l_l.jpg` |
+| 剧照 | `a.gallery-item` 的 `href` |
+
+站内影片 ID 恒带分隔符：连字符是主频道写法，下划线是兄弟频道（天然むすめ / ムラムラ / パコパコママ）的真实写法，分隔符按入参原样保留。
+
+## 已知限制
+
+- 站点响应是 **EUC-JP**，取页显式按该编码解码，否则片名与演员名全是乱码。
+- 站点无「片商」字段：`studio` 只能由配置覆写。
+- 详情页若缺片名结构，抛 `SourceError`（分类失败）；站内没有该条目时返回 `None`（未命中）。
+- 详情页番号与入参不一致时返回 `None`，不会把另一部片当命中返回。
