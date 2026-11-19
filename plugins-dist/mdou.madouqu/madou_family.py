@@ -145,15 +145,24 @@ class MadouProvider(FilmSourceProvider):
     # -- 详情 ---------------------------------------------------------------
 
     async def _scrape(self, url: str, number: str) -> MediaMetadata | None:
-        """取详情页并解析; 页面明确没有该条目返 None, 结构不可解析抛 SourceError."""
+        """取详情页并解析; 页面明确没有该条目返 None, 结构不可解析抛 SourceError.
+
+        详情页的番号与入参不一致时返 None —— 拿到的不是同一部.
+        """
         html = await self._get(url)
         entry = self.detail_entry(html, url)
         if entry is None:
             return None
-        found = self.title_number(entry.title or "")
-        if found is not None and not self.same_number_text(found, number):
+        if entry.number and not self.same_number_text(entry.number, number):
             return None
+        await self.enrich(entry, html)
         return entry
+
+    async def enrich(self, entry: MediaMetadata, html: str) -> None:
+        """站点专属的字段补全 (演员等).
+
+        详情页正文已取到, 传入正文以免补全阶段重复请求同一页.
+        """
 
     def detail_entry(self, html: str, url: str) -> MediaMetadata | None:
         """解析详情页; 返回 None 表示站内没有该条目.

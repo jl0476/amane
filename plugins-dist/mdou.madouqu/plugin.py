@@ -30,13 +30,12 @@ from amane.plugin import (
 from .madou_family import MadouConfig, MadouProvider, SiteProfile, split_title
 
 #: 正文里的字段行: ``麻豆番号：`` / ``麻豆片名：`` / ``麻豆女郎：``.
-_NUMBER_LABEL_RE = re.compile(r"麻豆番?號：\s*(?P<value>\S+)")
+#: 站点正文用简体「号」(U+53F7), 与繁体「號」(U+865F) 不是同一个字.
+_NUMBER_LABEL_RE = re.compile(r"麻豆番?号：\s*(?P<value>\S+)")
 _TITLE_LABEL_RE = re.compile(r"麻豆片名：\s*(?P<value>.+)")
 #: 出演者栏的标签名与标签链接形态.
 _ACTORS_LABEL = "麻豆女郎"
 _TAG_LINK_RE = re.compile(r"/video/tag/")
-#: 出演者之间的分隔符.
-_ACTOR_SEP_RE = re.compile(r"[、,，/]")
 #: 站内没有该条目时的页面标记.
 _MISSING_MARKERS = ("未找到页面", "页面没有找到", "Nothing Found")
 

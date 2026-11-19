@@ -11,6 +11,24 @@
 - 站点地址 (cookie / 代理 / 浏览器渲染) 走 `scraping.site_config.<插件 id>`, 不在插件自己的
   配置里; 插件配置只放站点个性化参数.
 
+## 装载契约
+
+宿主装载层只认两样东西: 插件目录里的 `plugin.py`, 以及其中名为 `Plugin` 的类.
+**没有 manifest 契约** —— 插件 id 由 `Plugin.descriptor().id` 给出, 不读任何清单文件.
+各插件目录里的 `README.md` 是**说明文档**, 宿主不解析它.
+
+## 分发内容
+
+安装 API 按目录整体复制, 因此 `fixtures/` (录制页面脱敏后的夹具) 一并分发.
+夹具只供仓库内的解析测试使用, 运行时**不读取** —— 夹具里的页面是录制时的快照, 不是实时页面.
+
+## 门禁
+
+本目录的源码与宿主代码受同一套门禁约束: `ruff` / `pyright` / `ty` 都覆盖 `plugins-dist/`
+(`Justfile` 的 `CHECK_DIRS` 与 `pyproject.toml` 的 `[tool.pyright] include` / `[tool.ty] src`).
+插件目录名带点 (`mdou.madou`), 不是合法 Python 包名, 因此 `ty` 对本目录放宽
+`unresolved-import` 一项, 其余类型错误照常报.
+
 ## 目录清单
 
 | 插件 id | 站点 | 类型 | 说明 |

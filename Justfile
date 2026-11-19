@@ -7,7 +7,7 @@ set shell := ["pwsh", "-NoProfile", "-Command"]
 # CLI (Go) 的构建入口单独一份, 与根一样同时兼容 sh 与 pwsh
 import 'cli/justfile'
 
-CHECK_DIRS := "src/amane tests scripts"
+CHECK_DIRS := "src/amane tests scripts plugins-dist"
 
 default:
     @just --list

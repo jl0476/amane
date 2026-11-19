@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -665,3 +666,248 @@ async def test_carib_install_chain(tmp_path: Path) -> None:
     provider = await factory.get(CARIB_ID)
     assert provider is not None
     assert isinstance(provider, FilmSourceProvider)
+
+
+# ---------------------------------------------------------------------------
+# 详情页番号守卫: 详情页番号与入参不一致 → None (两站各一条)
+# ---------------------------------------------------------------------------
+
+
+def _patch_madou_detail_number(html: str, number: str) -> str:
+    """把详情页 h1 的番号换成另一个."""
+    patched = html.replace(
+        '<h1 class="article-title">MD0362',
+        f'<h1 class="article-title">{number}',
+    )
+    assert patched != html, "夹具未改动, 用例失去意义"
+    return patched
+
+
+def _patch_madouqu_detail_number(html: str, number: str) -> str:
+    """把详情页正文「麻豆番号」一行的番号换成另一个 (h1 一并换, 免得走 h1 回退)."""
+    patched = html.replace("麻豆番号：MD-0362", f"麻豆番号：{number}")
+    patched = patched.replace("<h1>MD-0362 ", f"<h1>{number} ")
+    assert patched != html, "夹具未改动, 用例失去意义"
+    return patched
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plugin_id", "query", "detail_number", "patch"),
+    [
+        pytest.param(MADOU_ID, "MD0362", "MD9999", _patch_madou_detail_number, id="madou"),
+        pytest.param(MADOUQU_ID, "MD-0362", "MD-9999", _patch_madouqu_detail_number, id="madouqu"),
+    ],
+)
+async def test_detail_number_mismatch_returns_none(plugin_id: str, query: str, detail_number: str, patch: Any) -> None:
+    """详情页的番号与入参不一致 → None (拿到的不是同一部, 不能静默返回)."""
+    detail = patch(fixture(plugin_id, "detail.html"), detail_number)
+    search = fixture(plugin_id, "search.html")
+    route = "madou.club/md0362" if plugin_id == MADOU_ID else "madouqu.com/video/md-0362"
+    search_route = "madou.club/?s=" if plugin_id == MADOU_ID else "madouqu.com/?s="
+
+    web = FixtureWeb({search_route: search, route: detail})
+    provider = build_provider(plugin_id, web)
+
+    assert await provider.fetch(SearchQuery(query)) is None
+
+
+# ---------------------------------------------------------------------------
+# madouqu 字段行正则: 站点正文用简体「号」(U+53F7)
+# ---------------------------------------------------------------------------
+
+
+def test_madouqu_label_regex_matches_simplified_characters() -> None:
+    """正文三行的标签与站点实际写法一致 (简体「号」, 不是繁体「號」)."""
+    from amane.plugins.packaging import load_plugin_module
+
+    module = load_plugin_module(MADOUQU_ID, PLUGIN_DIST / MADOUQU_ID)
+    number_re = module.__dict__["_NUMBER_LABEL_RE"]
+    title_re = module.__dict__["_TITLE_LABEL_RE"]
+
+    match = number_re.search("麻豆番号：MD-0362")
+    assert match is not None, "简体「麻豆番号：」未命中"
+    assert match.group("value") == "MD-0362"
+
+    title_match = title_re.search("麻豆片名：踢爆！淫僧释永信禅房实录")
+    assert title_match is not None, "「麻豆片名：」未命中"
+    assert title_match.group("value") == "踢爆！淫僧释永信禅房实录"
+
+    # 繁体写法不是站点正文, 不得被当成命中.
+    assert number_re.search("麻豆番號：MD-0362") is None
+
+
+@pytest.mark.asyncio
+async def test_madouqu_number_from_body_label() -> None:
+    """番号取自正文「麻豆番号」一行 —— h1 故意写成别的番号, 断言结果仍来自正文."""
+    detail = fixture(MADOUQU_ID, "detail.html")
+    patched = detail.replace("<h1>MD-0362 ", "<h1>MD-9999 ")
+    assert patched != detail, "夹具未改动, 用例失去意义"
+
+    web = FixtureWeb(
+        {
+            "madouqu.com/?s=": fixture(MADOUQU_ID, "search.html"),
+            "madouqu.com/video/md-0362": patched,
+        }
+    )
+    provider = build_provider(MADOUQU_ID, web)
+
+    result = await provider.fetch(SearchQuery("MD-0362"))
+
+    assert result is not None
+    assert result.number == MADOUQU_NUMBER
+
+
+# ---------------------------------------------------------------------------
+# 番号归一边界: 后缀连字符是番号的一部分
+# ---------------------------------------------------------------------------
+
+
+def test_number_suffix_hyphen_is_part_of_number() -> None:
+    """``MD0180-4`` 与 ``MD01804`` 是两部不同的片 —— 归一不得把两者并成一部."""
+    from amane.plugins.packaging import load_plugin_module
+
+    module = load_plugin_module(MADOU_ID, PLUGIN_DIST / MADOU_ID)
+    family = sys.modules[f"{module.__name__}.madou_family"]
+    same = family.MadouProvider.same_number_text
+
+    assert same("MD0180-4", "MD0180-4")
+    assert same("MD01804", "MD01804")
+    assert not same("MD0180-4", "MD01804")
+    assert not same("MD01804", "MD0180-4")
+    # 族码与数字段之间的连字符仍然归一.
+    assert same("MD-0180-4", "MD0180-4")
+
+
+# ---------------------------------------------------------------------------
+# madou 演员解析: 题材词不得被当演出者
+# ---------------------------------------------------------------------------
+
+
+def _load_madou_module() -> Any:
+    """加载 madou 插件模块 (取模块级纯函数)."""
+    from amane.plugins.packaging import load_plugin_module
+
+    return load_plugin_module(MADOU_ID, PLUGIN_DIST / MADOU_ID)
+
+
+@pytest.mark.parametrize(
+    ("dash_title", "detail_title", "tags", "popular", "expected"),
+    [
+        pytest.param(
+            "MD0362 少妇.mp4在线播放",
+            "MD0362 少妇",
+            ["少妇"],
+            ["少妇", "白虎"],
+            [],
+            id="topic-word-only-not-actor",
+        ),
+        pytest.param(
+            "MD0362 少妇.mp4在线播放",
+            "MD0362",
+            ["少妇"],
+            ["少妇", "白虎"],
+            [],
+            id="topic-word-as-trailing-segment-not-actor",
+        ),
+        pytest.param(
+            "MD0362 某片 梁冪 少妇.mp4在线播放",
+            "MD0362 某片",
+            ["梁冪", "少妇"],
+            ["少妇", "白虎"],
+            ["梁冪"],
+            id="topic-word-after-actor-excluded",
+        ),
+        pytest.param(
+            "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇 中条爱莉.mp4在线播放",
+            "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇",
+            ["中条爱莉", "口交", "少妇", "无套", "日本"],
+            ["少妇", "口交", "白虎", "骑乘位"],
+            ["中条爱莉"],
+            id="real-page-topic-word-not-actor",
+        ),
+        pytest.param(
+            "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇 中条爱莉.mp4在线播放",
+            "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇",
+            ["中条爱莉", "口交", "少妇", "无套", "日本"],
+            [],
+            [],
+            id="no-popular-list-yields-no-actor",
+        ),
+        pytest.param(
+            "MD0362 踢爆 少林肉棒替女信徒消灾解厄 梁冪 苡若 欣晴 乔乔.mp4在线播放",
+            "MD0362 踢爆 淫僧释永信禅房偷拍实录 少林肉棒替女信徒消灾解厄",
+            ["69", "乔乔", "创意", "口交", "后入", "少妇", "梁冪", "欣晴", "白虎", "苡若", "雷梦娜", "骑乘位"],
+            ["3P", "NTR", "OL", "丝袜", "乱伦", "人妻", "企划", "兄妹", "内射", "创意"],
+            ["梁冪", "苡若", "欣晴", "乔乔"],
+            id="real-page-actors",
+        ),
+        pytest.param(
+            "兔子先生 樱花妹性爱实录EP39 第一人称沉浸式性爱 铃木美樱.mp4在线播放",
+            "兔子先生 樱花妹性爱实录EP39 第一人称沉浸式性爱",
+            ["POV", "口交", "无套", "日本", "白虎", "美臀", "铃木美樱"],
+            ["POV", "口交", "白虎", "美臀"],
+            ["铃木美樱"],
+            id="real-page-actors-non-numbered-title",
+        ),
+    ],
+)
+def test_madou_actor_extraction(
+    dash_title: str, detail_title: str, tags: list[str], popular: list[str], expected: list[str]
+) -> None:
+    """出演者 = 播放页标题末尾多出来的那一段标签词, 题材词 (热门标签云里的) 不得算演出者."""
+    module = _load_madou_module()
+    actors = module.trailing_actors(detail_title, dash_title, tags, popular)
+    assert actors == expected
+
+
+@pytest.mark.asyncio
+async def test_madou_real_page_actors_parsed() -> None:
+    """真实页样本: 片名以中文开头 (番号不在标题开头) 的条目, 出演者仍取到, 题材词不算演出者.
+
+    样本取自站内真实条目 (兔子先生 樱花妹性爱实录EP28), 该页 h1 不以番号开头 ——
+    给标题补上番号后走完整流程, 断言出演者取到「中条爱莉」, 题材词「少妇」不被当演出者.
+    """
+    heading = "兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇"
+    detail = fixture(MADOU_ID, "ep28-detail.html")
+    patched = detail.replace(
+        f'<h1 class="article-title">{heading}',
+        f'<h1 class="article-title">MD0999 {heading}',
+    )
+    assert patched != detail, "夹具未改动, 用例失去意义"
+
+    search = (
+        '<html><body><article class="excerpt"><h2><a href="https://madou.club/ep28.html">'
+        f"MD0999 {heading}</a></h2></article></body></html>"
+    )
+    web = FixtureWeb(
+        {
+            "madou.club/?s=": search,
+            "dash.madou.club/share/": fixture(MADOU_ID, "ep28-dash.html"),
+            "madou.club/ep28.html": patched,
+        }
+    )
+    provider = build_provider(MADOU_ID, web)
+
+    result = await provider.fetch(SearchQuery("MD0999"))
+
+    assert result is not None
+    assert result.title == heading
+    assert tuple(actor.name for actor in result.actors) == ("中条爱莉",)
+    # 题材词在标签栏里, 但不得被当演出者.
+    assert "少妇" not in {actor.name for actor in result.actors}
+
+
+@pytest.mark.asyncio
+async def test_madou_detail_page_fetched_once() -> None:
+    """详情页只请求一次 —— 补全演员阶段复用已取正文, 不再重复拉同一页."""
+    web = madou_web()
+    provider = build_provider(MADOU_ID, web)
+
+    await provider.fetch(SearchQuery(MADOU_NUMBER))
+
+    detail_requests = [url for url in web.requested if "madou.club/md0362" in url]
+    assert len(detail_requests) == 1, detail_requests
+    # 播放页仍要取一次 (演员在播放页标题里).
+    dash_requests = [url for url in web.requested if "dash.madou.club" in url]
+    assert len(dash_requests) == 1, dash_requests

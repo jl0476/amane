@@ -1,0 +1,97 @@
+<!DOCTYPE html><html class="playbody"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><meta http-equiv="X-UA-Compatible" content="IE=edge, chrome=1"><meta name="renderer" content="webkit"><title>兔子先生 樱花妹性爱实录EP28 巨乳美艳少妇 中条爱莉.mp4在线播放</title><link rel="stylesheet" href="/stylesheets/style.css"><link rel="stylesheet" href="/stylesheets/DPlayer.min.css"></head><body class="playbody"><div id="player"></div><p class="level">2</p><script src="/javascripts/fixie.js"></script><script src="/javascripts/hls.min.js"></script><script src="/javascripts/DPlayer.min.js"></script><script src="/javascripts/jquery.min.js"></script><script src="/layer/layer.js"></script><div class="hidden"></div><script>function getParentUrl() {   
+  var url = null;  
+  if (parent !== window) {   
+      try {  
+          url = parent.location.href;   
+      }catch (e) {   
+          url = document.referrer;   
+      }   
+    }  
+    return url;  
+}
+var parenturl = getParentUrl();
+if(!parenturl) {
+  parenturl = (window.location != window.parent.location)?document.referrer:document.location;
+}
+var antiurl = "https://madou.club";
+var categoryantiurl = "";
+var antiarr = antiurl.split(",");
+var open = "";
+var categoryantiarr = categoryantiurl.split("|");
+var anti= false;
+var level = $(".level").text();
+var token = "REDACTED";
+var m3u8 = '/videos/aaaaaaaaaaaaaaaaaaaaaaa2/index.m3u8';
+if(token!=''){
+  m3u8 = m3u8+'?token='+token;
+} 
+if(open=="on"){
+  anti = false;
+} else {
+  if(categoryantiurl!="") {
+    if(parenturl== null) {
+      anti = true;
+    } else {
+      for(var i=0;i<categoryantiarr.length;i++) {
+        if(parenturl.indexOf(categoryantiarr[i])==0) {
+          anti = false;
+          break;
+        } else {
+          anti = true;
+        }
+      }
+    }
+  } else {
+    if(antiurl != ""){
+      if(parenturl == null) {
+        anti = true;
+      } else {
+        for(var i=0;i<antiarr.length;i++) {
+          if(parenturl.indexOf(antiarr[i])==0) {
+            anti = false;
+            break;
+          } else {
+            anti = true;
+          }
+        }
+      }
+    }
+  }
+}
+if(!anti){
+  var dp = new DPlayer({
+      container: document.getElementById('player'),
+      screenshot: true,
+      lang:  'zh-cn',
+      autoplay: false,
+      logo: '',
+      mutex: true,
+      video: {
+          url: m3u8,
+          pic: '/videos/aaaaaaaaaaaaaaaaaaaaaaa2/poster.jpg',
+          thumbnails: '/videos/aaaaaaaaaaaaaaaaaaaaaaa2/thumbnails.jpg',
+          type: 'hls'
+      },
+      hlsjsConfig: {
+          debug: false,
+          // Other hlsjsConfig options provided by hls.js
+          p2pConfig: {
+              logLevel: false,
+              // Other p2pConfig options provided by CDNBye
+          }
+      },
+  });
+  var ad = $(".adwrap").html();
+  dp.on('canplay',function () {
+    $(".dplayer-video-wrap").find(".wenziad").remove();
+    $(".dplayer-video-wrap").append(ad);
+    $(".adwrap").remove();
+    $(".dplayer-video").attr("x5-video-player-type","h5");
+    $(".dplayer-video").attr("x5-video-orientation","landscape");
+    $(".dplayer-video").attr("x5-video-player-fullscreen","true");
+  });
+} else {
+  layer.msg('无权播放此视频');
+}</script><style>#p2pserver{
+  display:none;
+}</style></body></html>

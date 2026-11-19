@@ -9,6 +9,9 @@ curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "https://madou.club/?s=MD0
 curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "<搜索结果里的详情页 href 原样>" -o detail.html
 curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "<详情页 iframe 的 dash 地址>" -o dash.html
 curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "https://madou.club/md9999-notfound.html" -o missing.html
+curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" -G --data-urlencode "s=樱花妹性爱实录EP28" "https://madou.club/" -o ep28-search.html
+curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "<ep28 搜索结果里的详情页 href 原样>" -o ep28-detail.html
+curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "<ep28 详情页 iframe 的 dash 地址>" -o ep28-dash.html
 ```
 
 ## 脱敏
@@ -24,6 +27,8 @@ curl -s -x http://192.168.50.68:6789 -A "Mozilla/5.0" "https://madou.club/md9999
 | 文件 | 页面 | 解析用途 |
 | --- | --- | --- |
 | `search.html` | `?s=MD0362` 搜索结果页 | 搜索命中判定 (结果条目里的详情链接) |
-| `detail.html` | MD0362 详情页 | 番号 / 片名 / 标签 / 封面 / dash 地址 |
-| `dash.html` | 详情页 iframe 指向的播放页 | 演员名 (标题末尾连续的一段标签词) |
+| `detail.html` | MD0362 详情页 | 番号 / 片名 / 标签 / 封面 / dash 地址 / 热门标签云 |
+| `dash.html` | 详情页 iframe 指向的播放页 | 演员名 (标题末尾多出来的那一段标签词) |
+| `ep28-detail.html` | 兔子先生 樱花妹性爱实录EP28 详情页 | 片名不以番号开头的条目; 演员判定 |
+| `ep28-dash.html` | EP28 详情页 iframe 指向的播放页 | 演员名 (题材词「少妇」不得算演出者) |
 | `missing.html` | 站内 404 页 | 未命中语义 (详情页没有该条目 → None) |
