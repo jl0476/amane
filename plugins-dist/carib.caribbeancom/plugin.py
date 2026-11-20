@@ -372,12 +372,21 @@ class CaribProvider(FilmSourceProvider):
 
     @staticmethod
     def _gallery(selector: Selector) -> list[str]:
-        """剧照: ``a.gallery-item`` 的 ``href`` (站内相对地址)."""
+        """剧照: ``a.gallery-item`` 的 ``href`` (站内相对地址).
+
+        页面里部分剧照链接带 ``/member/`` 前缀（会员区路径），该前缀指向登录页 ——
+        实测 ``/member/moviepages/<ID>/images/l/001.jpg`` 跳 302 到登录页而非图片，
+        去掉前缀的 ``/moviepages/<ID>/images/l/001.jpg`` 直接 200 返回 JPEG。
+        因此剥掉 ``/member/`` 前缀再拼绝对地址.
+        """
         urls: list[str] = []
         for link in selector.css("a.gallery-item::attr(href)").getall():
             href = link.strip()
-            if href:
-                urls.append(f"https://www.caribbeancom.com{href}")
+            if not href:
+                continue
+            if href.startswith("/member/"):
+                href = href[len("/member") :]
+            urls.append(f"https://www.caribbeancom.com{href}")
         return urls
 
     def _studio_or_default(self) -> str | None:

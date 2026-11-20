@@ -1858,3 +1858,27 @@ def test_carib_default_channels_match_site_paths() -> None:
     """缺省频道名取自站内真实路径段 —— 频道名与路径段不同 (ムラムラ → mura)."""
     defaults = load_plugin(CARIB_ID).configuration_model().model_validate({}).model_dump()
     assert defaults["channels"] == ("10musume", "mura", "paco")
+
+
+@pytest.mark.asyncio
+async def test_carib_gallery_strips_member_prefix() -> None:
+    """剧照链接剥掉 ``/member/`` 前缀 —— 该前缀指向登录页而非图片.
+
+    实连证据 (2026-11-20): ``/member/moviepages/<ID>/images/l/001.jpg`` 跳 302 到登录页,
+    去掉前缀的 ``/moviepages/<ID>/images/l/001.jpg`` 直接 200 返回 JPEG.
+    """
+    detail = fixture(CARIB_ID, "detail.html")
+    assert "/member/moviepages/" in detail, "夹具应含会员区剧照链接"
+    web = FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "search.html"),
+            "caribbeancom.com/moviepages/120916-001/": detail,
+        }
+    )
+    provider = build_provider(CARIB_ID, web)
+
+    result = await provider.fetch(SearchQuery("120916-001"))
+
+    assert result is not None
+    assert result.thumb_urls, "应有剧照"
+    assert all("/member/" not in url for url in result.thumb_urls), result.thumb_urls
