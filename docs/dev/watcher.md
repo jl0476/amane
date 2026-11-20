@@ -16,7 +16,7 @@
 
 Windows observer 依赖 watchdog 私有字段与 `stop()` 时序, 因此 `watchdog` 上限固定在 7 之前; 升到 7 必须删除该模块.
 
-native 通道只在**库内**路径上认定索引失效: 监控根自身被删不触发清理 (watchdog 在读取目录失败时合成这类事件), 整库记录失效由 REFRESH 的 `remove` 模式处理.
+native 通道只在**库内**路径上认定索引失效: 监控根自身被删不触发清理 (watchdog 在读取目录失败时合成这类事件), 整库记录失效由 REFRESH 的 `remove` 模式处理. 事件判定 (`_Handler._matches`) 先查库排除目录 (`LibraryScan.is_excluded`, 文件即查祖先链), 命中即不登记; clouddrive 路由的 `LibraryScan` (`_scan_for`) 同样带排除配置, `_accept_cloud_file` 同口径. 两通道的 watch 调用都必须传 `lib.exclude_dirs`, 漏传即排除对监控失效.
 
 ## CloudDrive 路径
 
