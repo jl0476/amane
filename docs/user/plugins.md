@@ -357,3 +357,46 @@ cd path/to/parent && zip -r alice.example.zip alice.example -x '*/__pycache__/*'
 不要把 `__pycache__`、`.git` 等无关内容打包进去; zip 不超过 20 MB, 解压后不超过 50 MB.
 
 社区插件登记在 Amane 仓库带 [eco:project](https://github.com/sqzw-x/amane/issues?q=is%3Aissue+label%3Aeco%3Aproject) 标签的 Issue 中. 插件说明中应写明插件 ID、能力、所需配置项与访问的站点, 便于用户在安装前审查.
+
+## 站点源插件
+
+站点源插件是提供影片元数据的插件类型, 与内置站点一样参与刮削, 但来源是外部站点. 本仓库的 `plugins-dist/` 目录内置了五个站点源插件, 按 [上面的安装方式](#安装) 安装即可:
+
+| 插件 ID | 站点 | 内容类型 |
+|---------|------|----------|
+| `carib.caribbeancom` | カリビアンコム (caribbeancom.com) | 无码 / 素人 |
+| `hbox.hbox_jp` | HBOX.JP (hbox.jp) | 有码 / 素人 |
+| `mdou.madou` | 麻豆社 (madou.club) | 国产 |
+| `mdou.madouqu` | 麻豆区 (madouqu.com) | 国产 |
+| `missav.miss_av` | MissAV (missav.fans / missav.media) | 有码 / 无码 / 素人 / FC2 / 国产 |
+
+各插件的字段解析、配置项与已知限制见 `plugins-dist/<插件 ID>/README.md`.
+
+### 站点参数
+
+插件源的站点参数 (cookie、代理、User-Agent、浏览器渲染) 不在插件卡片里设置, 而是在配置文件的 `scraping.site_config.<插件 ID>` 段 —— 与内置站点的写法一致. 例如:
+
+```toml
+[scraping.site_config."mdou.madou"]
+cookie = { "session" = "..." }
+proxy = "http://127.0.0.1:7890"
+```
+
+站点参数**按需配置**: 插件直连可用时无需任何配置; 站点要求登录时配 cookie; 站点不可直连时配代理.
+
+**User-Agent**: Amane 请求时携带的浏览器指纹标识目前是 macOS 系统的, 部分站点按它判别并对 macOS 返回空白页面. 这类站点需要在同一段里给出可用的 User-Agent:
+
+```toml
+[scraping.site_config."hbox.hbox_jp"]
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+```
+
+### 内容类型路由
+
+站点源插件声明自己承载的内容类型后, 才能被加入 [类型路由](#加入类型路由). 路由到某个插件时, 该插件必须声明该内容类型, 否则配置保存会被拒绝. 国产内容 (`chinese`) 可路由到 `mdou.madou` / `mdou.madouqu` / `missav.miss_av`.
+
+### 已知限制
+
+- `xhs` (小黄书) 与 `7mmtv` 两个来源未实现 —— 域名不可考或已易主, 详见 `plugins-dist/ABANDONED.md`.
+- `hbox.hbox_jp` 的检索路径被站点 `robots.txt` 声明为禁止抓取, 因此插件**默认关闭检索**, 需要时在插件设置里显式开启, 并自行提供「番号 → 影片 ID」映射.
+- 部分站点对同一番号提供多个版本 (无码流出、中文字幕等), 插件按检索结果顺序取第一个命中.

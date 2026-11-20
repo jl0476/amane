@@ -5444,6 +5444,10 @@ export type SiteConfig = {
         [key: string]: string;
     };
     /**
+     * User Agent
+     */
+    user_agent?: string | null;
+    /**
      * Api Token
      */
     api_token?: string | null;

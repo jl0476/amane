@@ -393,6 +393,10 @@
                 "en": "English"
               }
             }
+          },
+          "user_agent": {
+            "label": "User-Agent",
+            "description": "Override the browser identity for this source; some sites discriminate on it (blank page for macOS)"
           }
         }
       },

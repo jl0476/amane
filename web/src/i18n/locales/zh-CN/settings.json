@@ -393,6 +393,10 @@
                 "en": "英文"
               }
             }
+          },
+          "user_agent": {
+            "label": "User-Agent",
+            "description": "覆盖该来源的浏览器标识; 部分站点按它判别 (对 macOS 返回空白页)"
           }
         }
       },

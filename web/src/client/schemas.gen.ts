@@ -10139,6 +10139,18 @@ export const SiteConfigSchema = {
             title: 'Cookie',
             default: {}
         },
+        user_agent: {
+            anyOf: [
+                {
+                    type: 'string',
+                    minLength: 1
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'User Agent'
+        },
         api_token: {
             anyOf: [
                 {

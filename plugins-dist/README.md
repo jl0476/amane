@@ -8,8 +8,10 @@
   `CrawlerFactory` 构建 provider.
 - 每个插件目录的 `plugin.py` 导出名为 `Plugin` 的类, 继承 `amane.plugin` 的 `FilmSourcePlugin`.
   插件只从 `amane.plugin` 导入类型与契约, 不导入宿主内部模块.
-- 站点地址 (cookie / 代理 / 浏览器渲染) 走 `scraping.site_config.<插件 id>`, 不在插件自己的
+- 站点地址 (cookie / 代理 / User-Agent / 浏览器渲染) 走 `scraping.site_config.<插件 id>`, 不在插件自己的
   配置里; 插件配置只放站点个性化参数.
+- **User-Agent**: 宿主请求栈的浏览器指纹 UA 全是 macOS, 部分站点按 UA 判别 (对 macOS UA 返回空壳页).
+  这类站点需在 `scraping.site_config.<插件 id>.user_agent` 给出可用的 UA; 插件只逐请求显式传参.
 
 ## 装载契约
 
@@ -35,8 +37,9 @@
 | 插件 id | 站点 | 类型 | 说明 |
 | --- | --- | --- | --- |
 | `carib.caribbeancom` | カリビアンコム (caribbeancom.com) | `uncensored` / `amateur` | [README](carib.caribbeancom/README.md) |
+| `hbox.hbox_jp` | HBOX.JP (hbox.jp) | `censored` / `amateur` | [README](hbox.hbox_jp/README.md) |
 | `mdou.madou` | 麻豆社 (madou.club) | `chinese` | [README](mdou.madou/README.md) |
 | `mdou.madouqu` | 麻豆区 (madouqu.com) | `chinese` | [README](mdou.madouqu/README.md) |
-| `missav.miss_av` | MissAV (missav.fans / missav.media) | `censored` / `uncensored` / `amateur` / `fc2` | [README](missav.miss_av/README.md) |
+| `missav.miss_av` | MissAV (missav.fans / missav.media) | `censored` / `uncensored` / `amateur` / `fc2` / `chinese` | [README](missav.miss_av/README.md) |
 
 未实现的来源与原因见 [ABANDONED.md](ABANDONED.md).
