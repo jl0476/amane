@@ -1,0 +1,73 @@
+"""扫描作业的 API 模型."""
+
+from datetime import datetime
+
+from pydantic import BaseModel
+
+from ...db.models import ScanJob
+
+
+class ScanJobCreateRequest(BaseModel):
+    library_id: int
+    name: str
+    paths: list[str] = []
+    """扫描范围目录列表 (库内子目录的绝对路径); 空 = 整库."""
+    recursive: bool | None = None
+    """覆盖库的 recursive; None = 沿用库设置."""
+    patterns: list[str] | None = None
+    """覆盖库的 patterns; None = 沿用库设置."""
+    scrape_pending: bool = True
+    use_cache: list[str] = ["metadata", "trans"]
+
+
+class ScanJobUpdateRequest(BaseModel):
+    name: str | None = None
+    paths: list[str] | None = None
+    recursive: bool | None = None
+    patterns: list[str] | None = None
+    scrape_pending: bool | None = None
+    use_cache: list[str] | None = None
+
+
+class ScanJobResponse(BaseModel):
+    id: int
+    name: str
+    library_id: int
+    paths: list[str]
+    recursive: bool | None
+    patterns: list[str] | None
+    scrape_pending: bool
+    use_cache: list[str]
+    last_run_task_id: int | None
+    created_at: datetime
+    updated_at: datetime | None
+
+
+class ScanJobListResponse(BaseModel):
+    items: list[ScanJobResponse]
+
+
+class ScanJobRunResponse(BaseModel):
+    task_ids: list[int]
+    """本次复跑派生的 REFRESH 任务 id, 与作业的 paths 顺序对应."""
+
+
+class ScanJobRunsResponse(BaseModel):
+    items: list[dict[str, object]]
+    """历次复跑的任务行 (type/payload/status/...), 新的在前."""
+
+
+def to_job_response(job: ScanJob) -> ScanJobResponse:
+    return ScanJobResponse(
+        id=job.id,
+        name=job.name,
+        library_id=job.library_id,
+        paths=job.paths,
+        recursive=job.recursive,
+        patterns=job.patterns,
+        scrape_pending=job.scrape_pending,
+        use_cache=job.use_cache,
+        last_run_task_id=job.last_run_task_id,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )

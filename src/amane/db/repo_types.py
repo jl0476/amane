@@ -348,6 +348,7 @@ class LibraryUpdates(TypedDict, total=False):
     trailer_pattern: str
     blacklist_patterns: list[str]
     min_file_size: int
+    exclude_dirs: list[str]
 
 
 class ScheduleUpdates(TypedDict, total=False):
