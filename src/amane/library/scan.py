@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .exclude import excluded_keys, is_excluded, normalized_exclude_dirs
 from .rules import MEDIA_EXTENSIONS, compile_skip_patterns, is_in_trash, is_undersized_video
 
 if TYPE_CHECKING:
@@ -48,6 +49,8 @@ class LibraryScan:
         patterns: list[str] | None = None,
         trailer_pattern: str | None = None,
         blacklist_patterns: Sequence[str] | None = None,
+        exclude_dirs: Sequence[str] | None = None,
+        exclude_root: Path | None = None,
         min_file_size: int = 0,
         media_extensions: frozenset[str] | None = None,
         subtitle_extensions: Sequence[str] | None = None,
@@ -55,11 +58,21 @@ class LibraryScan:
         self.patterns = patterns
         self.trailer_pattern = trailer_pattern
         self.blacklist_patterns = list(blacklist_patterns or [])
+        self.exclude_dirs = normalized_exclude_dirs(list(exclude_dirs or []))
+        self._exclude_keys = excluded_keys(self.exclude_dirs, root=exclude_root)
         self.min_file_size = min_file_size
         self.media_extensions = MEDIA_EXTENSIONS if media_extensions is None else media_extensions
         self.subtitle_extensions = frozenset(ext.lower() for ext in (subtitle_extensions or ()))
         self._trailer: list[Pattern[str]] | None = compile_skip_patterns([trailer_pattern])
         self._blacklist: list[Pattern[str]] | None = compile_skip_patterns(self.blacklist_patterns)
+
+    def is_excluded(self, path: Path) -> bool:
+        """路径自身或任一祖先命中排除集合即真.
+
+        目录传入时覆盖整棵子树 (遍历下钻前剪枝); 文件传入时覆盖其父目录链
+        (watcher 单文件事件判定). 与删除侧共用同一套分量口径 (`library/exclude.py`).
+        """
+        return is_excluded(path, keys=self._exclude_keys)
 
     def unwanted_kind(self, path: Path) -> UnwantedKind | None:
         """无效文件的命中规则; 未命中返回 None.

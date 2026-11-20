@@ -416,6 +416,10 @@ def _walk(
             # 回收目录: 不进清单, 也不计作会消失的子项.
             undeletable = True
             continue
+        if scan.is_excluded(path):
+            # 排除目录: 不进清单、不下钻、不计媒体; 与回收目录不同, 它不是「不可删除的子项」,
+            # 只是本库的扫描范围之外 (如整理产物子目录), 父目录不因它免于残留判定.
+            continue
         try:
             child_stat = path.lstat()
         except OSError as exc:

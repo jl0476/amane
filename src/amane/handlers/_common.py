@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..db import Library, MediaFileStatus
 from ..library import LibraryHit, LibraryScan, has_companion_subtitle
+from ..library.rules import is_in_trash
 from ..utils.oshash import compute_oshash
 from ..utils.threads import existing_disk_path, in_thread
 
@@ -35,15 +38,35 @@ def _maybe_file(f: Path) -> bool:
     return f.is_file() or f.is_symlink()
 
 
+def _walk_files(directory: Path, *, recursive: bool, scan: LibraryScan) -> Iterator[Path]:
+    """遍历 ``directory`` 下的文件入口; 排除目录与回收目录整棵子树跳过, 不下钻.
+
+    ``Path.glob`` 无剪枝参数, 被排除的子树仍会被枚举; 手写下钻让排除目录在遍历层
+    就不产生 I/O. ``recursive`` 关闭时只取直接子项. 符号链接目录不跟随 (与既有
+    「断链视为文件入口」的口径一致, 目录链接按入口文件处理).
+    """
+    exclude = scan.is_excluded
+    stack: list[Path] = [directory]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            path = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                if recursive and not is_in_trash(path) and not exclude(path):
+                    stack.append(path)
+                continue
+            yield path
+
+
 @in_thread
 def scan_library(scan_dir: Path, *, recursive: bool, scan: LibraryScan) -> list[LibraryHit]:
-    """目录本身与回收目录不产出."""
-    glob_pattern = "**/*" if recursive else "*"
+    """目录本身、回收目录与排除目录不产出."""
     hits: list[LibraryHit] = []
-    # 跳过目录与回收目录; 其余按规则分类.
-    for file_path in scan_dir.glob(glob_pattern):
-        if not _maybe_file(file_path):
-            continue
+    for file_path in _walk_files(scan_dir, recursive=recursive, scan=scan):
         kind = scan.classify(file_path)
         if kind is None:
             continue

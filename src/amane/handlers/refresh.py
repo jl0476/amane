@@ -46,10 +46,13 @@ class RefreshHandler(TaskHandler[RefreshPayload, RefreshResult]):
             return TaskResult(success=False, error=f"不是目录: {payload.path}")
 
         library = await self._repo.get_library(payload.library_id)
+        library_root = Path(library.path) if library is not None else scan_dir
         scan = LibraryScan(
             patterns=payload.patterns,
             trailer_pattern=library.trailer_pattern if library is not None else None,
             blacklist_patterns=library.blacklist_patterns if library is not None else None,
+            exclude_dirs=library.exclude_dirs if library is not None else None,
+            exclude_root=library_root,
             min_file_size=library.min_file_size if library is not None else 0,
             media_extensions=self._media_extensions,
             subtitle_extensions=library.subtitle_extensions if library is not None else None,
@@ -71,7 +74,6 @@ class RefreshHandler(TaskHandler[RefreshPayload, RefreshResult]):
             if want_add:
                 logger.info("scan walking started", path=payload.path)
                 walked = 0
-                library_root = Path(library.path) if library is not None else scan_dir
                 # 与清理清单共用一趟遍历: 媒体命中用于增删, 无效文件与空目录顺手进清单.
                 inventory = await scan_inventory(
                     scan_dir,

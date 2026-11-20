@@ -213,3 +213,49 @@ class TestExternalSubtitle:
         assert media.has_subtitle_in_name is True
         assert media.has_external_subtitle is False
         assert media.has_subtitle is True
+
+
+class TestScanLibraryExcludeDirs:
+    """排除目录在遍历入口剪枝: 整棵子树不产出任何命中, 也不下钻."""
+
+    @pytest.fixture
+    def tree(self, tmp_path: Path) -> Path:
+        (tmp_path / "a.mp4").touch()
+        out = tmp_path / "sorted"
+        out.mkdir()
+        (out / "b.mp4").touch()
+        nested = out / "NUM"
+        nested.mkdir()
+        (nested / "c.mkv").touch()
+        (out / "poster.jpg").touch()
+        (tmp_path / "keep.mp4").touch()
+        return tmp_path
+
+    def test_excluded_subtree_omitted(self, tree: Path):
+        scan = LibraryScan(exclude_dirs=["sorted"], exclude_root=tree)
+        hits = scan_library.sync(tree, recursive=True, scan=scan)
+        assert _names(hits, LibraryFileKind.MEDIA) == {"a.mp4", "keep.mp4"}
+
+    def test_excluded_absolute_path(self, tree: Path):
+        scan = LibraryScan(exclude_dirs=[str(tree / "sorted")])
+        hits = scan_library.sync(tree, recursive=True, scan=scan)
+        assert _names(hits, LibraryFileKind.MEDIA) == {"a.mp4", "keep.mp4"}
+
+    def test_excluded_dir_self_not_a_hit(self, tree: Path):
+        """排除目录自身即便含视频也不产出命中, 与未排除目录 (目录不产出) 行为一致."""
+        scan = LibraryScan(exclude_dirs=[str(tree / "sorted")])
+        hits = scan_library.sync(tree, recursive=False, scan=scan)
+        assert _names(hits, LibraryFileKind.MEDIA) == {"a.mp4", "keep.mp4"}
+
+    def test_no_exclude_scans_everything(self, tree: Path):
+        hits = scan_library.sync(tree, recursive=True, scan=LibraryScan())
+        assert _names(hits, LibraryFileKind.MEDIA) == {"a.mp4", "b.mp4", "c.mkv", "keep.mp4"}
+
+    def test_library_scan_is_excluded_files_and_dirs(self, tmp_path: Path):
+        scan = LibraryScan(exclude_dirs=["sorted", "/abs/out"], exclude_root=tmp_path)
+        assert scan.is_excluded(tmp_path / "sorted" / "NUM" / "A.mp4") is True
+        assert scan.is_excluded(tmp_path / "sorted") is True
+        assert scan.is_excluded(tmp_path / "sorted" / "poster.jpg") is True
+        assert scan.is_excluded(tmp_path / "other" / "A.mp4") is False
+        assert scan.is_excluded("/abs/out/x.mp4") is True
+        assert scan.is_excluded("/abs/out2/x.mp4") is False
