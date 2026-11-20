@@ -103,6 +103,8 @@ class WatcherService:
             patterns=lib.patterns,
             trailer_pattern=lib.trailer_pattern,
             blacklist_patterns=lib.blacklist_patterns,
+            exclude_dirs=lib.exclude_dirs,
+            exclude_root=Path(lib.path),
             min_file_size=lib.min_file_size,
             media_extensions=frozenset(self._media_extensions) if self._media_extensions else None,
         )
@@ -185,6 +187,8 @@ class WatcherService:
                         recursive=lib.recursive,
                         patterns=lib.patterns,
                         skip_patterns=[lib.trailer_pattern, *(lib.blacklist_patterns or [])],
+                        exclude_dirs=lib.exclude_dirs,
+                        exclude_root=Path(lib.path),
                         min_file_size=lib.min_file_size,
                     )
             except OSError as exc:
@@ -231,6 +235,7 @@ class WatcherService:
             recursive=lib.recursive,
             patterns=lib.patterns,
             skip_patterns=[lib.trailer_pattern, *(lib.blacklist_patterns or [])],
+            exclude_dirs=lib.exclude_dirs,
             min_file_size=lib.min_file_size,
         )
 
@@ -241,6 +246,7 @@ class WatcherService:
         recursive: bool = True,
         patterns: list[str] | None = None,
         skip_patterns: Sequence[str | None] | None = None,
+        exclude_dirs: list[str] | None = None,
         min_file_size: int = 0,
     ) -> None:
         """运行时热添加 native 监控库. clouddrive 库经 ``sync_library``."""
@@ -254,6 +260,8 @@ class WatcherService:
                     recursive=recursive,
                     patterns=patterns,
                     skip_patterns=skip_patterns,
+                    exclude_dirs=exclude_dirs,
+                    exclude_root=Path(path),
                     min_file_size=min_file_size,
                 )
             except OSError as exc:
@@ -280,6 +288,8 @@ class WatcherService:
             recursive=recursive,
             patterns=patterns,
             skip_patterns=skip_patterns,
+            exclude_dirs=exclude_dirs,
+            exclude_root=Path(path),
             min_file_size=min_file_size,
         )
         logger.info("library watch added", library_id=library_id, path=path, recursive=recursive)
@@ -414,6 +424,9 @@ class WatcherService:
                 await self._on_file_deleted(Path(media.path))
 
     def _accept_cloud_file(self, route: CloudDriveRoute, path: Path) -> bool:
+        # 排除目录在分类前判定: 目录链命中即不在本库的监控范围, 与 native watcher 同口径.
+        if route.scan.is_excluded(path):
+            return False
         return _file_in_scope(path, route) and route.scan.classify(path) is LibraryFileKind.MEDIA
 
     async def _rewrite_prefix(

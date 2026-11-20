@@ -114,6 +114,9 @@ class _Handler(FileSystemEventHandler):
             self._pending[path_str] = time.time()
 
     def _matches(self, path: Path) -> bool:
+        # 排除目录在分类前判定: 排除语义是「不在本库的监控范围」, 不受 patterns/扩展名影响.
+        if self._scan.is_excluded(path):
+            return False
         return self._scan.classify(path) is LibraryFileKind.MEDIA
 
     def get_ready_files(self) -> list[Path]:
@@ -208,11 +211,14 @@ class FileWatcher:
         recursive: bool = True,
         patterns: list[str] | None = None,
         skip_patterns: Sequence[str | None] | None = None,
+        exclude_dirs: Sequence[str] | None = None,
+        exclude_root: Path | None = None,
         min_file_size: int = 0,
     ) -> None:
         """登记监控目录.
 
-        skip_patterns 命中则不登记; `.amane_trash` 内路径恒忽略.
+        skip_patterns 命中则不登记; `.amane_trash` 内路径恒忽略; 排除目录及其子树内
+        的路径同样不登记 (`exclude_root` 解释相对排除项, 通常为库根).
         min_file_size 只对 media_extensions 判定, `.strm` 指针不参与.
         """
         handler = _Handler(
@@ -221,6 +227,8 @@ class FileWatcher:
             scan=LibraryScan(
                 patterns=patterns,
                 blacklist_patterns=[p for p in skip_patterns if p] if skip_patterns else None,
+                exclude_dirs=exclude_dirs,
+                exclude_root=exclude_root,
                 min_file_size=min_file_size,
                 media_extensions=self._media_extensions,
             ),

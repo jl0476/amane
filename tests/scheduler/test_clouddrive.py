@@ -419,3 +419,49 @@ class TestCloudDriveIngest:
         service.add_library(str(native_root), native.id)
         assert service._watcher is None
         await service.stop()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_excluded_dir_cloud_file_not_registered(repo: Repository, tmp_path: Path) -> None:
+    """排除目录: 云盘推送的文件落在排除子树内时不入库; 目录扫描不产出命中."""
+    service = WatcherService(repo, EventBus(), use_polling=True, debounce_seconds=0, check_interval=0.05)
+    lib = await repo.create_library(
+        name="cd",
+        path=str(tmp_path),
+        ingest=LibraryIngest.CLOUDDRIVE,
+        cloud_path="/115open/lib",
+        automation=LibraryAutomation.WATCH,
+        exclude_dirs=["sorted"],
+    )
+    await service.start()
+    await service.ingest_clouddrive(
+        [
+            CloudDriveChange(action="create", is_dir=False, source_file="/115open/lib/sorted/NUM/A.mp4"),
+            CloudDriveChange(action="create", is_dir=False, source_file="/115open/lib/keep.mp4"),
+        ]
+    )
+    rows = {row.path: row for row in await repo.list_media_files(library_id=lib.id, limit=None)}
+    assert set(rows) == {str(tmp_path / "keep.mp4")}
+    await service.stop()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_excluded_dir_cloud_scan_skips_subtree(repo: Repository, tmp_path: Path) -> None:
+    """排除目录: 云盘目录创建触发的子树扫描不产出排除目录内的命中."""
+    service = WatcherService(repo, EventBus(), use_polling=True, debounce_seconds=0, check_interval=0.05)
+    lib = await repo.create_library(
+        name="cd",
+        path=str(tmp_path),
+        ingest=LibraryIngest.CLOUDDRIVE,
+        cloud_path="/115open/lib",
+        automation=LibraryAutomation.WATCH,
+        exclude_dirs=["sorted"],
+    )
+    (tmp_path / "sorted" / "NUM").mkdir(parents=True)
+    (tmp_path / "sorted" / "NUM" / "A.mp4").write_bytes(b"x" * 32)
+    (tmp_path / "keep.mp4").write_bytes(b"x" * 32)
+    await service.start()
+    await service.ingest_clouddrive([CloudDriveChange(action="create", is_dir=True, source_file="/115open/lib")])
+    rows = {row.path for row in await repo.list_media_files(library_id=lib.id, limit=None)}
+    assert rows == {str(tmp_path / "keep.mp4")}
+    await service.stop()

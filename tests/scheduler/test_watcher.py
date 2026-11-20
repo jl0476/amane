@@ -771,3 +771,27 @@ class TestFileWatcherTmpFiles:
             )
         finally:
             watcher.stop()
+
+
+class TestWatchExcludeDirs:
+    """排除目录: 文件事件与其父目录链命中排除集合时不登记."""
+
+    def test_created_file_in_excluded_dir_not_matched(self, tmp_path: Path):
+        watcher = FileWatcher(observer_timeout=0.1, on_file_found=lambda p, _lib: None)
+        watcher.watch(str(tmp_path), library_id=1, exclude_dirs=["sorted"], exclude_root=tmp_path)
+        handler = watcher._handlers[0]
+        assert handler._matches(tmp_path / "sorted" / "N" / "A.mp4") is False
+        assert handler._matches(tmp_path / "sorted" / "poster.jpg") is False
+        assert handler._matches(tmp_path / "A.mp4") is True
+
+    def test_created_file_in_excluded_dir_no_callback(self, tmp_path: Path):
+        received: list[Path] = []
+        watcher = FileWatcher(observer_timeout=0.1, on_file_found=lambda p, _lib: received.append(p))
+        watcher.watch(str(tmp_path), library_id=1, exclude_dirs=["sorted"], exclude_root=tmp_path)
+        handler = watcher._handlers[0]
+        # 走真实入口 on_created → _handle → _matches: 排除目录内的创建事件不进 pending.
+        handler.on_created(type("Evt", (), {"src_path": str(tmp_path / "sorted" / "A.mp4"), "is_directory": False})())
+        assert handler._pending == {}
+        ready = watcher.check_debounced()
+        assert ready == []
+        assert received == []
