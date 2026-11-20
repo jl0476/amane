@@ -50,6 +50,8 @@ class ScanInvalidHandler(TaskHandler[ScanInvalidPayload, ScanInvalidResult]):
             patterns=payload.patterns,
             trailer_pattern=library.trailer_pattern,
             blacklist_patterns=library.blacklist_patterns,
+            exclude_dirs=library.exclude_dirs,
+            exclude_root=library_root,
             min_file_size=library.min_file_size,
             media_extensions=media_extensions,
         )

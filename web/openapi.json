@@ -16503,7 +16503,7 @@
           },
           "use_cache": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/CacheKind"
             },
             "type": "array",
             "title": "Use Cache",
@@ -16844,7 +16844,7 @@
             "anyOf": [
               {
                 "items": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/CacheKind"
                 },
                 "type": "array"
               },

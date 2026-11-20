@@ -33,11 +33,6 @@ class LibraryTaskLocks:
             return lock
 
 
-def _maybe_file(f: Path) -> bool:
-    """常规文件或符号链接 (含断链) 视为文件入口; 目录不产出."""
-    return f.is_file() or f.is_symlink()
-
-
 def _walk_files(directory: Path, *, recursive: bool, scan: LibraryScan) -> Iterator[Path]:
     """遍历 ``directory`` 下的文件入口; 排除目录与回收目录整棵子树跳过, 不下钻.
 
@@ -59,7 +54,10 @@ def _walk_files(directory: Path, *, recursive: bool, scan: LibraryScan) -> Itera
                 if recursive and not is_in_trash(path) and not exclude(path):
                     stack.append(path)
                 continue
-            yield path
+            # 常规文件或符号链接 (含断链) 视为文件入口; fifo / socket / 设备文件不产出
+            # (后续 SCRAPE 的 oshash 打开 fifo 会阻塞).
+            if entry.is_file(follow_symlinks=False) or entry.is_symlink():
+                yield path
 
 
 @in_thread

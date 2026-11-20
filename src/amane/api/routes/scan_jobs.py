@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from fastapi import APIRouter, HTTPException, Response
 
 from ...db.models import MediaFileStatus, TaskType
@@ -21,6 +23,16 @@ from ..models.scan_jobs import (
     ScanJobUpdateRequest,
     to_job_response,
 )
+
+
+def _parse_use_cache(values: list[str]) -> set[CacheKind]:
+    """把作业里存的缓存种类还原为枚举; 非法值 (历史脏数据) 归为空集即全部强制刷新, 不抛 500."""
+    out: set[CacheKind] = set()
+    for kind in values:
+        with contextlib.suppress(ValueError):
+            out.add(CacheKind(kind))
+    return out
+
 
 router = APIRouter(prefix="/scan-jobs", tags=["scan-jobs"])
 
@@ -41,7 +53,7 @@ async def create_scan_job(req: ScanJobCreateRequest, repo: RepoDep) -> ScanJobRe
             recursive=req.recursive,
             patterns=req.patterns,
             scrape_pending=req.scrape_pending,
-            use_cache=req.use_cache,
+            use_cache=[str(kind) for kind in req.use_cache],
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -106,7 +118,7 @@ async def run_scan_job(scan_job_id: int, repo: RepoDep, runtime: RuntimeDep) -> 
             patterns=job.patterns,
             scan={ScanMode.add, ScanMode.remove},
             scrape=scrape,
-            use_cache={CacheKind(kind) for kind in job.use_cache},
+            use_cache=_parse_use_cache(job.use_cache),
             scan_job_id=job.id,
         )
         await payload.resolve(repo)

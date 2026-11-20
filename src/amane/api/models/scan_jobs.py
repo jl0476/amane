@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from ...db.models import ScanJob
+from ...handlers.models import CacheKind
 
 
 class ScanJobCreateRequest(BaseModel):
@@ -17,7 +18,7 @@ class ScanJobCreateRequest(BaseModel):
     patterns: list[str] | None = None
     """覆盖库的 patterns; None = 沿用库设置."""
     scrape_pending: bool = True
-    use_cache: list[str] = ["metadata", "trans"]
+    use_cache: list[CacheKind] = [CacheKind.metadata, CacheKind.trans]
 
 
 class ScanJobUpdateRequest(BaseModel):
@@ -26,7 +27,7 @@ class ScanJobUpdateRequest(BaseModel):
     recursive: bool | None = None
     patterns: list[str] | None = None
     scrape_pending: bool | None = None
-    use_cache: list[str] | None = None
+    use_cache: list[CacheKind] | None = None
 
 
 class ScanJobResponse(BaseModel):

@@ -1,5 +1,6 @@
 """tests for amane.handlers._common -- handler 间共享单元."""
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -259,3 +260,20 @@ class TestScanLibraryExcludeDirs:
         assert scan.is_excluded(tmp_path / "other" / "A.mp4") is False
         assert scan.is_excluded(Path("/abs/out/x.mp4")) is True
         assert scan.is_excluded(Path("/abs/out2/x.mp4")) is False
+
+
+class TestScanLibraryFileEntryKinds:
+    """文件入口口径: 符号链接 (含断链) 入选, fifo 等非常规文件不产出."""
+
+    def test_symlink_and_broken_symlink_are_entries(self, tmp_path: Path):
+        target = tmp_path / "real.mp4"
+        target.write_bytes(b"x")
+        (tmp_path / "link.mp4").symlink_to(target)
+        (tmp_path / "broken.mp4").symlink_to(tmp_path / "nonexistent.mp4")
+        hits = scan_library.sync(tmp_path, recursive=True, scan=LibraryScan())
+        assert _names(hits, LibraryFileKind.MEDIA) == {"real.mp4", "link.mp4", "broken.mp4"}
+
+    def test_fifo_not_an_entry(self, tmp_path: Path):
+        os.mkfifo(tmp_path / "pipe.mp4")
+        hits = scan_library.sync(tmp_path, recursive=True, scan=LibraryScan())
+        assert hits == []

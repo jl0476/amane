@@ -4896,7 +4896,7 @@ export type ScanJobCreateRequest = {
     /**
      * Use Cache
      */
-    use_cache?: Array<string>;
+    use_cache?: Array<CacheKind>;
 };
 
 /**
@@ -5058,7 +5058,7 @@ export type ScanJobUpdateRequest = {
     /**
      * Use Cache
      */
-    use_cache?: Array<string> | null;
+    use_cache?: Array<CacheKind> | null;
 };
 
 /**

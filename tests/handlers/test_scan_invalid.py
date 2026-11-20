@@ -177,3 +177,34 @@ async def test_refresh_and_scan_invalid_agree_on_entries(repo: Repository, tmp_p
             ("empty", InventoryReason.EMPTY_DIR),
         }
     )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_scan_invalid_skips_excluded_subtree(repo: Repository, tmp_path: Path) -> None:
+    """P2-001 回归: SCAN_INVALID 的清单不登记排除子树内的条目 (变异: 去掉传参用例须转红)."""
+    lib_root = tmp_path / "lib"
+    (lib_root / "sorted" / "NUM").mkdir(parents=True)
+    (lib_root / "sorted" / "NUM" / "ad-1.mkv").write_bytes(b"x" * 10)
+    (lib_root / "sorted" / "empty").mkdir()
+    (lib_root / "work").mkdir()
+    (lib_root / "work" / "ad-2.mkv").write_bytes(b"x" * 10)
+    lib = await repo.create_library(
+        name="t",
+        path=str(lib_root),
+        write_nfo=False,
+        blacklist_patterns=["ad-"],
+        exclude_dirs=["sorted"],
+    )
+    assert lib.id is not None
+    store = InventoryStore()
+
+    result = await _handler(repo, store).handle(ScanInvalidPayload(library_id=lib.id))
+
+    assert result.success is True
+    assert result.result is not None
+    inventory = store.get(result.result.inventory_id)
+    assert inventory is not None
+    # 只有 work/ad-2.mkv 一条; sorted/ 内的黑名单文件与空目录不出现.
+    assert {entry.path.name: entry.reason for entry in inventory.entries} == {
+        "ad-2.mkv": InventoryReason.BLACKLIST,
+    }

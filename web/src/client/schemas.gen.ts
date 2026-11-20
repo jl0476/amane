@@ -9160,7 +9160,7 @@ export const ScanJobCreateRequestSchema = {
         },
         use_cache: {
             items: {
-                type: 'string'
+                $ref: '#/components/schemas/CacheKind'
             },
             type: 'array',
             title: 'Use Cache',
@@ -9507,7 +9507,7 @@ export const ScanJobUpdateRequestSchema = {
             anyOf: [
                 {
                     items: {
-                        type: 'string'
+                        $ref: '#/components/schemas/CacheKind'
                     },
                     type: 'array'
                 },

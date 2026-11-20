@@ -25,7 +25,14 @@ from ...organize.path_templates import (
 )
 from ...organize.strm_content import normalize_strm_content_template, validate_strm_content_template
 from ...utils.path import resolved_path
-from ..models import CONFIG_OVERRIDE_SCOPE_LIBRARY, TEMPLATE_OVERRIDE_FIELDS, ConfigOverride, Library, MediaFile, ScanJob
+from ..models import (
+    CONFIG_OVERRIDE_SCOPE_LIBRARY,
+    TEMPLATE_OVERRIDE_FIELDS,
+    ConfigOverride,
+    Library,
+    MediaFile,
+    ScanJob,
+)
 from ..repo_types import LibraryUpdates
 from .base import RepositoryMixinBase
 

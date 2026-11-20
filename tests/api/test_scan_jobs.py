@@ -1,5 +1,6 @@
 """/scan-jobs 端点测试: 作业 CRUD、复跑派生 REFRESH、历史反查与越界校验."""
 
+import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -134,3 +135,95 @@ class TestScanJobs:
     async def test_run_unknown_job_404(self, client: AsyncClient):
         run = await client.post("scan-jobs/9999/run")
         assert run.status_code == 404
+
+
+@pytest.mark.asyncio(loop_scope="function")
+class TestScanJobsValidation:
+    async def test_create_rejects_illegal_use_cache(self, client: AsyncClient, safe_path: Path):
+        lib_id, _ = await TestScanJobs()._create_library(client, safe_path)
+        created = await client.post(
+            "scan-jobs",
+            json={"library_id": lib_id, "name": "x", "paths": [], "use_cache": ["typo"]},
+        )
+        assert created.status_code == 422
+
+    async def test_patch_rejects_illegal_use_cache(self, client: AsyncClient, safe_path: Path):
+        lib_id, _ = await TestScanJobs()._create_library(client, safe_path)
+        created = await client.post("scan-jobs", json={"library_id": lib_id, "name": "x", "paths": []})
+        job_id = created.json()["id"]
+        patched = await client.patch(f"scan-jobs/{job_id}", json={"use_cache": ["typo"]})
+        assert patched.status_code == 422
+
+    async def test_run_succeeds_with_legal_use_cache(self, client: AsyncClient, safe_path: Path):
+        lib_id, _ = await TestScanJobs()._create_library(client, safe_path)
+        created = await client.post(
+            "scan-jobs",
+            json={"library_id": lib_id, "name": "x", "paths": [], "use_cache": ["metadata"]},
+        )
+        job_id = created.json()["id"]
+        run = await client.post(f"scan-jobs/{job_id}/run")
+        assert run.status_code == 202
+        runs = await client.get(f"scan-jobs/{job_id}/runs")
+        assert runs.json()["items"][0]["scan"] == ["add", "remove"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_run_multi_path_no_cross_delete(client: AsyncClient, repo, safe_path: Path):
+    """双路径作业复跑: 一路径范围内文件消失只删该路径的行, 另一路径的行保留."""
+    lib_id, target = await TestScanJobs()._create_library(client, safe_path)
+    incoming = target / "incoming"
+    batch = target / "batch"
+    incoming.mkdir()
+    batch.mkdir()
+    (incoming / "ABC-123.mp4").write_bytes(b"x" * 64)
+    (batch / "DEF-456.mp4").write_bytes(b"x" * 64)
+    await client.post("libraries", json={})  # 占位无操作, 保持结构清晰
+    created = await client.post(
+        "scan-jobs",
+        json={"library_id": lib_id, "name": "双路径", "paths": [str(incoming), str(batch)]},
+    )
+    job_id = created.json()["id"]
+    run = await client.post(f"scan-jobs/{job_id}/run")
+    assert run.status_code == 202
+    # 等两个 REFRESH 完成 (worker 在 app 内运行)
+    for _ in range(50):
+        runs = (await client.get(f"scan-jobs/{job_id}/runs")).json()["items"]
+        if all(item["status"] == "done" for item in runs) and len(runs) == 2:
+            break
+        await asyncio.sleep(0.2)
+    # incoming 文件消失后复跑: 只删 incoming 的行.
+    (incoming / "ABC-123.mp4").unlink()
+    await client.post(f"scan-jobs/{job_id}/run")
+    for _ in range(50):
+        runs = (await client.get(f"scan-jobs/{job_id}/runs")).json()["items"]
+        if all(item["status"] == "done" for item in runs):
+            break
+        await asyncio.sleep(0.2)
+    media = (await client.get("media", params={"limit": 50})).json()["items"]
+    assert {item["path"] for item in media} == {str(batch / "DEF-456.mp4")}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_run_scrape_total_equals_sum_of_paths(client: AsyncClient, repo, safe_path: Path):
+    """SCRAPE 总数 = 各路径范围内 pending 之和, 不因多路径重复派生."""
+    lib_id, target = await TestScanJobs()._create_library(client, safe_path)
+    incoming = target / "incoming"
+    batch = target / "batch"
+    incoming.mkdir()
+    batch.mkdir()
+    (incoming / "ABC-123.mp4").write_bytes(b"x" * 64)
+    (batch / "DEF-456.mp4").write_bytes(b"x" * 64)
+    created = await client.post(
+        "scan-jobs",
+        json={"library_id": lib_id, "name": "计数", "paths": [str(incoming), str(batch)]},
+    )
+    job_id = created.json()["id"]
+    run = await client.post(f"scan-jobs/{job_id}/run")
+    assert run.status_code == 202
+    for _ in range(50):
+        runs = (await client.get(f"scan-jobs/{job_id}/runs")).json()["items"]
+        if all(item["status"] == "done" for item in runs) and len(runs) == 2:
+            break
+        await asyncio.sleep(0.2)
+    total_scrape = sum(len(item["scrape"]) for item in runs)
+    assert total_scrape == 2  # 每路径 1 个, 无重复派生

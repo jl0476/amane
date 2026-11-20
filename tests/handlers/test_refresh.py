@@ -7,13 +7,12 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from amane.db.models import MediaFileStatus, PARSE_RULE_SCOPE_LIBRARY, TaskType
+from amane.db.models import PARSE_RULE_SCOPE_LIBRARY, MediaFileStatus, TaskType
 from amane.db.parse_rules import ParseRuleProvider
 from amane.db.repository import Repository
 from amane.enums import LibraryAutomation
 from amane.events import EventBus
 from amane.handlers import RefreshHandler, RefreshPayload, ScanMode
-from amane.handlers._common import register_media_file
 from amane.library import build_footprint
 from amane.library.cleanup import footprint as footprint_module
 from amane.parsing import ContentType, ParseRuleSet, RuleKind, parse_file_info
@@ -132,31 +131,24 @@ async def test_scheduler_and_cleanup_use_rules(
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_subtree_refresh_keeps_out_of_scope_rows(repo: Repository, tmp_path: Path) -> None:
-    """P1-001 回归: 子目录范围的 add+remove 只判定该子树, 范围外索引行保留.
+    """P1-001 回归 (钉 strict_subtree): 子目录范围的 add+remove 只判定该子树.
 
-    排除目录下的索引行同样保留 (T4 的 exclude_dirs 过滤); 库根外陈旧行不参与失效判定.
+    范围外行**未被排除** —— 它被保留只能归因于子树口径, 与排除行过滤互不掩护.
     """
     root = tmp_path / "lib"
     incoming = root / "incoming"
-    sorted_dir = root / "sorted" / "NUM"
+    other = root / "other"
     incoming.mkdir(parents=True)
-    sorted_dir.mkdir(parents=True)
+    other.mkdir()
     (incoming / "ABC-123.mp4").write_bytes(b"\x00" * 100)
-    (sorted_dir / "ABC-123.mp4").write_bytes(b"\x00" * 100)
-    library = await repo.create_library(name="t", path=str(root), exclude_dirs=["sorted"])
+    (other / "DEF-456.mp4").write_bytes(b"\x00" * 100)
+    library = await repo.create_library(name="t", path=str(root))
     assert library.id is not None
 
-    # incoming 行经扫描入库; sorted 行在排除配置生效后无法经扫描入库, 用登记入口模拟
-    # 「排除配置之前的存量行」 (如先入库后配排除, 或经其它入口登记).
     seed = await RefreshHandler(repo).handle(RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add}))
-    assert seed.success and seed.result and seed.result.added == 1
-    sorted_row = await register_media_file(repo, library.id, sorted_dir / "ABC-123.mp4")
-    assert sorted_row.id is not None
+    assert seed.success and seed.result and seed.result.added == 2
 
-    rows = {row.path: row.status for row in await repo.list_media_files(library_id=library.id, limit=None)}
-    assert set(rows) == {str(incoming / "ABC-123.mp4"), str(sorted_dir / "ABC-123.mp4")}
-
-    # 删除来源文件, 模拟「整理产物在 sorted/, 来源已搬空」; 再做子目录 add+remove.
+    # 删除范围内的来源文件; 范围外 (other/) 文件仍在盘上.
     (incoming / "ABC-123.mp4").unlink()
     result = await RefreshHandler(repo).handle(
         RefreshPayload(
@@ -168,8 +160,37 @@ async def test_subtree_refresh_keeps_out_of_scope_rows(repo: Repository, tmp_pat
     assert result.success and result.result and result.result.removed == 1
 
     rows = {row.path: row.status for row in await repo.list_media_files(library_id=library.id, limit=None)}
-    # 范围外 (sorted/, 已被排除规则挡住) 的索引行保留; 范围内已消失的行删除.
-    assert set(rows) == {str(sorted_dir / "ABC-123.mp4")}
+    # 范围外行保留 (strict_subtree 钉扎), 范围内已消失的行删除.
+    assert set(rows) == {str(other / "DEF-456.mp4")}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_whole_library_refresh_keeps_excluded_rows(repo: Repository, tmp_path: Path) -> None:
+    """钉排除行过滤 (设计 §3.2 第一条): 整库 add+remove 不把排除子树的存量行判失效.
+
+    场景: 先入库、后配排除 (如整理产物落盘之后才配) —— 行不被扫描遍历到, 但不得删除.
+    """
+    root = tmp_path / "lib"
+    sorted_dir = root / "sorted" / "NUM"
+    sorted_dir.mkdir(parents=True)
+    (sorted_dir / "ABC-123.mp4").write_bytes(b"\x00" * 100)
+    library = await repo.create_library(name="t", path=str(root))
+    assert library.id is not None
+
+    seed = await RefreshHandler(repo).handle(RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add}))
+    assert seed.success and seed.result and seed.result.added == 1
+
+    # 行已在索引里; 此后配置排除目录 (模拟「产物落盘后才配排除」).
+    updated = await repo.update_library(library.id, exclude_dirs=["sorted"])
+    assert updated is not None and updated.exclude_dirs == ["sorted"]
+
+    result = await RefreshHandler(repo).handle(
+        RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add, ScanMode.remove})
+    )
+    assert result.success and result.result and result.result.removed == 0
+
+    rows = await repo.list_media_files(library_id=library.id, limit=None)
+    assert [row.path for row in rows] == [str(sorted_dir / "ABC-123.mp4")]
 
 
 @pytest.mark.asyncio(loop_scope="function")
