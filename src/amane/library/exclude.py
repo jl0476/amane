@@ -30,7 +30,7 @@ def normalized_exclude_dirs(values: Sequence[str]) -> list[str]:
     return out
 
 
-def excluded_keys(paths: Iterable[str], *, root: Path | None) -> set[str]:
+def excluded_keys(paths: Iterable[str | Path], *, root: Path | None) -> set[str]:
     """排除项归约为比较键集合, 供 `is_excluded` 按分量命中.
 
     相对路径按 ``root`` 解释; 传入 ``root=None`` 时相对路径按字面处理 (调用方已保证绝对).

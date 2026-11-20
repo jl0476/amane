@@ -790,7 +790,7 @@ class TestWatchExcludeDirs:
         watcher.watch(str(tmp_path), library_id=1, exclude_dirs=["sorted"], exclude_root=tmp_path)
         handler = watcher._handlers[0]
         # 走真实入口 on_created → _handle → _matches: 排除目录内的创建事件不进 pending.
-        handler.on_created(type("Evt", (), {"src_path": str(tmp_path / "sorted" / "A.mp4"), "is_directory": False})())
+        handler.on_created(FileCreatedEvent(src_path=str(tmp_path / "sorted" / "A.mp4")))
         assert handler._pending == {}
         ready = watcher.check_debounced()
         assert ready == []

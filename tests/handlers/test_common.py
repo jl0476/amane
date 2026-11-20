@@ -257,5 +257,5 @@ class TestScanLibraryExcludeDirs:
         assert scan.is_excluded(tmp_path / "sorted") is True
         assert scan.is_excluded(tmp_path / "sorted" / "poster.jpg") is True
         assert scan.is_excluded(tmp_path / "other" / "A.mp4") is False
-        assert scan.is_excluded("/abs/out/x.mp4") is True
-        assert scan.is_excluded("/abs/out2/x.mp4") is False
+        assert scan.is_excluded(Path("/abs/out/x.mp4")) is True
+        assert scan.is_excluded(Path("/abs/out2/x.mp4")) is False

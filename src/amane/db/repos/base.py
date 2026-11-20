@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from ..embeddings import EmbeddingStore
+    from ..models import Library
     from ..repository import MediaChangeHook
 
 # SQLite 单条语句的绑定变量上限 (3.32+ 为 32766). 500 给语句里其它占位留余量.
@@ -44,6 +45,10 @@ class RepositoryMixinBase:
     _media_hook: MediaChangeHook | None
 
     def _session(self) -> AsyncSession:
+        raise NotImplementedError
+
+    async def get_library(self, library_id: int) -> Library | None:
+        """LibrariesRepoMixin 提供; mixin 组合后全体可用. 类型缺口在组合根收敛."""
         raise NotImplementedError
 
     async def notify_media_changed(self, metadata_id: int) -> None:

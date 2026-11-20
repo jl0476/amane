@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from amane.db.models import PARSE_RULE_SCOPE_LIBRARY, TaskType
+from amane.db.models import MediaFileStatus, PARSE_RULE_SCOPE_LIBRARY, TaskType
 from amane.db.parse_rules import ParseRuleProvider
 from amane.db.repository import Repository
 from amane.enums import LibraryAutomation
@@ -220,7 +220,7 @@ async def test_subtree_refresh_scrape_fanout_scoped(repo: Repository, tmp_path: 
             library_id=library.id,
             path=str(incoming),
             scan={ScanMode.add},
-            scrape={"pending"},
+            scrape={MediaFileStatus.PENDING},
         )
     )
     assert result.success
@@ -243,7 +243,7 @@ async def test_whole_library_refresh_scrape_fanout_unchanged(repo: Repository, t
             library_id=library.id,
             path=str(root),
             scan={ScanMode.add},
-            scrape={"pending"},
+            scrape={MediaFileStatus.PENDING},
         )
     )
     assert result.success and result.result
@@ -267,17 +267,18 @@ async def test_refresh_payload_scan_job_id_validation(repo: Repository, tmp_path
     assert job.id is not None
 
     ok = await resolve_submission(
-        RefreshSubmission(type="refresh", library_id=library.id, scan=["add"], scan_job_id=job.id),
+        RefreshSubmission(type="refresh", library_id=library.id, scan={ScanMode.add}, scan_job_id=job.id),
         repo,
         rules_for=None,
     )
     assert ok[0] == TaskType.REFRESH
     payload = ok[1]
+    assert isinstance(payload, RefreshPayload)
     assert payload.scan_job_id == job.id
 
     with pytest.raises(HTTPException) as missing:
         await resolve_submission(
-            RefreshSubmission(type="refresh", library_id=library.id, scan=["add"], scan_job_id=99999),
+            RefreshSubmission(type="refresh", library_id=library.id, scan={ScanMode.add}, scan_job_id=99999),
             repo,
             rules_for=None,
         )
@@ -285,7 +286,7 @@ async def test_refresh_payload_scan_job_id_validation(repo: Repository, tmp_path
 
     with pytest.raises(HTTPException) as cross:
         await resolve_submission(
-            RefreshSubmission(type="refresh", library_id=other.id, scan=["add"], scan_job_id=job.id),
+            RefreshSubmission(type="refresh", library_id=other.id, scan={ScanMode.add}, scan_job_id=job.id),
             repo,
             rules_for=None,
         )

@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Response
 
-from ...db.models import TaskType
-from ...handlers.models import RefreshPayload, ScanMode
+from ...db.models import MediaFileStatus, TaskType
+from ...handlers.models import CacheKind, RefreshPayload, ScanMode
 from ..deps import RepoDep, RuntimeDep
 from ..models.scan_jobs import (
     ScanJobCreateRequest,
@@ -96,7 +96,7 @@ async def run_scan_job(scan_job_id: int, repo: RepoDep, runtime: RuntimeDep) -> 
     else:
         paths = list(job.paths)
 
-    scrape = {"pending"} if job.scrape_pending else set()
+    scrape: set[MediaFileStatus] = {MediaFileStatus.PENDING} if job.scrape_pending else set()
     task_ids: list[int] = []
     for path in paths:
         payload = RefreshPayload(
@@ -106,12 +106,12 @@ async def run_scan_job(scan_job_id: int, repo: RepoDep, runtime: RuntimeDep) -> 
             patterns=job.patterns,
             scan={ScanMode.add, ScanMode.remove},
             scrape=scrape,
-            use_cache=set(job.use_cache),
+            use_cache={CacheKind(kind) for kind in job.use_cache},
             scan_job_id=job.id,
         )
         await payload.resolve(repo)
         task = await repo.create_task(TaskType.REFRESH, payload)
-        assert task.id is not None
+        assert task.id is not None  # create_task 返回已落库行
         task_ids.append(task.id)
 
     await repo.set_scan_job_last_run(job.id, task_ids[0])
@@ -126,6 +126,7 @@ async def list_scan_job_runs(scan_job_id: int, repo: RepoDep) -> ScanJobRunsResp
     tasks = await repo.list_scan_job_runs(scan_job_id)
     items: list[ScanJobRunItem] = []
     for task in tasks:
+        assert task.id is not None  # 查询返回的落库行
         payload = task.payload or {}
         result = task.result or {}
         items.append(

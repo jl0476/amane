@@ -74,6 +74,7 @@ class ScanJobRunsResponse(BaseModel):
 
 
 def to_job_response(job: ScanJob) -> ScanJobResponse:
+    assert job.id is not None  # 落库后的行必有 id
     return ScanJobResponse(
         id=job.id,
         name=job.name,
