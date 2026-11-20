@@ -27,6 +27,7 @@ class Repository(
     repos.ParseRulesRepoMixin,
     repos.MetadataRepoMixin,
     repos.OrganizeJournalRepoMixin,
+    repos.ScanJobRepoMixin,
     repos.SchedulesRepoMixin,
     repos.TasksRepoMixin,
 ):

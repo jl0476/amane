@@ -599,6 +599,42 @@ class Schedule(SQLModel, table=True):
     next_run: datetime | None = None
 
 
+class ScanJob(SQLModel, table=True):
+    """保存的扫描作业: 一组来源路径 + 一套扫描参数, 可反复复跑.
+
+    复跑为每个 path 提交一个 REFRESH (payload 带 `scan_job_id`), 作业本身不是任务类型.
+    排除目录取库级 `Library.exclude_dirs`, 不在作业上覆盖 —— 它描述库的物理布局, 与扫描参数无关.
+    """
+
+    __tablename__ = "scan_jobs"  # type: ignore[assignment]
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(nullable=False)
+    library_id: int = Field(foreign_key="libraries.id", index=True)
+    """所属库. 扫描范围与过滤规则都取自该库."""
+
+    paths: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    """扫描范围目录列表 (库内子目录的绝对路径); 空 = 整库."""
+
+    recursive: bool | None = None
+    """覆盖库的 recursive; None = 沿用库设置."""
+
+    patterns: list[str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    """覆盖库的 patterns; None = 沿用库设置."""
+
+    scrape_pending: bool = Field(default=True)
+    """复跑时是否刮削「待处理」的文件."""
+
+    use_cache: list[str] = Field(default_factory=lambda: ["metadata", "trans"], sa_column=Column(JSON, nullable=False))
+    """刮削缓存种类; 缺省与 REFRESH 的默认一致."""
+
+    last_run_task_id: int | None = Field(default=None, index=True)
+    """最近一次复跑产生的 REFRESH 根任务 id."""
+
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime | None = None
+
+
 class Feed(SQLModel, table=True):
     """远程发现源. 间隔与刮削属性按源绑定, 不写入 HotSettings."""
 

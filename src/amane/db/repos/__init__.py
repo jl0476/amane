@@ -9,6 +9,7 @@ from .media import MediaRepoMixin
 from .metadata import MetadataRepoMixin
 from .organize_journal import OrganizeJournalRepoMixin
 from .parse_rules import ParseRulesRepoMixin
+from .scan_jobs import ScanJobRepoMixin
 from .schedules import SchedulesRepoMixin
 from .tasks import TasksRepoMixin
 
@@ -22,6 +23,7 @@ __all__ = [
     "OrganizeJournalRepoMixin",
     "ParseRulesRepoMixin",
     "RepositoryMixinBase",
+    "ScanJobRepoMixin",
     "SchedulesRepoMixin",
     "TasksRepoMixin",
 ]
