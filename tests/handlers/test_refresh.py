@@ -12,6 +12,7 @@ from amane.db.repository import Repository
 from amane.enums import LibraryAutomation
 from amane.events import EventBus
 from amane.handlers import RefreshHandler, RefreshPayload, ScanMode
+from fastapi import HTTPException
 from amane.handlers._common import register_media_file
 from amane.library import build_footprint
 from amane.library.cleanup import footprint as footprint_module
@@ -248,3 +249,44 @@ async def test_whole_library_refresh_scrape_fanout_unchanged(repo: Repository, t
     assert result.success and result.result
     assert result.result.added == 1 and result.result.scrape == 1
     assert [f.payload["number"] for f in (result.followups or [])] == ["ABC-123"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_refresh_payload_scan_job_id_validation(repo: Repository, tmp_path: Path) -> None:
+    """scan_job_id: 作业须存在且属于同一库; 校验经 resolve 入口 (与 path 越库同一入口)."""
+    from amane.api.support.task_resolve import resolve_submission
+    from amane.api.models.tasks import RefreshSubmission
+
+    root = tmp_path / "lib"
+    root.mkdir()
+    library = await repo.create_library(name="t", path=str(root))
+    assert library.id is not None
+    other = await repo.create_library(name="o", path=str(tmp_path / "other"))
+    assert other.id is not None
+    job = await repo.create_scan_job(library_id=library.id, name="j", paths=[])
+    assert job.id is not None
+
+    ok = await resolve_submission(
+        RefreshSubmission(type="refresh", library_id=library.id, scan=["add"], scan_job_id=job.id),
+        repo,
+        rules_for=None,
+    )
+    assert ok[0] == TaskType.REFRESH
+    payload = ok[1]
+    assert payload.scan_job_id == job.id
+
+    with pytest.raises(HTTPException) as missing:
+        await resolve_submission(
+            RefreshSubmission(type="refresh", library_id=library.id, scan=["add"], scan_job_id=99999),
+            repo,
+            rules_for=None,
+        )
+    assert missing.value.status_code == 422
+
+    with pytest.raises(HTTPException) as cross:
+        await resolve_submission(
+            RefreshSubmission(type="refresh", library_id=other.id, scan=["add"], scan_job_id=job.id),
+            repo,
+            rules_for=None,
+        )
+    assert cross.value.status_code == 422

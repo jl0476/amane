@@ -85,9 +85,29 @@ class CacheKind(StrEnum):
 class RefreshPayload(LibraryScanBase):
     scan: set[ScanMode] = {ScanMode.add}
     """空集 = 不扫描."""
+    scan_job_id: int | None = Field(
+        default=None,
+        description="发起本次扫描的 ScanJob id; 复跑经作业提交时携带, 供历史反查. 校验见 resolve.",
+    )
     scrape: set[MediaFileStatus] = {MediaFileStatus.PENDING}
     use_cache: set[CacheKind] = {CacheKind.metadata, CacheKind.trans}
     """空集 = 全部强制刷新. 原样转发给派生的 SCRAPE."""
+
+    async def resolve(self, repo: Repository) -> None:
+        """沿用库默认值回填, 并校验 scan_job_id: 作业须存在且属于同一库."""
+        await super().resolve(repo)
+        if self.scan_job_id is None:
+            return
+        job = await repo.get_scan_job(self.scan_job_id)
+        if job is None:
+            raise HTTPException(status_code=422, detail=f"扫描作业 {self.scan_job_id} 不存在")
+        if job.library_id != self.library_id:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"扫描作业 {self.scan_job_id} 属于媒体库 {job.library_id}, 与本次扫描的库 {self.library_id} 不一致"
+                ),
+            )
 
 
 class RefreshResult(BaseModel):
