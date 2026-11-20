@@ -32,7 +32,8 @@ curl -s --compressed \
 |------|------|----------|
 | `search.html` | 检索结果页 | 保留影片 ID、链接与结果结构；广告位与内联统计代码删除 |
 | `detail.html` | 详情页（`120916-001`，主频道） | 保留片名、演员、标签、系列、时长与剧照路径；广告位与内联统计代码删除 |
-| `sibling-list.html` | 兄弟频道列表页（`/listpages/10musume/all1.htm`） | 保留 31 个条目的影片 ID 与链接结构；广告位、统计代码与 HTML 注释删除 |
+| `sibling-list.html` | 兄弟频道列表页（`/listpages/10musume/all1.htm`，天然むすめ） | 保留 31 个条目的影片 ID 与链接结构；广告位、统计代码与 HTML 注释删除 |
+| `sibling-list-mura.html` | 兄弟频道列表页（`/listpages/mura/all1.htm`，ムラムラ） | 同上；该频道在缺省 `channels` 里排第二位，用于覆盖「非首个频道也能命中」 |
 | `sibling-detail-101526.html` | 详情页（`101526_01`，天然むすめ频道） | 同 `detail.html`，另含「配信日」行与频道域名 / 封面文件名 |
 | `sibling-detail.html` | 详情页（`071426_01`，天然むすめ频道） | 同上；该条目在列表页第 4 页，端到端用例改用第 1 页的 `101526_01` |
 | `missing.html` | 站内无该条目的页面 | 保留「404 NOT FOUND / ページが見つかりません」标记结构 |

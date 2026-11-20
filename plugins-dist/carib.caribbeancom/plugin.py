@@ -33,6 +33,7 @@ from amane.plugin import (
     FilmSourceProvider,
     MediaMetadata,
     PluginContext,
+    RequestError,
     SearchQuery,
     SourceCapability,
     SourceDescriptor,
@@ -77,10 +78,14 @@ class CaribConfig(BaseModel):
     """片商覆写值: 设置后取代站内频道名 (站内频道名是站点自定的, 与通用片商名未必一致)."""
 
     channels: tuple[str, ...] = Field(
-        default=("10musume", "muramura", "pacopacomama"),
+        default=("10musume", "mura", "paco"),
         min_length=1,
     )
-    """兄弟频道名 (列表页路径段). 主站检索覆盖不到兄弟频道条目, 检索会逐个翻它们的列表页."""
+    """兄弟频道名 (列表页路径段). 主站检索覆盖不到兄弟频道条目, 检索会逐个翻它们的列表页.
+
+    站内的路径段与频道名不同 (天然むすめ → ``10musume``、ムラムラ → ``mura``、
+    パコパコママ → ``paco``), 取自列表页里的链接.
+    """
 
     channel_list_pages: int = Field(default=3, ge=1, le=20)
     """每个兄弟频道翻多少页列表页. 频道条目按发布日期倒序, 近期条目在第一页."""
@@ -118,6 +123,8 @@ class CaribProvider(FilmSourceProvider):
         """
         for term in self._search_terms(site_id):
             html = await self._get(self._search_url(term))
+            if html is None:
+                continue
             for href, entry_id in self._entries(html)[: self._config.result_limit]:
                 if entry_id == site_id:
                     return href
@@ -129,6 +136,8 @@ class CaribProvider(FilmSourceProvider):
         兄弟频道（天然むすめ / ムラムラ / パコパコママ 等）在主域名下有各自的列表页
         ``/listpages/<频道>/all<N>.htm``; 条目地址与主频道同形态
         （``/moviepages/<ID>/index.html``）.
+
+        配错的频道路径段会拿到 404 —— 跳过该频道继续翻下一个, 不因此中止整个检索.
         """
         for channel in self._config.channels:
             for page in range(1, self._config.channel_list_pages + 1):
@@ -157,11 +166,21 @@ class CaribProvider(FilmSourceProvider):
     def _search_url(self, term: str) -> str:
         return f"{self._base_url}/search/?q={quote(term)}"
 
-    async def _get(self, url: str) -> str:
-        """取页面正文; cookie 由站点配置逐请求显式传参."""
+    async def _get(self, url: str) -> str | None:
+        """取页面正文; cookie 由站点配置逐请求显式传参.
+
+        站内对不存在的地址 (如配错的频道路径段) 返回 HTTP 404 —— 宿主对 4xx 抛
+        ``RequestError`` 且不把响应体交给插件, 所以这里把 404 归一为 None; 其余状态码
+        照常冒泡.
+        """
         site_config = self._context.site_config
         cookies = dict(site_config.cookie) if site_config and site_config.cookie else None
-        return await self._context.http_client.get_html(url, cookies=cookies, encoding="euc_jp")
+        try:
+            return await self._context.http_client.get_html(url, cookies=cookies, encoding="euc_jp")
+        except RequestError as exc:
+            if exc.http_status == 404:
+                return None
+            raise
 
     def _entries(self, html: str) -> list[tuple[str, str]]:
         """检索结果里的 (详情页地址, 影片 ID)."""
@@ -180,6 +199,8 @@ class CaribProvider(FilmSourceProvider):
     async def _scrape(self, url: str, site_id: str) -> MediaMetadata | None:
         """取详情页并解析; 页面明确没有该条目返 None, 结构不可解析抛 SourceError."""
         html = await self._get(url)
+        if html is None:
+            return None
         entry = self._detail_entry(html, url, site_id)
         if entry is None:
             return None

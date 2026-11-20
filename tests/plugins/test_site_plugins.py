@@ -1826,3 +1826,35 @@ def test_hbox_jp_search_disabled_by_default() -> None:
     plugin = load_plugin(HBOX_ID)
     defaults = plugin.configuration_model().model_validate({}).model_dump()
     assert defaults["use_search"] is False
+
+
+@pytest.mark.asyncio
+async def test_carib_sibling_channel_not_first_in_list() -> None:
+    """兄弟频道检索覆盖非首个频道 —— 缺省配置里 10musume 在第一位, 不能只覆盖它.
+
+    实连证据 (2026-11-19): 站内的频道路径段与频道名不同 (天然むすめ → ``10musume``、
+    ムラムラ → ``mura``、パコパコママ → ``paco``); 配错的路径段拿到 404, 检索应跳过
+    该频道继续翻下一个, 不因此中止.
+    """
+    web = FixtureWeb(
+        {
+            "caribbeancom.com/search/?q=": fixture(CARIB_ID, "no_result.html")
+            if (PLUGIN_DIST / CARIB_ID / "fixtures" / "no_result.html").is_file()
+            else "<html><body></body></html>",
+            "caribbeancom.com/listpages/mura/": fixture(CARIB_ID, "sibling-list-mura.html"),
+            "caribbeancom.com/listpages/paco/": fixture(CARIB_ID, "sibling-list.html"),
+            "caribbeancom.com/moviepages/011216_337/": fixture(CARIB_ID, "sibling-detail-101526.html"),
+        }
+    )
+    provider = build_provider(CARIB_ID, web)
+
+    result = await provider.fetch(SearchQuery("011216_337"))
+
+    assert result is not None
+    assert result.number == "011216_337"
+
+
+def test_carib_default_channels_match_site_paths() -> None:
+    """缺省频道名取自站内真实路径段 —— 频道名与路径段不同 (ムラムラ → mura)."""
+    defaults = load_plugin(CARIB_ID).configuration_model().model_validate({}).model_dump()
+    assert defaults["channels"] == ("10musume", "mura", "paco")
