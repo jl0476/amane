@@ -202,6 +202,7 @@ async def create_library(req: LibraryCreateRequest, repo: RepoDep, runtime: Runt
             trailer_pattern=req.trailer_pattern,
             blacklist_patterns=req.blacklist_patterns,
             min_file_size=req.min_file_size,
+            exclude_dirs=req.exclude_dirs,
             template_overrides=template_overrides,
         )
     except ValueError as exc:
@@ -284,6 +285,7 @@ async def update_library(
         "trailer_pattern",
         "blacklist_patterns",
         "min_file_size",
+        "exclude_dirs",
     }
     if runtime.watcher_service and watch_fields & updates.keys():
         runtime.watcher_service.sync_library(lib)

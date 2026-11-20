@@ -489,6 +489,12 @@ class Library(SQLModel, table=True):
     只对扫描视频扩展名生效 (与 watcher.media_extensions / MEDIA_EXTENSIONS 同一套);
     图片、NFO、字幕、`.strm` 指针都不参与.
     """
+    exclude_dirs: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    """扫描时排除的目录 (库根下相对路径或绝对路径), 命中目录及其子树不入库、不触发监控、不参与失效判定.
+
+    整理产物落在库内子目录时, 把该子目录配入此处. 与 `patterns` 的区别: patterns 是文件分类层的
+    白名单, 本列在遍历入口剪枝, 且不参与 REFRESH 的失效判定.
+    """
 
 
 CONFIG_OVERRIDE_SCOPE_LIBRARY = "library"

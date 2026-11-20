@@ -11,6 +11,7 @@ from ...library import (
     DEFAULT_TRAILER_PATTERN,
     cloud_paths_overlap,
     normalize_subtitle_extensions,
+    normalized_exclude_dirs,
     resolve_ingest_cloud_path,
     validate_blacklist_pattern,
     validate_min_file_size,
@@ -99,6 +100,7 @@ class LibrariesRepoMixin(RepositoryMixinBase):
         trailer_pattern: str | None = None,
         blacklist_patterns: list[str] | None = None,
         min_file_size: int = 0,
+        exclude_dirs: list[str] | None = None,
         template_overrides: list[str] | None = None,
     ) -> Library:
         min_file_size = validate_min_file_size(min_file_size)
@@ -150,6 +152,7 @@ class LibrariesRepoMixin(RepositoryMixinBase):
                 ),
                 blacklist_patterns=[validate_blacklist_pattern(p) for p in (blacklist_patterns or [])],
                 min_file_size=min_file_size,
+                exclude_dirs=normalized_exclude_dirs(list(exclude_dirs or [])),
                 template_overrides=pinned_templates,
             )
             session.add(lib)
@@ -353,6 +356,8 @@ class LibrariesRepoMixin(RepositoryMixinBase):
                 lib.blacklist_patterns = [validate_blacklist_pattern(p) for p in (patterns or [])]
             if "min_file_size" in updates:
                 lib.min_file_size = validate_min_file_size(updates["min_file_size"])
+            if "exclude_dirs" in updates:
+                lib.exclude_dirs = normalized_exclude_dirs(list(updates["exclude_dirs"] or []))
             session.add(lib)
             await session.commit()
             await session.refresh(lib)

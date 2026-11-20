@@ -354,3 +354,34 @@ class TestAutoOrganize:
         stored = await repo.get_library(created.json()["id"])
         assert stored is not None
         assert stored.auto_organize is True
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_exclude_dirs_round_trip(client: AsyncClient, repo: Repository, safe_path: Path) -> None:
+    """排除目录: 创建透传、读回一致、PATCH 归一化 (去空白/去重/剔除空串)."""
+    target = safe_path / "with-exclude"
+    target.mkdir()
+    created = await client.post(
+        "libraries",
+        json={"path": str(target), "exclude_dirs": ["sorted", " 临时/缓存 "], "scan": False},
+    )
+    assert created.status_code == 201
+    assert created.json()["exclude_dirs"] == ["sorted", "临时/缓存"]
+    lib_id = created.json()["id"]
+
+    patched = await client.patch(f"libraries/{lib_id}", json={"exclude_dirs": ["sorted", " sorted ", "", "output"]})
+    assert patched.status_code == 200
+    assert patched.json()["exclude_dirs"] == ["sorted", "output"]
+
+    row = await repo.get_library(lib_id)
+    assert row is not None
+    assert row.exclude_dirs == ["sorted", "output"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_exclude_dirs_empty_default(client: AsyncClient, safe_path: Path) -> None:
+    target = safe_path / "no-exclude"
+    target.mkdir()
+    created = await client.post("libraries", json={"path": str(target), "scan": False})
+    assert created.status_code == 201
+    assert created.json()["exclude_dirs"] == []
