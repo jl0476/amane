@@ -795,3 +795,15 @@ class TestWatchExcludeDirs:
         ready = watcher.check_debounced()
         assert ready == []
         assert received == []
+
+
+def test_unwatch_tolerates_vanished_watch(tmp_path: Path):
+    """监控目录从磁盘消失后 emitter 消亡: unschedule 抛 KeyError 须按契约吞掉."""
+    received: list[Path] = []
+    watcher = FileWatcher(observer_timeout=0.1, on_file_found=lambda p, _lib: received.append(p))
+    watcher.watch(str(tmp_path), library_id=1)
+    watch = watcher._watches[1]
+    # 模拟 watchdog 内部状态: 该 watch 已不在 observer 的调度表里
+    watcher._observer._emitter_for_watch.pop(watch, None)
+    watcher.unwatch(1)  # 不得抛 KeyError
+    assert watcher._handlers == []

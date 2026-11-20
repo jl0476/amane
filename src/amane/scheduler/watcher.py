@@ -1,3 +1,4 @@
+import contextlib
 import sys
 import time
 from collections.abc import Sequence
@@ -242,10 +243,15 @@ class FileWatcher:
         self._watches[library_id] = self._observer.schedule(handler, path, recursive=recursive)
 
     def unwatch(self, library_id: int) -> None:
-        """取消该 library_id 的监控; 未在监控中则为无操作."""
+        """取消该 library_id 的监控; 未在监控中则为无操作.
+
+        监控目录被从磁盘删除时 watchdog 的 emitter 已消亡, unschedule 会对已不在
+        调度的 watch 抛 KeyError — 按契约吞掉, 删库等调用方仍须完成余下的清理.
+        """
         watch = self._watches.pop(library_id, None)
         if watch is not None and self._observer is not None:
-            self._observer.unschedule(watch)
+            with contextlib.suppress(KeyError):
+                self._observer.unschedule(watch)
         self._handlers = [h for h in self._handlers if h.library_id != library_id]
 
     def start(self) -> None:
