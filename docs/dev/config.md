@@ -78,7 +78,7 @@ payload 键缺失 = 继承, 键存在 = 覆盖; 禁止 JSON null, 可空字段�
 
 `x-frozen-keys` 全量 dict (`site_config` / `content_routes` / `field_language`): `default_factory` 只在整段缺席时生效; 文件里已有该字段但缺 key 时, 校验按代码枚举补默认并丢弃未知 key. UI 不能加 key, 不补则新项无法配置. `GET /api/config` 始终返回全集. `site_config` 的键域例外: 除内置 `SiteName` 外还接受合法 namespaced 插件 id 键 (插件源的 per-source 网络策略), 该类键可写入; 存在性与启用性按调用路径分层校验 (见 [plugins.md](plugins.md) 的「配置」节).
 
-`content_routes`、`field_priority` 与 `field_blacklist` 的值允许第三方 `namespace.local` 来源 ID, 实际可用性由 `PluginManager` 校验; 已禁用或未安装的来源可以留在路由里, 刮削时跳过, 不阻断启动或配置写入. 插件自己的配置放入 `plugins.<source_id>`, 由插件提供的 Pydantic model 校验; 插件源的站点网络参数 (cookie、域名、代理、User-Agent、浏览器渲染) 放入 `site_config.<plugin_id>`, 走与内置来源同一套 `SiteConfig` 模型.
+`content_routes`、`field_priority` 与 `field_blacklist` 的值允许第三方 `namespace.local` 来源 ID, 实际可用性由 `PluginManager` 校验; 已禁用或未安装的来源可以留在路由里, 刮削时跳过, 不阻断启动或配置写入. 插件自己的配置放入 `plugins.<source_id>`, 由插件提供的 Pydantic model 校验; 插件源的站点网络参数 (cookie、域名、代理、User-Agent、浏览器渲染) 放入 `site_config.<plugin_id>`, 走与内置来源同一套 `SiteConfig` 模型. 其中 `user_agent` 只对插件源生效 —— 内置爬虫不读它, 内置站设置界面里出现该输入框没有实际用途.
 
 `AMANE_SUPERVISED=1` 声明进程外监督者在场 (compose 与桌面壳设置). 不允许在无监督循环的 `amane.server` 内设置该变量, 否则 `exit 3` 会使进程退出且无人再次启动. 为真时 `POST /api/system/restart` 可用. 不探测 cgroup, 以免在 K8s 里误开应用内重启.
 

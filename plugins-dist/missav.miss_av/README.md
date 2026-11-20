@@ -17,7 +17,11 @@
 
 `content_types` 的依据是站内栏目：首页导航同时有 `FC2`（`jav_fc2` 链）、`Caribbeancom` / `10musume` / `pacopacomama` / `Gachinco` / `XXX-AV`（无码与素人链）、`麻豆傳媒`（中文系，条目番号是 `cus-` 前缀的中文系番号），以及常规有码番号（`jav_censored` 链）。
 
-`chinese` 的依据不止于栏目名：宿主按**番号形态**判定内容类型（`src/amane/parsing/file_info.py::_identify` 里 `MD` 前缀番号归 `ContentType.CHINESE`），`麻豆傳媒` 栏目的条目正是这一类。而 `content_types` 在宿主里是**过滤器**——`scraping.content_routes` 把某个内容类型路由到本源时，未声明该类型会被拒（`src/amane/plugins/manager.py`）。缺声明会让该源无法承接中文系路由。站内另有 `chinese-subtitle`（中文字幕）栏目，那是**有码片配中文字幕**，不是国产片，不单列类型。
+`chinese` 的依据是**内容性质**，不是宿主对番号前缀的判定：`麻豆傳媒` 栏目下的条目是国产片（实测条目番号为 `cus-` 前缀，如 `CUS-2585`「撩對點 她會主動把腿打開」，详情页 `/{语种}/cus-2585` 可访问）。
+
+注意宿主的**内容类型判定**与**来源声明**是两件事：宿主按番号形态判定条目内容类型（`src/amane/parsing/file_info.py::_identify` 里 `MD` 前缀番号归 `ContentType.CHINESE`），那是给**入库条目**用的；来源侧声明的 `content_types` 是**过滤器** —— `scraping.content_routes` 把某个内容类型路由到本源时，未声明该类型会被拒（`src/amane/plugins/manager.py`）。因此来源要承接国产路由，就得声明 `chinese`，否则该路由配不上本源。
+
+站内另有 `chinese-subtitle`（中文字幕）栏目，那是**有码片配中文字幕**，不是国产片，不单列类型。
 
 ## 语种前缀
 

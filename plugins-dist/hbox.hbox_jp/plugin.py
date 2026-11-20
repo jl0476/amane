@@ -19,7 +19,7 @@ User-Agent 必须覆写: 站内对 macOS UA 一律 302 到 ``/home/`` 空壳页 
 ``evis00489``、标题写作 ``EVIS-489``, 用后者命中 1 条、用前者命中 0 条. 检索**确实按词
 过滤** (``SDMU-321`` 命中 1 条 / ``SDMU`` 2 条 / ``321`` 28 条 / 无此词 0 条), 但能否
 按番号命中取决于该番号是否出现在标题文本里: 标题带番号的条目用标题写法 100% 命中,
-番号只在数据块字段里的条目检索不到 (我方对 AV 分类首屏 285 条全量抽查, 标题与简介里
+番号只在数据块字段里的条目检索不到 (我方对 AV 分类首屏逐条全量抽查, 标题与简介里
 出现品番的 0 条). 命中判定以详情页读回的 ``product_number`` 为准, 不依赖检索的准确性.
 
 字段取值: 详情页内嵌一段 GTM 数据 (``gtmSetItemList(item_list_name, 0, {...})``),
@@ -77,7 +77,8 @@ _DMM_NUMBER_RE: Final = re.compile(r"^(?P<svc>\d{3,4})(?P<code>[a-z]{2,5})(?P<di
 _TITLE_CODE_RE: Final = re.compile(
     r"(?<![A-Za-z0-9])(?P<code>[A-Za-z]{2,6})[-_]?(?P<digits>\d{2,6})(?:[-_](?P<tail>\d{1,2}))?(?![A-Za-z0-9])"
 )
-#: 站内没有该条目时的页面标记 (标题里的数字不随页面语言变化).
+#: 站内用 **200** 返回 404 页时的页面标记 (标题里的数字不随页面语言变化).
+#: 与 HTTP 404 状态码是两条路径: 后者由 _get 捕获 RequestError 归一.
 _MISSING_MARKER: Final = "404 Not Found"
 #: 详情页 GTM 数据块的调用前缀 —— 数据块紧跟其后.
 _GTM_CALL: Final = "gtmSetItemList(item_list_name, 0, "

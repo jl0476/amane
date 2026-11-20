@@ -98,7 +98,8 @@ _NUMBER_RE: Final = re.compile(r"^(?:[A-Z][A-Z0-9]*|[0-9]+)(?:[-_][A-Z0-9]+)*$")
 _HAS_DIGIT_RE: Final = re.compile(r"\d")
 #: 日期式番号 (``041218-01``) 的首段是数字, 必须带分隔符才与普通番号区分得开.
 _SEPARATOR_RE: Final = re.compile(r"[-_]")
-#: 站内没有该条目时下发 404 页, 其数字标题 ``404`` 不随语种变化 (旁边的文字才随语种变).
+#: 站内用 **200** 返回 404 页时的页面标记, 其数字标题 ``404`` 不随语种变化 (旁边的文字才随语种变).
+#: 与 HTTP 404 状态码是两条路径: 后者由 _get 捕获 RequestError 归一.
 _MISSING_MARKER: Final = ">404<"
 #: 规格表每行的首个 ``<span>`` 是本地化标签, 取值在它之后.
 _LABEL_SPAN_RE: Final = re.compile(r"<span>.*?</span>", re.DOTALL)
