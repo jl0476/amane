@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 
 _PREVIOUS = "9a398bb6ae4d"
 _TARGET = "679e7b412ab5"
+# Repository 的 ORM 模型与迁移链同步演进: fixture 须升到 head 才能按当前模型读行.
+# 本迁移的数据回填发生在 _TARGET 一环, 升到 head 不改变其触发时机与断言.
+_HEAD = "head"
 
 
 def _load_migration() -> ModuleType:
@@ -77,7 +80,7 @@ async def migrated_repo(tmp_path: Path) -> AsyncIterator[tuple[Repository, Async
     cfg = alembic_config(db_path)
     command.upgrade(cfg, _PREVIOUS)
     _insert_libraries(db_path, 2)
-    command.upgrade(cfg, _TARGET)
+    command.upgrade(cfg, _HEAD)
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     yield Repository(engine), engine

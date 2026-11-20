@@ -12,6 +12,7 @@ from amane.db.repository import Repository
 from amane.enums import LibraryAutomation
 from amane.events import EventBus
 from amane.handlers import RefreshHandler, RefreshPayload, ScanMode
+from amane.handlers._common import register_media_file
 from amane.library import build_footprint
 from amane.library.cleanup import footprint as footprint_module
 from amane.parsing import ContentType, ParseRuleSet, RuleKind, parse_file_info
@@ -126,3 +127,124 @@ async def test_scheduler_and_cleanup_use_rules(
     assert captured and captured[0] is rules
     assert parse_file_info("/data/ABC-123.mp4", rules=captured[0]).content_type is ContentType.CHINESE
     assert parse_file_info("/data/other.mp4", rules=captured[0]).content_type is ContentType.WESTERN
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_subtree_refresh_keeps_out_of_scope_rows(repo: Repository, tmp_path: Path) -> None:
+    """P1-001 回归: 子目录范围的 add+remove 只判定该子树, 范围外索引行保留.
+
+    排除目录下的索引行同样保留 (T4 的 exclude_dirs 过滤); 库根外陈旧行不参与失效判定.
+    """
+    root = tmp_path / "lib"
+    incoming = root / "incoming"
+    sorted_dir = root / "sorted" / "NUM"
+    incoming.mkdir(parents=True)
+    sorted_dir.mkdir(parents=True)
+    (incoming / "ABC-123.mp4").write_bytes(b"\x00" * 100)
+    (sorted_dir / "ABC-123.mp4").write_bytes(b"\x00" * 100)
+    library = await repo.create_library(name="t", path=str(root), exclude_dirs=["sorted"])
+    assert library.id is not None
+
+    # incoming 行经扫描入库; sorted 行在排除配置生效后无法经扫描入库, 用登记入口模拟
+    # 「排除配置之前的存量行」 (如先入库后配排除, 或经其它入口登记).
+    seed = await RefreshHandler(repo).handle(RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add}))
+    assert seed.success and seed.result and seed.result.added == 1
+    sorted_row = await register_media_file(repo, library.id, sorted_dir / "ABC-123.mp4")
+    assert sorted_row.id is not None
+
+    rows = {row.path: row.status for row in await repo.list_media_files(library_id=library.id, limit=None)}
+    assert set(rows) == {str(incoming / "ABC-123.mp4"), str(sorted_dir / "ABC-123.mp4")}
+
+    # 删除来源文件, 模拟「整理产物在 sorted/, 来源已搬空」; 再做子目录 add+remove.
+    (incoming / "ABC-123.mp4").unlink()
+    result = await RefreshHandler(repo).handle(
+        RefreshPayload(
+            library_id=library.id,
+            path=str(incoming),
+            scan={ScanMode.add, ScanMode.remove},
+        )
+    )
+    assert result.success and result.result and result.result.removed == 1
+
+    rows = {row.path: row.status for row in await repo.list_media_files(library_id=library.id, limit=None)}
+    # 范围外 (sorted/, 已被排除规则挡住) 的索引行保留; 范围内已消失的行删除.
+    assert set(rows) == {str(sorted_dir / "ABC-123.mp4")}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_whole_library_refresh_keeps_baseline_removal(repo: Repository, tmp_path: Path) -> None:
+    """整库 REFRESH (path=库根) 的既有行为不变: 已消失的行照常判失效, 含库根外陈旧行."""
+    root = tmp_path / "lib"
+    root.mkdir()
+    (root / "ABC-123.mp4").write_bytes(b"\x00" * 100)
+    library = await repo.create_library(name="t", path=str(root))
+    assert library.id is not None
+
+    result = await RefreshHandler(repo).handle(
+        RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add})
+    )
+    assert result.success and result.result and result.result.added == 1
+
+    # 文件移出库根 (模拟整理到库外 / 库路径变更后的陈旧行).
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "ABC-123.mp4").rename(outside / "ABC-123.mp4")
+
+    result = await RefreshHandler(repo).handle(
+        RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add, ScanMode.remove})
+    )
+    assert result.success and result.result and result.result.removed == 1
+    assert await repo.list_media_files(library_id=library.id, limit=None) == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_subtree_refresh_scrape_fanout_scoped(repo: Repository, tmp_path: Path) -> None:
+    """P2-007 回归: 子目录 REFRESH 的 SCRAPE 扇出只覆盖该子树内的待刮文件."""
+    root = tmp_path / "lib"
+    incoming = root / "incoming"
+    sorted_dir = root / "sorted"
+    incoming.mkdir(parents=True)
+    sorted_dir.mkdir(parents=True)
+    (incoming / "ABC-123.mp4").write_bytes(b"\x00" * 100)
+    (sorted_dir / "DEF-456.mp4").write_bytes(b"\x00" * 100)
+    library = await repo.create_library(name="t", path=str(root))
+    assert library.id is not None
+
+    # 两个文件都已入库且待刮: 子目录 REFRESH 的扇出若不按子树收敛, 会把范围外的 DEF-456 也扇出去.
+    seed = await RefreshHandler(repo).handle(RefreshPayload(library_id=library.id, path=str(root), scan={ScanMode.add}))
+    assert seed.success and seed.result and seed.result.added == 2
+
+    result = await RefreshHandler(repo).handle(
+        RefreshPayload(
+            library_id=library.id,
+            path=str(incoming),
+            scan={ScanMode.add},
+            scrape={"pending"},
+        )
+    )
+    assert result.success
+    # 扇出只有 incoming 内那一行; sorted/DEF-456.mp4 虽已入库, 但在本次子目录范围之外.
+    numbers = [f.payload["number"] for f in (result.followups or [])]
+    assert numbers == ["ABC-123"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_whole_library_refresh_scrape_fanout_unchanged(repo: Repository, tmp_path: Path) -> None:
+    """整库 REFRESH 的扇出既有行为不变: 库根外的陈旧行也被判失效, 待刮照常扇出."""
+    root = tmp_path / "lib"
+    root.mkdir()
+    (root / "ABC-123.mp4").write_bytes(b"\x00" * 100)
+    library = await repo.create_library(name="t", path=str(root))
+    assert library.id is not None
+
+    result = await RefreshHandler(repo).handle(
+        RefreshPayload(
+            library_id=library.id,
+            path=str(root),
+            scan={ScanMode.add},
+            scrape={"pending"},
+        )
+    )
+    assert result.success and result.result
+    assert result.result.added == 1 and result.result.scrape == 1
+    assert [f.payload["number"] for f in (result.followups or [])] == ["ABC-123"]

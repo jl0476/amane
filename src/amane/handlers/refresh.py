@@ -8,7 +8,8 @@ from ..db import TaskType
 from ..db.parse_rules import ParseRuleProvider
 from ..library import MEDIA_EXTENSIONS, InventoryStore, LibraryHit, LibraryScan, OrphanScan, scan_inventory
 from ..parsing import ParseRuleSet, parse_file_info
-from ..utils.path import nfc_path
+from ..utils.path import nfc_path, path_is_under
+from ..utils.path import path_key as path_key_of
 from ..utils.threads import path_exists, path_is_dir
 from ._common import register_media_file
 from .models import RefreshPayload, RefreshResult, ScanMode, ScrapePayload
@@ -118,8 +119,18 @@ class RefreshHandler(TaskHandler[RefreshPayload, RefreshResult]):
 
             # 删除索引中已不存在的记录.
             if want_remove:
+                # 失效候选按扫描范围收敛: 整库扫描 (path=库根) 时为全部索引行, 与基线一致
+                # (含库根外的陈旧行); 子目录扫描时只判定该子树, 范围外行不是本次遍历的对象.
+                # 被库排除目录挡住的行同样不判定 —— 排除语义是「不在扫描范围」, 不是「已失效」.
                 if seen is not None:
-                    missing = [f for f in existing if nfc_path(f.path) not in seen]
+                    strict_subtree = path_key_of(payload.path) != path_key_of(library_root)
+                    missing = [
+                        f
+                        for f in existing
+                        if nfc_path(f.path) not in seen
+                        and (not strict_subtree or path_is_under(f.path, payload.path))
+                        and not scan.is_excluded(Path(f.path))
+                    ]
                 else:
                     missing = []
                     for f in existing:
@@ -133,9 +144,13 @@ class RefreshHandler(TaskHandler[RefreshPayload, RefreshResult]):
                         await self._repo.delete_media_file(media.id)
                     removed += len(missing)
 
-        media_files = await self._repo.list_media_files(
+        media_files_all = await self._repo.list_media_files(
             library_id=payload.library_id, status=payload.scrape, limit=None
         )
+        # 扇出与失效判定同一扫描范围口径: 整库扫描时为全部待刮; 子目录扫描时只扇出该子树内的行,
+        # 否则多路径作业复跑会对范围外的待刮文件重复派生 SCRAPE (TaskLink 的去重键不跨父).
+        strict_subtree = path_key_of(payload.path) != path_key_of(library_root)
+        media_files = [f for f in media_files_all if not strict_subtree or path_is_under(f.path, payload.path)]
 
         # 扇出 SCRAPE; 只描述后继, 由完成事务创建.
         followups = []
