@@ -45,6 +45,7 @@ from .delete import (
     prune_empty_dirs,
     same_path,
 )
+from .exclude import excluded_keys, is_excluded, normalized_exclude_dirs
 from .rules import (
     DEFAULT_SUBTITLE_EXTENSIONS,
     DEFAULT_TRAILER_PATTERN,

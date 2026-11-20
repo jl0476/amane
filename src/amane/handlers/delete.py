@@ -22,6 +22,8 @@ from ..library import (
     OrphanScan,
     ancestor_dirs,
     delete_target,
+    excluded_keys,
+    is_excluded,
     prune_empty_dirs,
     same_path,
 )
@@ -102,12 +104,10 @@ class DeleteHandler(TaskHandler[DeletePayload, DeleteResult]):
         library_root: Path,
         library: Library,
     ) -> TaskResult[DeleteResult]:
-        excluded_keys = _path_keys(payload.exclude, root=library_root)
-        included_keys = _path_keys(payload.include, root=library_root)
+        excluded = excluded_keys(payload.exclude, root=library_root)
+        included = excluded_keys(payload.include, root=library_root)
         targets = [
-            entry
-            for entry in inventory.entries
-            if not _is_excluded(entry.path, excluded=excluded_keys, included=included_keys)
+            entry for entry in inventory.entries if not _is_excluded(entry.path, excluded=excluded, included=included)
         ]
         excluded = len(inventory.entries) - len(targets)
         # 容器条目 (残留目录) 自身不是删除目标, 但它的子树要整体复验一次, 因此先记下路径.
@@ -213,38 +213,15 @@ class DeleteHandler(TaskHandler[DeletePayload, DeleteResult]):
         """按路径删除已删目标的索引行; 目录目标按前缀. 不触碰 Metadata."""
         if not targets:
             return 0
-        keys = _path_keys(targets, root=None)
+        keys = excluded_keys(targets, root=None)
         removed = 0
         for media in await self._repo.list_media_files(library_id=library_id, limit=None):
             if media.id is None:
                 continue
-            if _matches(media.path, exact=keys, subtrees=keys):
+            if is_excluded(media.path, keys=keys):
                 await self._repo.delete_media_file(media.id)
                 removed += 1
         return removed
-
-
-def _path_keys(paths: Sequence[str | Path], *, root: Path | None) -> set[str]:
-    """把目标或排除项归约成一个集合, 供 ``_matches`` 按分量命中.
-
-    逐条目 × 逐目标的比较在万级规模下是数十分钟量级, 且跑在事件循环上 (DELETE 还持有同库锁).
-    相对路径按清单库根解释; 文件路径放进前缀集合也无害 — 文件路径下没有子孙.
-    """
-    keys: set[str] = set()
-    for raw in paths:
-        candidate = Path(raw)
-        if root is not None and not candidate.is_absolute():
-            candidate = root / candidate
-        keys.add(path_key(candidate))
-    return keys
-
-
-def _matches(path: str | Path, *, exact: set[str], subtrees: set[str]) -> bool:
-    """路径是否命中集合: 与某项相等, 或落在某项之下 (逐级查父目录)."""
-    key = PurePath(path_key(path))
-    if os.fspath(key) in exact:
-        return True
-    return any(os.fspath(parent) in subtrees for parent in key.parents)
 
 
 def _is_excluded(path: str | Path, *, excluded: set[str], included: set[str]) -> bool:
