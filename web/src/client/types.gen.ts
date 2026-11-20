@@ -2300,6 +2300,10 @@ export type LibraryCreateRequest = {
      */
     min_file_size?: number;
     /**
+     * Exclude Dirs
+     */
+    exclude_dirs?: Array<string>;
+    /**
      * Scan
      */
     scan?: boolean;
@@ -2464,6 +2468,10 @@ export type LibraryResponse = {
      * Min File Size
      */
     min_file_size: number;
+    /**
+     * Exclude Dirs
+     */
+    exclude_dirs: Array<string>;
 };
 
 /**
@@ -2566,6 +2574,10 @@ export type LibraryUpdateRequest = {
      * Min File Size
      */
     min_file_size?: number | null;
+    /**
+     * Exclude Dirs
+     */
+    exclude_dirs?: Array<string> | null;
 };
 
 /**
@@ -4424,6 +4436,12 @@ export type RefreshSubmission = {
      */
     scan?: Array<ScanMode>;
     /**
+     * Scan Job Id
+     *
+     * 发起本次扫描的 ScanJob id; 复跑经作业提交时携带, 供历史反查. 校验见 resolve.
+     */
+    scan_job_id?: number | null;
+    /**
      * Scrape
      */
     scrape?: Array<MediaFileStatus>;
@@ -4845,6 +4863,202 @@ export type ScanInvalidSubmission = {
      * Type
      */
     type: 'scan_invalid';
+};
+
+/**
+ * ScanJobCreateRequest
+ */
+export type ScanJobCreateRequest = {
+    /**
+     * Library Id
+     */
+    library_id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Paths
+     */
+    paths?: Array<string>;
+    /**
+     * Recursive
+     */
+    recursive?: boolean | null;
+    /**
+     * Patterns
+     */
+    patterns?: Array<string> | null;
+    /**
+     * Scrape Pending
+     */
+    scrape_pending?: boolean;
+    /**
+     * Use Cache
+     */
+    use_cache?: Array<string>;
+};
+
+/**
+ * ScanJobListResponse
+ */
+export type ScanJobListResponse = {
+    /**
+     * Items
+     */
+    items: Array<ScanJobResponse>;
+};
+
+/**
+ * ScanJobResponse
+ */
+export type ScanJobResponse = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Library Id
+     */
+    library_id: number;
+    /**
+     * Paths
+     */
+    paths: Array<string>;
+    /**
+     * Recursive
+     */
+    recursive: boolean | null;
+    /**
+     * Patterns
+     */
+    patterns: Array<string> | null;
+    /**
+     * Scrape Pending
+     */
+    scrape_pending: boolean;
+    /**
+     * Use Cache
+     */
+    use_cache: Array<string>;
+    /**
+     * Last Run Task Id
+     */
+    last_run_task_id: number | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Updated At
+     */
+    updated_at: string | null;
+};
+
+/**
+ * ScanJobRunItem
+ *
+ * 历次复跑的概要行; payload 只取面板与校验需要的字段.
+ */
+export type ScanJobRunItem = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Finished At
+     */
+    finished_at: string | null;
+    /**
+     * Path
+     */
+    path?: string | null;
+    /**
+     * Scan
+     */
+    scan?: Array<string>;
+    /**
+     * Scrape
+     */
+    scrape?: Array<string>;
+    /**
+     * Scan Job Id
+     */
+    scan_job_id?: number | null;
+    /**
+     * Added
+     */
+    added?: number | null;
+    /**
+     * Removed
+     */
+    removed?: number | null;
+    /**
+     * Error
+     */
+    error?: string | null;
+};
+
+/**
+ * ScanJobRunResponse
+ */
+export type ScanJobRunResponse = {
+    /**
+     * Task Ids
+     */
+    task_ids: Array<number>;
+};
+
+/**
+ * ScanJobRunsResponse
+ */
+export type ScanJobRunsResponse = {
+    /**
+     * Items
+     */
+    items: Array<ScanJobRunItem>;
+};
+
+/**
+ * ScanJobUpdateRequest
+ */
+export type ScanJobUpdateRequest = {
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Paths
+     */
+    paths?: Array<string> | null;
+    /**
+     * Recursive
+     */
+    recursive?: boolean | null;
+    /**
+     * Patterns
+     */
+    patterns?: Array<string> | null;
+    /**
+     * Scrape Pending
+     */
+    scrape_pending?: boolean | null;
+    /**
+     * Use Cache
+     */
+    use_cache?: Array<string> | null;
 };
 
 /**
@@ -9352,6 +9566,211 @@ export type ServeResourceResponses = {
      */
     200: unknown;
 };
+
+export type ListScanJobsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Library Id
+         */
+        library_id: number;
+    };
+    url: '/api/scan-jobs';
+};
+
+export type ListScanJobsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListScanJobsError = ListScanJobsErrors[keyof ListScanJobsErrors];
+
+export type ListScanJobsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ScanJobListResponse;
+};
+
+export type ListScanJobsResponse = ListScanJobsResponses[keyof ListScanJobsResponses];
+
+export type CreateScanJobData = {
+    body: ScanJobCreateRequest;
+    path?: never;
+    query?: never;
+    url: '/api/scan-jobs';
+};
+
+export type CreateScanJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateScanJobError = CreateScanJobErrors[keyof CreateScanJobErrors];
+
+export type CreateScanJobResponses = {
+    /**
+     * Successful Response
+     */
+    201: ScanJobResponse;
+};
+
+export type CreateScanJobResponse = CreateScanJobResponses[keyof CreateScanJobResponses];
+
+export type DeleteScanJobData = {
+    body?: never;
+    path: {
+        /**
+         * Scan Job Id
+         */
+        scan_job_id: number;
+    };
+    query?: never;
+    url: '/api/scan-jobs/{scan_job_id}';
+};
+
+export type DeleteScanJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteScanJobError = DeleteScanJobErrors[keyof DeleteScanJobErrors];
+
+export type DeleteScanJobResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteScanJobResponse = DeleteScanJobResponses[keyof DeleteScanJobResponses];
+
+export type GetScanJobData = {
+    body?: never;
+    path: {
+        /**
+         * Scan Job Id
+         */
+        scan_job_id: number;
+    };
+    query?: never;
+    url: '/api/scan-jobs/{scan_job_id}';
+};
+
+export type GetScanJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetScanJobError = GetScanJobErrors[keyof GetScanJobErrors];
+
+export type GetScanJobResponses = {
+    /**
+     * Successful Response
+     */
+    200: ScanJobResponse;
+};
+
+export type GetScanJobResponse = GetScanJobResponses[keyof GetScanJobResponses];
+
+export type UpdateScanJobData = {
+    body: ScanJobUpdateRequest;
+    path: {
+        /**
+         * Scan Job Id
+         */
+        scan_job_id: number;
+    };
+    query?: never;
+    url: '/api/scan-jobs/{scan_job_id}';
+};
+
+export type UpdateScanJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateScanJobError = UpdateScanJobErrors[keyof UpdateScanJobErrors];
+
+export type UpdateScanJobResponses = {
+    /**
+     * Successful Response
+     */
+    200: ScanJobResponse;
+};
+
+export type UpdateScanJobResponse = UpdateScanJobResponses[keyof UpdateScanJobResponses];
+
+export type RunScanJobData = {
+    body?: never;
+    path: {
+        /**
+         * Scan Job Id
+         */
+        scan_job_id: number;
+    };
+    query?: never;
+    url: '/api/scan-jobs/{scan_job_id}/run';
+};
+
+export type RunScanJobErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RunScanJobError = RunScanJobErrors[keyof RunScanJobErrors];
+
+export type RunScanJobResponses = {
+    /**
+     * Successful Response
+     */
+    202: ScanJobRunResponse;
+};
+
+export type RunScanJobResponse = RunScanJobResponses[keyof RunScanJobResponses];
+
+export type ListScanJobRunsData = {
+    body?: never;
+    path: {
+        /**
+         * Scan Job Id
+         */
+        scan_job_id: number;
+    };
+    query?: never;
+    url: '/api/scan-jobs/{scan_job_id}/runs';
+};
+
+export type ListScanJobRunsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListScanJobRunsError = ListScanJobRunsErrors[keyof ListScanJobRunsErrors];
+
+export type ListScanJobRunsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ScanJobRunsResponse;
+};
+
+export type ListScanJobRunsResponse = ListScanJobRunsResponses[keyof ListScanJobRunsResponses];
 
 export type ListSchedulesData = {
     body?: never;

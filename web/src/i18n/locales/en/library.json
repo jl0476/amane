@@ -110,6 +110,8 @@
   "fieldTrailerPatternHint": "Matches are treated as trailers and skipped during scan and watch",
   "fieldBlacklistPatterns": "File blacklist regexes",
   "fieldBlacklistPatternsHint": "One regex per line; matches are treated as unwanted files and listed as cleanup candidates",
+  "fieldExcludeDirs": "Excluded directories",
+  "fieldExcludeDirsHint": "One per line, relative to library root or absolute; matched directories (and their subtrees) are skipped by scans, watch and staleness checks",
   "fieldMinFileSize": "Minimum video size",
   "fieldMinFileSizeHint": "Videos smaller than this are treated as unwanted files and listed as cleanup candidates",
   "fieldSubtitleExtensions": "Subtitle extensions",
@@ -263,7 +265,8 @@
   },
   "tabs": {
     "files": "Files",
-    "overrides": "Config Overrides"
+    "overrides": "Config Overrides",
+    "scanjobs": "Scan jobs"
   },
   "overrides": {
     "hint": "Override global config per section; an empty template box means explicit empty. Untouched keys inherit global",
@@ -313,5 +316,19 @@
       "amateur": "Amateur",
       "hentai": "Hentai"
     }
+  },
+  "scanJobs": {
+    "title": "Scan jobs",
+    "namePlaceholder": "Job name",
+    "create": "Create",
+    "empty": "No saved scan jobs yet",
+    "wholeLibrary": "Whole library",
+    "noScrape": "no scrape",
+    "run": "Run",
+    "showRuns": "Runs",
+    "hideRuns": "Hide",
+    "noRuns": "No runs yet",
+    "delete": "Delete",
+    "error": "Failed to save scan job"
   }
 }

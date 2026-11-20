@@ -4601,6 +4601,14 @@ export const LibraryCreateRequestSchema = {
             title: 'Min File Size',
             default: 0
         },
+        exclude_dirs: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Exclude Dirs',
+            default: []
+        },
         scan: {
             type: 'boolean',
             title: 'Scan',
@@ -4885,6 +4893,13 @@ export const LibraryResponseSchema = {
         min_file_size: {
             type: 'integer',
             title: 'Min File Size'
+        },
+        exclude_dirs: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Exclude Dirs'
         }
     },
     type: 'object',
@@ -4905,7 +4920,8 @@ export const LibraryResponseSchema = {
         'template_overrides',
         'trailer_pattern',
         'blacklist_patterns',
-        'min_file_size'
+        'min_file_size',
+        'exclude_dirs'
     ],
     title: 'LibraryResponse'
 } as const;
@@ -5216,6 +5232,20 @@ export const LibraryUpdateRequestSchema = {
                 }
             ],
             title: 'Min File Size'
+        },
+        exclude_dirs: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Exclude Dirs'
         }
     },
     type: 'object',
@@ -8376,6 +8406,18 @@ export const RefreshSubmissionSchema = {
                 'add'
             ]
         },
+        scan_job_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Scan Job Id',
+            description: '发起本次扫描的 ScanJob id; 复跑经作业提交时携带, 供历史反查. 校验见 resolve.'
+        },
         scrape: {
             items: {
                 $ref: '#/components/schemas/MediaFileStatus'
@@ -9066,6 +9108,418 @@ export const ScanInvalidSubmissionSchema = {
         'type'
     ],
     title: 'ScanInvalidSubmission'
+} as const;
+
+export const ScanJobCreateRequestSchema = {
+    properties: {
+        library_id: {
+            type: 'integer',
+            title: 'Library Id'
+        },
+        name: {
+            type: 'string',
+            title: 'Name'
+        },
+        paths: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Paths',
+            default: []
+        },
+        recursive: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Recursive'
+        },
+        patterns: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Patterns'
+        },
+        scrape_pending: {
+            type: 'boolean',
+            title: 'Scrape Pending',
+            default: true
+        },
+        use_cache: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Use Cache',
+            default: [
+                'metadata',
+                'trans'
+            ]
+        }
+    },
+    type: 'object',
+    required: [
+        'library_id',
+        'name'
+    ],
+    title: 'ScanJobCreateRequest'
+} as const;
+
+export const ScanJobListResponseSchema = {
+    properties: {
+        items: {
+            items: {
+                $ref: '#/components/schemas/ScanJobResponse'
+            },
+            type: 'array',
+            title: 'Items'
+        }
+    },
+    type: 'object',
+    required: [
+        'items'
+    ],
+    title: 'ScanJobListResponse'
+} as const;
+
+export const ScanJobResponseSchema = {
+    properties: {
+        id: {
+            type: 'integer',
+            title: 'Id'
+        },
+        name: {
+            type: 'string',
+            title: 'Name'
+        },
+        library_id: {
+            type: 'integer',
+            title: 'Library Id'
+        },
+        paths: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Paths'
+        },
+        recursive: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Recursive'
+        },
+        patterns: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Patterns'
+        },
+        scrape_pending: {
+            type: 'boolean',
+            title: 'Scrape Pending'
+        },
+        use_cache: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Use Cache'
+        },
+        last_run_task_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Last Run Task Id'
+        },
+        created_at: {
+            type: 'string',
+            format: 'date-time',
+            title: 'Created At'
+        },
+        updated_at: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Updated At'
+        }
+    },
+    type: 'object',
+    required: [
+        'id',
+        'name',
+        'library_id',
+        'paths',
+        'recursive',
+        'patterns',
+        'scrape_pending',
+        'use_cache',
+        'last_run_task_id',
+        'created_at',
+        'updated_at'
+    ],
+    title: 'ScanJobResponse'
+} as const;
+
+export const ScanJobRunItemSchema = {
+    properties: {
+        id: {
+            type: 'integer',
+            title: 'Id'
+        },
+        status: {
+            type: 'string',
+            title: 'Status'
+        },
+        created_at: {
+            type: 'string',
+            title: 'Created At'
+        },
+        finished_at: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Finished At'
+        },
+        path: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Path'
+        },
+        scan: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Scan',
+            default: []
+        },
+        scrape: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Scrape',
+            default: []
+        },
+        scan_job_id: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Scan Job Id'
+        },
+        added: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Added'
+        },
+        removed: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Removed'
+        },
+        error: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Error'
+        }
+    },
+    type: 'object',
+    required: [
+        'id',
+        'status',
+        'created_at',
+        'finished_at'
+    ],
+    title: 'ScanJobRunItem',
+    description: '历次复跑的概要行; payload 只取面板与校验需要的字段.'
+} as const;
+
+export const ScanJobRunResponseSchema = {
+    properties: {
+        task_ids: {
+            items: {
+                type: 'integer'
+            },
+            type: 'array',
+            title: 'Task Ids'
+        }
+    },
+    type: 'object',
+    required: [
+        'task_ids'
+    ],
+    title: 'ScanJobRunResponse'
+} as const;
+
+export const ScanJobRunsResponseSchema = {
+    properties: {
+        items: {
+            items: {
+                $ref: '#/components/schemas/ScanJobRunItem'
+            },
+            type: 'array',
+            title: 'Items'
+        }
+    },
+    type: 'object',
+    required: [
+        'items'
+    ],
+    title: 'ScanJobRunsResponse'
+} as const;
+
+export const ScanJobUpdateRequestSchema = {
+    properties: {
+        name: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Name'
+        },
+        paths: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Paths'
+        },
+        recursive: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Recursive'
+        },
+        patterns: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Patterns'
+        },
+        scrape_pending: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Scrape Pending'
+        },
+        use_cache: {
+            anyOf: [
+                {
+                    items: {
+                        type: 'string'
+                    },
+                    type: 'array'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Use Cache'
+        }
+    },
+    type: 'object',
+    title: 'ScanJobUpdateRequest'
 } as const;
 
 export const ScanModeSchema = {

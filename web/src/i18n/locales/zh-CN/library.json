@@ -108,6 +108,8 @@
   "fieldTrailerPatternHint": "匹配则视为预告片, 跳过扫描和监控",
   "fieldBlacklistPatterns": "文件黑名单正则",
   "fieldBlacklistPatternsHint": "每行一条正则, 命中则视为无效文件, 扫描时跳过, 清理时列为候选",
+  "fieldExcludeDirs": "排除目录",
+  "fieldExcludeDirsHint": "每行一条, 库根下相对路径或绝对路径; 命中目录及其子树不入库, 不触发监控, 不参与失效判定",
   "fieldMinFileSize": "最小视频大小",
   "fieldMinFileSizeHint": "小于此大小的视频视为无效文件, 清理时列为候选",
   "fieldSubtitleExtensions": "字幕扩展名",
@@ -251,7 +253,8 @@
   },
   "tabs": {
     "files": "文件",
-    "overrides": "配置覆盖"
+    "overrides": "配置覆盖",
+    "scanjobs": "扫描作业"
   },
   "overrides": {
     "hint": "按 section 覆盖全局配置; 空模板框表示显式取空. 未覆盖的键继承全局",
@@ -301,5 +304,19 @@
       "amateur": "素人",
       "hentai": "动漫"
     }
+  },
+  "scanJobs": {
+    "title": "扫描作业",
+    "namePlaceholder": "作业名称",
+    "create": "新建",
+    "empty": "还没有保存的扫描作业",
+    "wholeLibrary": "整库",
+    "noScrape": "不刮削",
+    "run": "复跑",
+    "showRuns": "历史",
+    "hideRuns": "收起",
+    "noRuns": "还没有复跑记录",
+    "delete": "删除",
+    "error": "扫描作业保存失败"
   }
 }

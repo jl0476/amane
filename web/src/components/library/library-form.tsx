@@ -103,6 +103,7 @@ export interface LibraryFormState {
   copy_resources: DownloadableResource[];
   trailer_pattern: string;
   blacklist_patterns: string;
+  exclude_dirs: string;
   min_file_size: number;
   subtitle_extensions: string;
   video_template: string;
@@ -136,6 +137,7 @@ export function emptyLibraryForm(schema?: PathTemplateSchemaResponse | null): Li
     copy_resources: DOWNLOADABLE_RESOURCES.filter((r) => r !== "trailer"),
     trailer_pattern: "(?i)trailer",
     blacklist_patterns: "",
+    exclude_dirs: "",
     min_file_size: 0,
     subtitle_extensions: (
       schema?.subtitle_extensions_default ?? [".srt", ".ass", ".ssa", ".vtt", ".sub"]
@@ -171,6 +173,7 @@ export function libraryFormFromResponse(lib: LibraryResponse): LibraryFormState 
     copy_resources: parseCopyResources(lib.copy_resources),
     trailer_pattern: lib.trailer_pattern,
     blacklist_patterns: lib.blacklist_patterns?.join("\n") ?? "",
+    exclude_dirs: lib.exclude_dirs?.join("\n") ?? "",
     min_file_size: lib.min_file_size ?? 0,
     subtitle_extensions: lib.subtitle_extensions?.join(", ") ?? "",
     video_template: lib.video_template,
@@ -219,6 +222,7 @@ function libraryFormValues(form: LibraryFormState): Record<string, unknown> {
     copy_resources: form.copy_resources,
     trailer_pattern: form.trailer_pattern,
     blacklist_patterns: parseBlacklistPatterns(form.blacklist_patterns),
+    exclude_dirs: parseBlacklistPatterns(form.exclude_dirs),
     min_file_size: form.min_file_size,
     subtitle_extensions: parseLibraryPatterns(form.subtitle_extensions),
     video_template: form.video_template.trim(),
@@ -419,6 +423,15 @@ export function LibraryFormFields({
             maxRows={5}
             value={value.blacklist_patterns}
             onChange={(e) => onChange({ ...value, blacklist_patterns: e.currentTarget.value })}
+          />
+          <Textarea
+            label={t("fieldExcludeDirs")}
+            description={t("fieldExcludeDirsHint")}
+            autosize
+            minRows={1}
+            maxRows={5}
+            value={value.exclude_dirs}
+            onChange={(e) => onChange({ ...value, exclude_dirs: e.currentTarget.value })}
           />
           <NumberInput
             label={t("fieldMinFileSize")}

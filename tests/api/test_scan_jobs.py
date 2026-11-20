@@ -100,13 +100,12 @@ class TestScanJobs:
         assert runs.status_code == 200
         run_items = runs.json()["items"]
         assert len(run_items) == 2
-        assert all(item["type"] == "refresh" for item in run_items)
-        assert all(item["payload"]["scan_job_id"] == job_id for item in run_items)
+        assert all(item["scan_job_id"] == job_id for item in run_items)
         # 每个派生 REFRESH 的 path 与作业的 paths 一一对应, scan=add+remove, scrape 按 scrape_pending
-        run_paths = {item["payload"]["path"] for item in run_items}
+        run_paths = {item["path"] for item in run_items}
         assert run_paths == {str(target / "incoming"), str(target / "batch")}
-        assert all(set(item["payload"]["scan"]) == {"add", "remove"} for item in run_items)
-        assert all(item["payload"]["scrape"] == ["pending"] for item in run_items)
+        assert all(set(item["scan"]) == {"add", "remove"} for item in run_items)
+        assert all(item["scrape"] == ["pending"] for item in run_items)
 
     async def test_run_empty_paths_is_whole_library(self, client: AsyncClient, safe_path: Path):
         lib_id, _ = await self._create_library(client, safe_path)
@@ -117,7 +116,7 @@ class TestScanJobs:
         assert len(run.json()["task_ids"]) == 1
         runs = await client.get(f"scan-jobs/{job_id}/runs")
         item = runs.json()["items"][0]
-        assert item["payload"]["path"] == str(safe_path / "incoming")
+        assert item["path"] == str(safe_path / "incoming")
 
     async def test_run_scrape_pending_false(self, client: AsyncClient, safe_path: Path):
         lib_id, _ = await self._create_library(client, safe_path)
@@ -130,7 +129,7 @@ class TestScanJobs:
         assert run.status_code == 202
         runs = await client.get(f"scan-jobs/{job_id}/runs")
         item = runs.json()["items"][0]
-        assert item["payload"]["scrape"] == []
+        assert item["scrape"] == []
 
     async def test_run_unknown_job_404(self, client: AsyncClient):
         run = await client.post("scan-jobs/9999/run")

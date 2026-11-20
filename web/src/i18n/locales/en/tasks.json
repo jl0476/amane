@@ -316,6 +316,10 @@
         "label": "Path",
         "description": "Scan only a subdirectory of the library"
       },
+      "scan_job_id": {
+        "label": "Scan job",
+        "description": "The scan job that submitted this scan; set when submitted via a job"
+      },
       "scan": {
         "label": "Scan Mode",
         "$": {

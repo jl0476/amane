@@ -32,6 +32,7 @@ import type { MediaFileStatus, MediaSortField } from "@/client/types.gen";
 import { BrowsePageShell } from "@/components/common/browse-page-shell";
 import { HintedActionIcon } from "@/components/common/hinted-action-icon";
 import { PageSizeSelect } from "@/components/common/page-size-select";
+import { ScanJobsPanel } from "@/components/library/scan-jobs-panel";
 import { LibraryActionButtons } from "@/components/library/library-actions";
 import {
   LIBRARY_FORM_MODAL_SIZE,
@@ -307,6 +308,7 @@ function LibraryDetailPage() {
           <Tabs.List mb="sm">
             <Tabs.Tab value="files">{t("tabs.files")}</Tabs.Tab>
             <Tabs.Tab value="overrides">{t("tabs.overrides")}</Tabs.Tab>
+            <Tabs.Tab value="scanjobs">{t("tabs.scanjobs")}</Tabs.Tab>
           </Tabs.List>
 
           <Tabs.Panel value="files">
@@ -351,6 +353,10 @@ function LibraryDetailPage() {
 
           <Tabs.Panel value="overrides">
             <OverridesEditor libraryId={library.id} />
+          </Tabs.Panel>
+
+          <Tabs.Panel value="scanjobs">
+            <ScanJobsPanel libraryId={library.id} />
           </Tabs.Panel>
         </Tabs>
       </BrowsePageShell>

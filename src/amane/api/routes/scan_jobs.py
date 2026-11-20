@@ -13,6 +13,7 @@ from ...handlers.models import RefreshPayload, ScanMode
 from ..deps import RepoDep, RuntimeDep
 from ..models.scan_jobs import (
     ScanJobCreateRequest,
+    ScanJobRunItem,
     ScanJobListResponse,
     ScanJobResponse,
     ScanJobRunResponse,
@@ -123,17 +124,23 @@ async def list_scan_job_runs(scan_job_id: int, repo: RepoDep) -> ScanJobRunsResp
     if job is None:
         raise HTTPException(status_code=404, detail=f"扫描作业 {scan_job_id} 不存在")
     tasks = await repo.list_scan_job_runs(scan_job_id)
-    return ScanJobRunsResponse(
-        items=[
-            {
-                "id": task.id,
-                "type": str(task.type),
-                "status": str(task.status),
-                "payload": task.payload or {},
-                "error": task.error,
-                "created_at": task.created_at.isoformat(),
-                "finished_at": task.finished_at.isoformat() if task.finished_at else None,
-            }
-            for task in tasks
-        ]
-    )
+    items: list[ScanJobRunItem] = []
+    for task in tasks:
+        payload = task.payload or {}
+        result = task.result or {}
+        items.append(
+            ScanJobRunItem(
+                id=task.id,
+                status=str(task.status),
+                created_at=task.created_at.isoformat(),
+                finished_at=task.finished_at.isoformat() if task.finished_at else None,
+                path=payload.get("path"),
+                scan=sorted(payload.get("scan") or []),
+                scrape=sorted(payload.get("scrape") or []),
+                scan_job_id=payload.get("scan_job_id"),
+                added=result.get("added"),
+                removed=result.get("removed"),
+                error=task.error,
+            )
+        )
+    return ScanJobRunsResponse(items=items)

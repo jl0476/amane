@@ -285,6 +285,10 @@
         "label": "路径",
         "description": "可设置仅扫描库的子目录"
       },
+      "scan_job_id": {
+        "label": "扫描作业",
+        "description": "发起本次扫描的作业; 经作业复跑提交时携带"
+      },
       "scan": {
         "label": "扫描模式",
         "$": {

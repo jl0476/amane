@@ -52,9 +52,25 @@ class ScanJobRunResponse(BaseModel):
     """本次复跑派生的 REFRESH 任务 id, 与作业的 paths 顺序对应."""
 
 
+class ScanJobRunItem(BaseModel):
+    """历次复跑的概要行; payload 只取面板与校验需要的字段."""
+
+    id: int
+    status: str
+    created_at: str
+    finished_at: str | None
+    path: str | None = None
+    scan: list[str] = []
+    scrape: list[str] = []
+    scan_job_id: int | None = None
+    added: int | None = None
+    removed: int | None = None
+    error: str | None = None
+
+
 class ScanJobRunsResponse(BaseModel):
-    items: list[dict[str, object]]
-    """历次复跑的任务行 (type/payload/status/...), 新的在前."""
+    items: list[ScanJobRunItem]
+    """历次复跑的概要行, 新的在前."""
 
 
 def to_job_response(job: ScanJob) -> ScanJobResponse:
