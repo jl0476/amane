@@ -6,11 +6,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-
-from ..models import Library, ScanJob, Task, TaskType
-from ...utils.path import is_descendant
-from .base import RepositoryMixinBase
 from sqlmodel import select
+
+from ...utils.path import is_descendant
+from ..models import Library, ScanJob, Task, TaskType
+from .base import RepositoryMixinBase
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
