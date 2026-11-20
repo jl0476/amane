@@ -25,7 +25,7 @@ from ...organize.path_templates import (
 )
 from ...organize.strm_content import normalize_strm_content_template, validate_strm_content_template
 from ...utils.path import resolved_path
-from ..models import CONFIG_OVERRIDE_SCOPE_LIBRARY, TEMPLATE_OVERRIDE_FIELDS, ConfigOverride, Library, MediaFile
+from ..models import CONFIG_OVERRIDE_SCOPE_LIBRARY, TEMPLATE_OVERRIDE_FIELDS, ConfigOverride, Library, MediaFile, ScanJob
 from ..repo_types import LibraryUpdates
 from .base import RepositoryMixinBase
 
@@ -274,6 +274,10 @@ class LibrariesRepoMixin(RepositoryMixinBase):
             media_files = list(result.all())
             for mf in media_files:
                 await session.delete(mf)
+            # ScanJob 是库的子表 (FK libraries.id), 同样须在库行之前删除.
+            jobs = await session.exec(select(ScanJob).where(ScanJob.library_id == library_id))
+            for job in list(jobs.all()):
+                await session.delete(job)
             # 未声明 ORM relationship, UoW 不会排序删除顺序; 须先 flush 子表.
             await session.flush()
             await session.delete(lib)

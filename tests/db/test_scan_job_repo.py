@@ -81,3 +81,17 @@ class TestScanJobRepo:
         assert await repo.delete_scan_job(job.id) is True
         assert await repo.get_scan_job(job.id) is None
         assert await repo.delete_scan_job(job.id) is False
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_delete_library_cascades_scan_jobs(repo: Repository, tmp_path: Path):
+    """删库级联删作业: FK 未开 ON DELETE CASCADE, 应用层级联须覆盖 scan_jobs."""
+    lib = await repo.create_library(name="t", path=str(tmp_path))
+    assert lib.id is not None
+    job = await repo.create_scan_job(library_id=lib.id, name="j", paths=[str(tmp_path / "incoming")])
+    assert job.id is not None
+
+    removed = await repo.delete_library(lib.id)
+    assert removed == 0
+    assert await repo.get_scan_job(job.id) is None
+    assert await repo.get_library(lib.id) is None
