@@ -5,6 +5,7 @@
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from amane.db.models import PARSE_RULE_SCOPE_LIBRARY, TaskType
 from amane.db.parse_rules import ParseRuleProvider
@@ -12,7 +13,6 @@ from amane.db.repository import Repository
 from amane.enums import LibraryAutomation
 from amane.events import EventBus
 from amane.handlers import RefreshHandler, RefreshPayload, ScanMode
-from fastapi import HTTPException
 from amane.handlers._common import register_media_file
 from amane.library import build_footprint
 from amane.library.cleanup import footprint as footprint_module
@@ -254,8 +254,8 @@ async def test_whole_library_refresh_scrape_fanout_unchanged(repo: Repository, t
 @pytest.mark.asyncio(loop_scope="function")
 async def test_refresh_payload_scan_job_id_validation(repo: Repository, tmp_path: Path) -> None:
     """scan_job_id: 作业须存在且属于同一库; 校验经 resolve 入口 (与 path 越库同一入口)."""
-    from amane.api.support.task_resolve import resolve_submission
     from amane.api.models.tasks import RefreshSubmission
+    from amane.api.support.task_resolve import resolve_submission
 
     root = tmp_path / "lib"
     root.mkdir()

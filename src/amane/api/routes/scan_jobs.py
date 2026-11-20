@@ -13,9 +13,9 @@ from ...handlers.models import RefreshPayload, ScanMode
 from ..deps import RepoDep, RuntimeDep
 from ..models.scan_jobs import (
     ScanJobCreateRequest,
-    ScanJobRunItem,
     ScanJobListResponse,
     ScanJobResponse,
+    ScanJobRunItem,
     ScanJobRunResponse,
     ScanJobRunsResponse,
     ScanJobUpdateRequest,
