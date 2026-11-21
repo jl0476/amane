@@ -541,13 +541,51 @@ def test_notification_credentials_redacted_in_exports() -> None:
         pytest.param("https://open.feishu.cn/hook/S", "https://open.feishu.cn", id="常规"),
         pytest.param("https://user:pass@hooks.example.com/P", "https://hooks.example.com", id="剔除 userinfo"),
         pytest.param("https://hooks.example.com:8443/P", "https://hooks.example.com:8443", id="保留合法端口"),
-        pytest.param("https://hooks.example.com:99999/P", "https://hooks.example.com", id="端口越界"),
-        pytest.param("http://host:8o80/P", "http://host", id="端口非数字"),
+        pytest.param("https://hooks.example.com:99999/P", "(invalid url)", id="端口越界"),
+        pytest.param("http://host:8o80/P", "(invalid url)", id="端口非数字"),
         pytest.param("not a url", "(invalid url)", id="非 URL"),
+        pytest.param("https://open.feishu.cn：8080/hook/S", "(invalid url)", id="全角冒号"),
+        pytest.param("https://[::1/hook/S", "(invalid url)", id="IPv6 未闭合"),
     ],
 )
 def test_host_of_drops_credentials(url: str, expected: str) -> None:
-    """O-08 回归: 日志 host 字段不得含 userinfo (密码同样是凭据), 畸形端口不得抛错."""
+    """O-08 / P2-05 回归: host 字段不得含 userinfo, 且 urlsplit 拒绝的 netloc 也不得抛错."""
     from amane.notifications.notifier import _host_of
 
     assert _host_of(url) == expected
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_malformed_endpoint_url_does_not_skip_others(capsys: pytest.CaptureFixture[str]) -> None:
+    """P2-05 回归: 坏端点 (urlsplit 拒绝的 netloc) 不得让后续合格端点被跳过."""
+    web = _CaptureWeb()
+    bad = NotificationEndpoint(
+        name="bad", url="https://open.feishu.cn：8080/hook/SECRET", events={"failed"}, body_template="{{ number }}"
+    )
+    good = NotificationEndpoint(name="good", url="https://good/hook", events={"failed"}, body_template="{{ number }}")
+    notifier = TaskNotifier(lambda: _settings(bad, good), web)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert [call["url"] for call in web.calls] == [bad.url, "https://good/hook"]
+    out = capsys.readouterr().out
+    assert "SECRET" not in out
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_templated_endpoint_url_failure_strips_rendered_url(capsys: pytest.CaptureFixture[str]) -> None:
+    """P2-06 回归: 失败日志须以渲染后的 URL 剥离, 不能拿模板串去匹配."""
+
+    class _FailingWeb:
+        async def request(self, method, url, **_kw):
+            raise RequestError(url, "HTTP 400")
+
+    endpoint = NotificationEndpoint(
+        name="tpl",
+        url="https://open.feishu.cn/open-apis/bot/v2/hook/TPL-SECRET-TOKEN?n={{ number }}",
+        events={"failed"},
+        body_template="{{ number }}",
+    )
+    notifier = TaskNotifier(lambda: _settings(endpoint), _FailingWeb())
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    out = capsys.readouterr().out
+    assert "TPL-SECRET-TOKEN" not in out, out
+    assert "open.feishu.cn" in out

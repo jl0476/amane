@@ -275,18 +275,19 @@ def _log_safe_url(url: str) -> str:
     """通知端点请求的 URL 路径段是凭据: 日志只保留 scheme+host.
 
     其余请求 (爬虫/媒体服务器) 原样返回, 排障需要完整 URL.
-    畸形端口 (配置可接受的任意字符串) 回退为占位符, 脱敏不得抛错.
+    `urlsplit` 拒绝的字符串 (全角冒号 / 未闭合 IPv6) 回退为 `***`, 脱敏不得抛错.
     """
     if structlog.contextvars.get_contextvars().get("site") != NOTIFICATION_SITE_TAG:
         return url
-    parts = urlsplit(url)
-    host = parts.hostname
-    if host is None:
-        return "***"
     try:
+        parts = urlsplit(url)
+        host = parts.hostname
         port = parts.port
     except ValueError:
-        port = None  # 畸形端口: 只保留 scheme+hostname
+        # urlsplit 会拒绝全角冒号 / 未闭合 IPv6 等 netloc: 日志辅助不得抛错.
+        return "***"
+    if host is None:
+        return "***"
     netloc = host if port is None else f"{host}:{port}"
     return f"{parts.scheme}://{netloc}***"
 

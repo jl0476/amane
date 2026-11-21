@@ -165,8 +165,8 @@ def test_redact_dsn_hides_password():
         pytest.param("https://open.feishu.cn/open-apis/bot/v2/hook/SECRET", "https://open.feishu.cn***", id="常规"),
         pytest.param("https://user:pass@hooks.example.com/p/SECRET", "https://hooks.example.com***", id="剔 userinfo"),
         pytest.param("https://open.feishu.cn:8443/p/SECRET", "https://open.feishu.cn:8443***", id="保留合法端口"),
-        pytest.param("https://open.feishu.cn:99999/p/SECRET", "https://open.feishu.cn***", id="端口越界"),
-        pytest.param("http://host:8o80/p/SECRET", "http://host***", id="端口非数字"),
+        pytest.param("https://open.feishu.cn:99999/p/SECRET", REDACTION_PLACEHOLDER, id="端口越界"),
+        pytest.param("http://host:8o80/p/SECRET", REDACTION_PLACEHOLDER, id="端口非数字"),
         pytest.param("not a url", REDACTION_PLACEHOLDER, id="非 URL"),
     ],
 )

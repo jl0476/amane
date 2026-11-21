@@ -1163,8 +1163,8 @@ class TestCooldownChannel:
     @pytest.mark.parametrize(
         ("url", "expected"),
         [
-            pytest.param("https://open.feishu.cn:99999/p/SECRET", "https://open.feishu.cn***", id="端口越界"),
-            pytest.param("http://host:8o80/p/SECRET", "http://host***", id="端口非数字"),
+            pytest.param("https://open.feishu.cn:99999/p/SECRET", "***", id="端口越界"),
+            pytest.param("http://host:8o80/p/SECRET", "***", id="端口非数字"),
             pytest.param("not a url", "***", id="非 URL"),
         ],
     )
@@ -1175,3 +1175,21 @@ class TestCooldownChannel:
             assert _log_safe_url(url) == expected
         finally:
             reset_contextvars(**tokens)
+
+    @pytest.mark.asyncio
+    async def test_request_retry_logs_redact_notification_url(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        """O-10 回归: `request retry` 日志同样不得含通知端点路径 (防将来放开重试)."""
+        secret = "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN-RETRY"
+        session = _StubSession(_StubResponse(status=503))
+        client = _blocked_client(monkeypatch, session, max_retries=2)
+        tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
+        try:
+            with pytest.raises(RequestError):
+                await client.request("POST", secret, max_attempts=3)
+        finally:
+            reset_contextvars(**tokens)
+        out = capsys.readouterr().out
+        assert "SECRET-TOKEN-RETRY" not in out, out
+        assert "request retry" in out

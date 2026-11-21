@@ -111,20 +111,27 @@ class TaskNotifier:
             if endpoint.categories and variables.get("content_type") not in endpoint.categories:
                 continue
             # 每个 endpoint 独立成败: 渲染与出站任一环节出错都只影响本端点.
+            # 失败日志的 URL 剥离必须以**本次实际请求**的 URL 为基准: url 可能是模板,
+            # RequestError 里带的却是渲染后的地址 (P2-06). 渲染失败则不请求该端点.
             try:
-                await self._send_one(endpoint, variables)
+                requested = self._render(endpoint.url, variables)
+            except Exception as exc:
+                logger.warning("notification endpoint url render failed", name=endpoint.name, error=type(exc).__name__)
+                continue
+            try:
+                await self._send_one(endpoint, requested, variables)
             except Exception as exc:
                 # RequestError.__init__ 把 f"{url}: {message}" 塞进 str(exc), 首段即完整 URL;
                 # hook URL 的路径段是凭据, 故只记 host 与剥掉 URL 的异常摘要 (P2-01).
                 logger.warning(
                     "notification endpoint failed",
                     name=endpoint.name,
-                    host=_host_of(endpoint.url),
-                    error=_strip_url(exc, endpoint.url),
+                    host=_host_of(requested),
+                    error=_strip_url(exc, requested),
                 )
 
-    async def _send_one(self, endpoint, variables: dict[str, object]) -> None:
-        url = self._render(endpoint.url, variables)
+    async def _send_one(self, endpoint, url: str, variables: dict[str, object]) -> None:
+        """`url` 已由调用方渲染: 失败日志需要同一个实际请求地址."""
         headers = {"Content-Type": "application/json", **endpoint.headers}
         body: str | None = None
         if endpoint.method != "GET" and endpoint.body_template is not None:
@@ -229,15 +236,18 @@ class TaskNotifier:
 
 
 def _host_of(url: str) -> str:
-    """URL 的 scheme+hostname(+port), 用于日志 (路径段与 userinfo 都可能含凭据)."""
-    parts = urlsplit(url)
-    host = parts.hostname
-    if host is None:
-        return "(invalid url)"
+    """URL 的 scheme+hostname(+port), 用于日志 (路径段与 userinfo 都可能含凭据).
+
+    永不抛错: 端点 URL 的书写错误 (全角冒号 / 未闭合 IPv6) 不得让本端点以外的东西失败.
+    """
     try:
+        parts = urlsplit(url)
+        host = parts.hostname
         port = parts.port
     except ValueError:
-        port = None  # 畸形端口 (配置层不校验): 只保留 hostname
+        return "(invalid url)"
+    if host is None:
+        return "(invalid url)"
     return f"{parts.scheme}://{host if port is None else f'{host}:{port}'}"
 
 

@@ -156,10 +156,10 @@ class Recorder:
         root.mkdir(parents=True, exist_ok=True)
         (root / "summary.json").unlink(missing_ok=True)  # id 复用时删除残留刮削摘要
         rec = cls(root, task.id)
-        rec._task_id_token = _task_id_ctx.set(task.id)
-        rec._recorder_token = _recorder_ctx.set(rec)
-        rec._install_log_handler()
         try:
+            rec._task_id_token = _task_id_ctx.set(task.id)
+            rec._recorder_token = _recorder_ctx.set(rec)
+            rec._install_log_handler()
             rec._write_task_snapshot(task)
             task_type = str(task.type)
             hot_dump = hot_slice_for_task(hot.model_dump(mode="json"), task_type)
@@ -168,7 +168,8 @@ class Recorder:
                 rec._write_json(root / SECRETS_HOT_FILENAME, hot_dump)
         except Exception:
             # 已装的 handler 与 contextvar 必须回收: 否则每次失败都在 amane logger 上
-            # 叠一个打开的 task.log, 且后续日志写进一个永不 finalize 的 Recorder.
+            # 叠一个打开的 task.log, 残留 recorder 还会把该任务的 HTTP 失败日志降级为 debug.
+            # 任何一步都可能失败 (含 _install_log_handler: task.log 被占位 / 磁盘满), 故全程在 try 内.
             rec._rollback_start()
             raise
         return rec

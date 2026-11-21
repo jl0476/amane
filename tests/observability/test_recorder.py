@@ -9,6 +9,7 @@ import pytest
 import structlog
 
 from amane.config import HotSettings
+from amane.config.manager import NotificationEndpoint
 from amane.crawlers.block import FailureReason
 from amane.db.models import Task, TaskStatus, TaskType
 from amane.enums import SiteName
@@ -320,3 +321,37 @@ def test_recorder_begin_rolls_back_on_failure(tmp_path: Path, monkeypatch: pytes
     assert len(root_logger.handlers) == before_handlers, "handler 泄漏"
     assert _recorder_ctx.get() is before_recorder, "recorder contextvar 未回滚到 begin 前的值"
     assert _task_id_ctx.get() == before_task_id, "task_id contextvar 未回滚到 begin 前的值"
+
+
+def test_recorder_begin_rolls_back_when_handler_install_fails(tmp_path: Path):
+    """P2-07 回归: `_install_log_handler` 失败 (task.log 被目录占位) 也必须回滚 contextvar."""
+    from amane.observability.recorder import _recorder_ctx, _task_id_ctx, get_recorder
+
+    task = Task(id=31, type=TaskType.ORGANIZE, status=TaskStatus.RUNNING, payload={"library_id": 1})
+    root = task_dir_for(tmp_path, 31)
+    (root / "task.log").mkdir(parents=True)  # FileHandler 打开会 IsADirectoryError
+    before_recorder = _recorder_ctx.get()
+    before_task_id = _task_id_ctx.get()
+
+    with pytest.raises(OSError):
+        Recorder.begin(tmp_path, task, HotSettings())
+
+    assert get_recorder() is before_recorder, "recorder contextvar 残留"
+    assert _task_id_ctx.get() == before_task_id, "task_id contextvar 残留"
+
+
+def test_recorder_begin_tolerates_unparsable_notification_url(tmp_path: Path):
+    """P2-05 回归: 通知 URL 的书写错误 (urlsplit 拒绝) 不得让非 SCRAPE 任务失去记录."""
+    hot = HotSettings()
+    hot.notifications.enabled = True
+    hot.notifications.endpoints = [
+        NotificationEndpoint(name="bad", url="https://open.feishu.cn：8080/hook/SECRET", events={"failed"})
+    ]
+    task = Task(id=77, type=TaskType.ORGANIZE, status=TaskStatus.RUNNING, payload={"library_id": 1})
+    rec = Recorder.begin(tmp_path, task, hot)
+    task.status = TaskStatus.DONE
+    rec.finalize(task, success=True, error=None, debug_capture=False)
+    root = task_dir_for(tmp_path, 77)
+    assert (root / "manifest.json").is_file()
+    cfg = json.loads((root / "config.hot.json").read_text(encoding="utf-8"))
+    assert "SECRET" not in json.dumps(cfg, ensure_ascii=False)
