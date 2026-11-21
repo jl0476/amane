@@ -8,6 +8,7 @@ import pytest
 from amane.config.manager import HotSettings, NotificationEndpoint
 from amane.db.models import TaskType
 from amane.notifications.notifier import TaskNotifier
+from amane.db.repository import Repository
 from amane.parsing import ContentType
 
 
