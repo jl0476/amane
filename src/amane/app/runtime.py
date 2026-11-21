@@ -45,6 +45,7 @@ from ..net.http import (
     site_proxy_overrides,
     site_user_agent_overrides,
 )
+from ..notifications.notifier import TaskNotifier
 from ..organize import recover_organize_journals
 from ..parsing import ParseRuleSet
 from ..playback import PlaybackFactory, PlaybackState
@@ -361,6 +362,8 @@ class AppRuntime:
             self.repo.set_media_hook(self.semantic)
             self._bind_semantic_bridge()
 
+        # 出站通知发送器: 随热重载读取 notifications 节, 与 worker 同生命周期
+        notifier = TaskNotifier(lambda: self.config.hot, self.web_client, repo=self.repo)
         # 使用新处理器与并发数重建 worker
         self.worker = AsyncWorker(
             repo=self.repo,
@@ -386,6 +389,7 @@ class AppRuntime:
             event_bus=self.event_bus,
             log_dir=self.config.cold.log_dir,
             get_hot=lambda: self.config.hot,
+            notifier=notifier,
         )
         self.worker.set_paused(paused)
 

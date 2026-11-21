@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from ..config import HotSettings
 from ..events import EventType
 from ..handlers.protocol import TaskResult
+from ..notifications.notifier import TaskNotifier
 from ..observability import Recorder
 
 if TYPE_CHECKING:
@@ -52,8 +53,10 @@ class AsyncWorker:
         event_bus: EventBus | None = None,
         log_dir: Path | None = None,
         get_hot: Callable[[], HotSettings] | None = None,
+        notifier: TaskNotifier | None = None,
     ):
         self._repo = repo
+        self._notifier = notifier
         self._handlers = handlers
         self._concurrency = concurrency
         self._poll_interval = poll_interval
@@ -329,6 +332,14 @@ class AsyncWorker:
                         )
                     self._done_queue.put_nowait(task_id)
                     return
+                    if self._notifier is not None:
+                        await self._notifier.notify_task_finished(
+                            {"id": task_id, "type": task_type_str, "payload": task.payload},
+                            success=False,
+                            error=str(e),
+                            started_at=(task.started_at.isoformat() if task.started_at else ""),
+                            duration=duration_s,
+                        )
 
                 if result.success:
                     duration_s = round(time.monotonic() - start_time, 2)
@@ -339,6 +350,14 @@ class AsyncWorker:
                         logger.exception("task complete with followups failed", error=str(e), duration_s=duration_s)
                         await self._repo.fail_task(task_id, error=str(e))
                         await _finalize_recorder(success=False, error=str(e))
+                        if self._notifier is not None:
+                            await self._notifier.notify_task_finished(
+                                {"id": task_id, "type": task_type_str, "payload": task.payload},
+                                success=False,
+                                error=str(e),
+                                started_at=(task.started_at.isoformat() if task.started_at else ""),
+                                duration=duration_s,
+                            )
                         if self._event_bus:
                             await self._event_bus.emit(
                                 EventType.TASK_FAILED,
@@ -348,6 +367,14 @@ class AsyncWorker:
                         return
                     logger.info("task completed", duration_s=duration_s, followups=[key for key, _, _, _ in followups])
                     await _finalize_recorder(success=True, error=None)
+                    if self._notifier is not None:
+                        await self._notifier.notify_task_finished(
+                            {"id": task_id, "type": task_type_str, "payload": task.payload},
+                            success=True,
+                            error=None,
+                            started_at=(task.started_at.isoformat() if task.started_at else ""),
+                            duration=duration_s,
+                        )
                     if self._event_bus:
                         await self._event_bus.emit(
                             EventType.TASK_COMPLETED,
@@ -359,6 +386,14 @@ class AsyncWorker:
                     await self._repo.fail_task(task_id, error=err, result=result.as_dict())
                     logger.warning("task failed", error=result.error, duration_s=duration_s)
                     await _finalize_recorder(success=False, error=err)
+                    if self._notifier is not None:
+                        await self._notifier.notify_task_finished(
+                            {"id": task_id, "type": task_type_str, "payload": task.payload},
+                            success=False,
+                            error=err,
+                            started_at=(task.started_at.isoformat() if task.started_at else ""),
+                            duration=duration_s,
+                        )
                     if self._event_bus:
                         await self._event_bus.emit(
                             EventType.TASK_FAILED,
