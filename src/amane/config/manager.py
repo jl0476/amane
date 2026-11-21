@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import tomli_w
+from jinja2.sandbox import SandboxedEnvironment
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_serializer, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import make_url
@@ -742,6 +743,8 @@ class WatcherConfig(BaseModel):
 class NotificationEndpoint(BaseModel):
     """出站通知端点: 刮削任务终态到达 events 时向 url 发送 HTTP 请求 (MDC webhook 的对应物)."""
 
+    model_config = {"extra": "forbid"}
+
     name: str = ""
     method: Literal["POST", "GET", "PUT", "PATCH"] = "POST"
     url: str
@@ -770,10 +773,8 @@ class NotificationEndpoint(BaseModel):
         """非空模板须可被 Jinja2 沙箱编译, 语法错误在保存期拒绝."""
         if v is None:
             return None
-        from jinja2 import Template
-
         try:
-            Template(v, autoescape=False)
+            SandboxedEnvironment(autoescape=False).from_string(v)
         except Exception as exc:
             raise ValueError(f"通知 body 模板语法错误: {exc}") from exc
         return v
@@ -781,6 +782,8 @@ class NotificationEndpoint(BaseModel):
 
 class NotificationsConfig(BaseModel):
     """出站通知配置; 刮削任务终态到达时向 endpoints 发送 HTTP 请求."""
+
+    model_config = {"extra": "forbid"}
 
     enabled: bool = False
     endpoints: list[NotificationEndpoint] = Field(default_factory=list)

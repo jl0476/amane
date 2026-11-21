@@ -50,6 +50,12 @@ def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:
     if isinstance(r18, dict) and r18.get("dsn"):
         return True
 
+    notifications = hot_dump.get("notifications")
+    if isinstance(notifications, dict):
+        for endpoint in notifications.get("endpoints") or []:
+            if isinstance(endpoint, dict) and (endpoint.get("url") or endpoint.get("headers")):
+                return True
+
     plugins = hot_dump.get("plugins")
     if isinstance(plugins, dict):
         for plugin in plugins.values():
@@ -103,6 +109,18 @@ def redact_hot(data: dict[str, Any]) -> dict[str, Any]:
             if isinstance(plugin, dict):
                 plugin["config"] = _redact_secret_values(plugin.get("config"))
 
+    notifications = out.get("notifications")
+    if isinstance(notifications, dict):
+        for endpoint in notifications.get("endpoints") or []:
+            if not isinstance(endpoint, dict):
+                continue
+            # webhook URL 的路径段即凭据 (飞书 hook id): 只保留 scheme+host.
+            if endpoint.get("url"):
+                endpoint["url"] = redact_hook_url(str(endpoint["url"]))
+            headers = endpoint.get("headers")
+            if isinstance(headers, dict) and headers:
+                endpoint["headers"] = dict.fromkeys(headers, REDACTION_PLACEHOLDER)
+
     return out
 
 
@@ -149,3 +167,12 @@ def redact_dsn(dsn: str) -> str:
         return make_url(dsn).render_as_string(hide_password=True)
     except Exception:
         return REDACTION_PLACEHOLDER
+
+
+def redact_hook_url(url: str) -> str:
+    """通知端点 URL 脱敏: 保留 scheme+host, 路径与查询串整体替换 (路径段即凭据)."""
+    parts = urlsplit(url)
+    if not parts.netloc:
+        return REDACTION_PLACEHOLDER
+    suffix = f"{parts.path}?{parts.query}" if parts.query else parts.path
+    return f"{parts.scheme}://{parts.netloc}{REDACTION_PLACEHOLDER}" if suffix else url

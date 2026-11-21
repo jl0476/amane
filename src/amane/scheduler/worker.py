@@ -330,8 +330,6 @@ class AsyncWorker:
                             EventType.TASK_FAILED,
                             {"task_id": task_id, "type": task_type_str, "error": str(e)},
                         )
-                    self._done_queue.put_nowait(task_id)
-                    return
                     if self._notifier is not None:
                         await self._notifier.notify_task_finished(
                             {"id": task_id, "type": task_type_str, "payload": task.payload},
@@ -340,6 +338,8 @@ class AsyncWorker:
                             started_at=(task.started_at.isoformat() if task.started_at else ""),
                             duration=duration_s,
                         )
+                    self._done_queue.put_nowait(task_id)
+                    return
 
                 if result.success:
                     duration_s = round(time.monotonic() - start_time, 2)

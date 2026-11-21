@@ -75,7 +75,7 @@ body_template = """
 {"msg_type": "text", "content": "要发送的文字"}
 ```
 
-把上表变量填进 `content` 即可. 完整可用的失败通知模板见本机 `.superpowers/review-loop/p7-notify/` 下的迁移脚本产物.
+把上表变量填进 `content` 即可.
 
 ### 与媒体服务器推送的区别
 

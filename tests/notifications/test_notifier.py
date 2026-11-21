@@ -25,7 +25,15 @@ class _CaptureWeb:
         if json is not None:
             raise AssertionError("通知不得使用 json= 参数 (双重编码)")
         self.calls.append(
-            {"method": method, "url": url, "headers": headers, "data": data, "use_proxy": use_proxy, "timeout": timeout}
+            {
+                "method": method,
+                "url": url,
+                "headers": headers,
+                "data": data,
+                "use_proxy": use_proxy,
+                "timeout": timeout,
+                "max_attempts": max_attempts,
+            }
         )
         if self.fail:
             raise RuntimeError("网络故障")
@@ -231,3 +239,171 @@ async def test_worker_hook_success_and_failure(repo: Repository, tmp_path: Path)
 
     await run_one(_OkHandler(), {"number": "AAA-111"})
     assert sent == ["finished|AAA-111|"], sent
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_events_filter_independent_of_categories() -> None:
+    """N-06(1): events 过滤须独立可测 —— 不带 categories 时 finished 端点不得收到 failed."""
+    web = _CaptureWeb()
+    endpoint = NotificationEndpoint(url="https://feishu", events={"finished"}, body_template="{{ number }}")
+    notifier = TaskNotifier(lambda: _settings(endpoint), web)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert web.calls == []  # 只有 events 过滤能解释这个空结果
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_send_uses_single_attempt() -> None:
+    """N-06(2): 通知不重试 —— max_attempts 必须是 1."""
+    web = _CaptureWeb()
+    notifier = TaskNotifier(
+        lambda: _settings(NotificationEndpoint(url="https://feishu", events={"failed"}, body_template="{{ number }}")),
+        web,
+    )
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert web.calls[0]["max_attempts"] == 1
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_get_with_body_template_still_omits_body() -> None:
+    """N-06(3): GET 即使配了 body_template 也不发 body (守卫须真实存在)."""
+    web = _CaptureWeb()
+    endpoint = NotificationEndpoint(
+        url="https://example.com/ping", method="GET", events={"failed"}, body_template="{{ number }}"
+    )
+    notifier = TaskNotifier(lambda: _settings(endpoint), web)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert web.calls[0]["data"] is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_one_endpoint_render_failure_does_not_block_others() -> None:
+    """N-02 回归: 前一个端点渲染抛错时, 后续端点仍被请求."""
+    web = _CaptureWeb()
+    bad = NotificationEndpoint(name="bad", url="https://bad", events={"failed"}, body_template="{{ number / 0 }}")
+    good = NotificationEndpoint(name="good", url="https://good", events={"failed"}, body_template="{{ number }}")
+    notifier = TaskNotifier(lambda: _settings(bad, good), web)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert [call["url"] for call in web.calls] == ["https://good"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_bad_url_template_does_not_block_others() -> None:
+    """N-02 回归: 坏 URL 模板同样不阻断其余端点."""
+    web = _CaptureWeb()
+    bad = NotificationEndpoint(
+        name="bad", url="https://bad/{{ number / 0 }}", events={"failed"}, body_template="{{ number }}"
+    )
+    good = NotificationEndpoint(name="good", url="https://good", events={"failed"}, body_template="{{ number }}")
+    notifier = TaskNotifier(lambda: _settings(bad, good), web)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert [call["url"] for call in web.calls] == ["https://good"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_scrape_metadata_variables_populated(repo: Repository, tmp_path: Path) -> None:
+    """N-05 回归: 设计 §3.3 声明的 metadata 与相位变量实际有值."""
+    web = _CaptureWeb()
+    lib = await repo.create_library(name="t", path=str(tmp_path))
+    assert lib.id is not None
+    media = await repo.create_media_file(library_id=lib.id, path=str(tmp_path / "ABC-123-破解-C-1080p.mp4"))
+    assert media.id is not None
+    await repo.upsert_metadata(
+        number="ABC-123",
+        content_type=ContentType.CENSORED,
+        title="作品名",
+        actors=["演员甲"],
+        tags=["标签一", "标签二"],
+        plot="简介文本",
+    )
+    task = _failed_task()
+    task["payload"]["media_file_id"] = media.id
+    endpoint = NotificationEndpoint(
+        url="https://feishu",
+        events={"failed"},
+        body_template=(
+            "{{ title }}|{{ actor }}|{{ first_actor }}|{{ tags }}|{{ outline }}|"
+            "{{ category }}|{{ subtitle }}|{{ mosaic }}|{{ resolution }}"
+        ),
+    )
+    notifier = TaskNotifier(lambda: _settings(endpoint), web, repo=repo)
+    await notifier.notify_task_finished(task, success=False, error="x", started_at="t", duration=1.0)
+    body = web.calls[0]["data"]
+    assert body == "作品名|演员甲|演员甲|标签一,标签二|简介文本|censored|C|cracked|1080p", body
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_worker_hook_on_handler_crash(repo: Repository, tmp_path: Path) -> None:
+    """N-01 回归: handler 抛异常 (崩溃形态) 也必须发 failed 通知."""
+    from amane.db.models import TaskStatus, TaskType
+    from amane.handlers.protocol import TaskHandler
+    from amane.scheduler.worker import AsyncWorker
+
+    sent: list[str] = []
+
+    class _StubWeb:
+        async def request(self, method, url, **kw):
+            sent.append(kw.get("data") or "")
+
+    settings = HotSettings()
+    settings.notifications.enabled = True
+    settings.notifications.endpoints = [
+        NotificationEndpoint(
+            url="https://feishu", events={"finished", "failed"}, body_template="{{ event }}|{{ error_message }}"
+        )
+    ]
+    notifier = TaskNotifier(lambda: settings, _StubWeb(), repo=repo)
+
+    class _CrashHandler(TaskHandler):
+        def __init__(self) -> None:
+            super().__init__(dict, dict)
+
+        async def handle(self, payload: dict):
+            raise RuntimeError("handler exploded")
+
+    worker = AsyncWorker(repo=repo, handlers={TaskType.SCRAPE: _CrashHandler()}, poll_interval=0.02, notifier=notifier)
+    task = await repo.create_task(TaskType.SCRAPE, payload={"number": "ZZZZ-999"})
+    assert task.id is not None
+    worker.start()
+    for _ in range(100):
+        fetched = await repo.get_task(task.id)
+        if fetched is not None and fetched.status in (TaskStatus.DONE, TaskStatus.FAILED):
+            break
+        await asyncio.sleep(0.02)
+    worker.retire()
+    await worker.drain()
+
+    assert sent == ["failed|handler exploded"], sent
+
+
+def test_notification_credentials_redacted_in_exports() -> None:
+    """N-07 回归: 通知端点凭据 (hook URL 路径 / headers) 在脱敏与导出判据里被处理."""
+    from amane.observability.redact import hot_slice_for_task, needs_secrets_file, redact_hot
+
+    hot = HotSettings().model_dump(mode="json")
+    hot["notifications"] = {
+        "enabled": True,
+        "endpoints": [
+            {
+                "name": "feishu",
+                "method": "POST",
+                "url": "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN-1234",
+                "events": ["failed"],
+                "categories": [],
+                "headers": {"Authorization": "Bearer secret-value"},
+                "body_template": None,
+                "timeout": 10.0,
+                "use_proxy": False,
+            }
+        ],
+    }
+    # organize 任务切片保留 notifications → redact 后凭据不得是原文
+    sliced = hot_slice_for_task(hot, "organize")
+    assert "notifications" in sliced
+    redacted = redact_hot(sliced)
+    endpoint = redacted["notifications"]["endpoints"][0]
+    assert "SECRET-TOKEN-1234" not in endpoint["url"]
+    assert endpoint["url"].startswith("https://open.feishu.cn")
+    assert "secret-value" not in str(endpoint["headers"])
+
+    # 导出判据须识别为含密钥
+    assert needs_secrets_file(hot) is True

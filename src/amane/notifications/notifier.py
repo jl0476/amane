@@ -7,10 +7,12 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import structlog
-from jinja2 import Environment, Undefined
+from jinja2 import Undefined
+from jinja2.sandbox import SandboxedEnvironment
 
 from ..config.manager import HotSettings
 from ..db.models import TaskType
+from ..parsing import parse_file_info
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,8 +42,10 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger()
 
-_ENV = Environment(undefined=Undefined)
-"""通知模板环境: 未定义变量渲染为空字符串 (MDC 语义). 非 autoescape —— body 由模板自行组织 JSON."""
+
+def _build_environment() -> SandboxedEnvironment:
+    """通知模板环境: 沙箱执行, 未定义变量渲染为空字符串 (MDC 语义), 非 autoescape —— body 由模板自行组织 JSON."""
+    return SandboxedEnvironment(undefined=Undefined)
 
 
 class TaskNotifier:
@@ -61,6 +65,7 @@ class TaskNotifier:
         self._get_hot = get_hot
         self._web = web
         self._repo = repo
+        self._env = _build_environment()
 
     async def notify_task_finished(
         self,
@@ -100,7 +105,11 @@ class TaskNotifier:
                 continue
             if endpoint.categories and variables.get("content_type") not in endpoint.categories:
                 continue
-            await self._send_one(endpoint, variables)
+            # 每个 endpoint 独立成败: 渲染与出站任一环节出错都只影响本端点.
+            try:
+                await self._send_one(endpoint, variables)
+            except Exception as exc:
+                logger.warning("notification endpoint failed", name=endpoint.name, error=str(exc))
 
     async def _send_one(self, endpoint, variables: dict[str, object]) -> None:
         url = self._render(endpoint.url, variables)
@@ -108,23 +117,20 @@ class TaskNotifier:
         body: str | None = None
         if endpoint.method != "GET" and endpoint.body_template is not None:
             body = self._render(endpoint.body_template, variables)
-        try:
-            await self._web.request(
-                endpoint.method,
-                url,
-                headers=headers,
-                data=body,
-                timeout=endpoint.timeout,
-                use_proxy=endpoint.use_proxy,
-                max_attempts=1,
-            )
-        except Exception as exc:
-            logger.warning("notification endpoint failed", name=endpoint.name, error=str(exc))
-            return
-        logger.info("notification sent", name=endpoint.name, url=url)
+        await self._web.request(
+            endpoint.method,
+            url,
+            headers=headers,
+            data=body,
+            timeout=endpoint.timeout,
+            use_proxy=endpoint.use_proxy,
+            max_attempts=1,
+        )
+        # 只记 host 与端点名: 自定义机器人 URL 的路径段即凭据, 不落日志 (N-07).
+        logger.info("notification sent", name=endpoint.name, host=_host_of(url))
 
     def _render(self, template: str, variables: Mapping[str, object]) -> str:
-        return _ENV.from_string(template).render(**variables)
+        return self._env.from_string(template).render(**variables)
 
     async def _build_variables(
         self,
@@ -150,14 +156,55 @@ class TaskNotifier:
             "target_path": "",
             "title": "",
             "actor": "",
+            "first_actor": "",
+            "tags": "",
+            "outline": "",
+            "category": "",
+            "subtitle": "",
+            "mosaic": "",
+            "resolution": "",
         }
+        number = str(variables["number"] or "")
         media_file_id = payload.get("media_file_id")
+        source_path: str | None = None
         if self._repo is not None and isinstance(media_file_id, int):
             try:
                 media = await self._repo.get_media_file(media_file_id)
                 if media is not None:
+                    source_path = media.path
                     variables["source_path"] = media.path
-                    variables["number"] = variables["number"] or media.number or ""
+                    number = number or media.number or ""
+                    variables["number"] = number
             except Exception:
                 logger.debug("notification media lookup failed", media_file_id=media_file_id)
+
+        # 相位字段 (设计 §3.3): 有源路径时按文件路径解析, 否则只按番号文本解析.
+        try:
+            info = parse_file_info(source_path, text=number) if source_path else parse_file_info(text=number)
+            variables["subtitle"] = "C" if info.has_subtitle else ""
+            variables["mosaic"] = info.mosaic.value if info.mosaic else ""
+            variables["resolution"] = info.definition or ""
+        except Exception:
+            logger.debug("notification parse failed", number=number)
+
+        if self._repo is not None and number:
+            try:
+                meta = await self._repo.get_metadata_by_number(number)
+                if meta is not None:
+                    variables["title"] = meta.title or ""
+                    variables["first_actor"] = (meta.actors[0] if meta.actors else "") or ""
+                    variables["actor"] = variables["first_actor"]
+                    variables["tags"] = ",".join(meta.tags or [])
+                    variables["outline"] = meta.plot or ""
+                    variables["category"] = str(meta.content_type)
+            except Exception:
+                logger.debug("notification metadata lookup failed", number=number)
         return variables
+
+
+def _host_of(url: str) -> str:
+    """URL 的 scheme+host, 用于日志 (路径段可能含凭据)."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}" if parts.netloc else "(invalid url)"

@@ -7477,6 +7477,7 @@ export const NotificationEndpointSchema = {
             default: false
         }
     },
+    additionalProperties: false,
     type: 'object',
     required: [
         'url'
@@ -7500,6 +7501,7 @@ export const NotificationsConfigSchema = {
             title: 'Endpoints'
         }
     },
+    additionalProperties: false,
     type: 'object',
     title: 'NotificationsConfig',
     description: '出站通知配置; 刮削任务终态到达时向 endpoints 发送 HTTP 请求.'
