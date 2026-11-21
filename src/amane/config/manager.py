@@ -739,6 +739,53 @@ class WatcherConfig(BaseModel):
     )
 
 
+class NotificationEndpoint(BaseModel):
+    """出站通知端点: 刮削任务终态到达 events 时向 url 发送 HTTP 请求 (MDC webhook 的对应物)."""
+
+    name: str = ""
+    method: Literal["POST", "GET", "PUT", "PATCH"] = "POST"
+    url: str
+    """目标 URL; 支持 Jinja2 模板变量 (见 notifications 模板变量表)."""
+    events: set[Literal["finished", "failed"]] = {"finished", "failed"}
+    """触发事件; SCRAPE 任务到达对应终态时发送."""
+    categories: set[ContentType] = set()
+    """触发的内容类型过滤; 空集 = 全部."""
+    headers: dict[str, str] = Field(default_factory=dict)
+    body_template: str | None = None
+    """Jinja2 模板; None = 不发送 body. 变量不存在时渲染为空字符串."""
+    timeout: float = Field(default=10.0, ge=1.0, le=60.0)
+    use_proxy: bool = False
+    """出站是否走 network.proxy. 默认直连 —— 通知目标是公网 API, 刮削代理不适用."""
+
+    @field_validator("url")
+    @classmethod
+    def _url_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("通知 url 不能为空")
+        return v.strip()
+
+    @field_validator("body_template")
+    @classmethod
+    def _template_compiles(cls, v: str | None) -> str | None:
+        """非空模板须可被 Jinja2 沙箱编译, 语法错误在保存期拒绝."""
+        if v is None:
+            return None
+        from jinja2 import Template
+
+        try:
+            Template(v, autoescape=False)
+        except Exception as exc:
+            raise ValueError(f"通知 body 模板语法错误: {exc}") from exc
+        return v
+
+
+class NotificationsConfig(BaseModel):
+    """出站通知配置; 刮削任务终态到达时向 endpoints 发送 HTTP 请求."""
+
+    enabled: bool = False
+    endpoints: list[NotificationEndpoint] = Field(default_factory=list)
+
+
 class LoggingConfig(BaseModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(default="INFO")
     debug_capture: bool = False
@@ -1165,6 +1212,7 @@ class HotSettings(BaseModel):
     sr: SrConfig = SrConfig()
     semantic: SemanticConfig = SemanticConfig()
     watermark: WatermarkConfig = WatermarkConfig()
+    notifications: NotificationsConfig = NotificationsConfig()
     llm: LLMConfig = LLMConfig()
     r18: R18Config = R18Config()
     watcher: WatcherConfig = WatcherConfig()
