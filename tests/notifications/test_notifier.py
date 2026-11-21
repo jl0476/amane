@@ -12,8 +12,8 @@ from amane.config.manager import HotSettings, NotificationEndpoint
 from amane.db.models import TaskType
 from amane.db.repository import Repository
 from amane.net.errors import RequestError
+from amane.net.recording import NOTIFICATION_SITE_TAG
 from amane.notifications.notifier import TaskNotifier
-from amane.observability.models import NOTIFICATION_SITE_TAG
 from amane.observability.recorder import Recorder
 from amane.parsing import ContentType
 

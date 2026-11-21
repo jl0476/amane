@@ -8,6 +8,7 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from structlog.contextvars import bind_contextvars, reset_contextvars
 
 from amane.app.runtime import build_network_stack
 from amane.config import HotSettings, SiteConfig
@@ -20,10 +21,12 @@ from amane.net.http import (
     RateLimiters,
     WebClient,
     _FingerprintPicker,
+    _log_safe_url,
     _with_same_origin_referer,
     site_proxy_overrides,
     site_user_agent_overrides,
 )
+from amane.net.recording import NOTIFICATION_SITE_TAG
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -1061,3 +1064,54 @@ class TestCooldownChannel:
         assert resp.status_code == 200
         assert session.timeouts[1] == 0.3  # 完整预算交给传输, 未按等待折减
         assert session.send_times[1] - t_call >= 0.1  # 等待发生在发出之前
+
+    @pytest.mark.parametrize(
+        ("site", "expect_redacted"),
+        [
+            pytest.param(NOTIFICATION_SITE_TAG, True, id="通知端点脱敏"),
+            pytest.param("javbus", False, id="爬虫保留完整 URL"),
+            pytest.param(None, False, id="无 site 上下文保留"),
+        ],
+    )
+    def test_request_failed_url_log_scope(self, site: str | None, expect_redacted: bool):
+        """P2-01 回归: `request failed` 日志仅对通知端点脱敏 URL, 其余保留完整地址."""
+        secret = "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN-XYZ"
+        tokens = bind_contextvars(site=site) if site is not None else {}
+        try:
+            logged = _log_safe_url(secret)
+        finally:
+            if tokens:
+                reset_contextvars(**tokens)
+        if expect_redacted:
+            assert "SECRET-TOKEN-XYZ" not in logged
+            assert logged.startswith("https://open.feishu.cn")
+        else:
+            assert logged == secret
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("site", "expect_redacted"),
+        [
+            pytest.param(NOTIFICATION_SITE_TAG, True, id="通知端点脱敏"),
+            pytest.param("javbus", False, id="爬虫保留完整 URL"),
+        ],
+    )
+    async def test_request_failed_log_end_to_end(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], site: str, expect_redacted: bool
+    ):
+        """P2-01 回归 (端到端): 真实失败链路上 `request failed` 日志的 URL 按 site 标签脱敏."""
+        secret = "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN-XYZ"
+        session = _StubSession(_StubResponse(status=500))
+        client = _blocked_client(monkeypatch, session, max_retries=0)
+        tokens = bind_contextvars(site=site)
+        try:
+            with pytest.raises(RequestError):
+                await client.request("POST", secret)
+        finally:
+            reset_contextvars(**tokens)
+        out = capsys.readouterr().out
+        if expect_redacted:
+            assert "SECRET-TOKEN-XYZ" not in out
+            assert "open.feishu.cn" in out
+        else:
+            assert "SECRET-TOKEN-XYZ" in out

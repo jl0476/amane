@@ -9,6 +9,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Protocol
 
+NOTIFICATION_SITE_TAG = "notification"
+"""通知端点请求的 site 标签: 其 URL 路径段是凭据, 出站栈与 Recorder 都应脱敏.
+
+置于 net 层是因为出站栈 (`net.http`) 也要读它, 而 net 不得反向依赖 observability.
+"""
+
 
 class HttpExchangeRecorder(Protocol):
     def record_http(

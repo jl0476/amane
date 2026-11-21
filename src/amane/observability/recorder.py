@@ -15,11 +15,10 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from ..net.errors import FailureReason
-from ..net.recording import bind_http_recorder_lookup, skip_http_body
+from ..net.recording import NOTIFICATION_SITE_TAG, bind_http_recorder_lookup, skip_http_body
 from ..version import get_version
 from .logging import SHARED_PROCESSORS
 from .models import (
-    NOTIFICATION_SITE_TAG,
     OUTCOME_DETAIL_LIMIT,
     RECORD_VERSION,
     SECRETS_HOT_FILENAME,

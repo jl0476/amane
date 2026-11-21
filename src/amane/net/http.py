@@ -8,7 +8,7 @@ import random
 import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import aiofiles
 import httpx2 as httpx
@@ -19,7 +19,7 @@ from curl_cffi.requests import AsyncSession, BrowserTypeLiteral, Response
 
 from .egress import EgressPolicy, ensure_http_scheme
 from .errors import FailureKind, RequestError, RequestFailure
-from .recording import get_bound_http_recorder, skip_body_recording
+from .recording import NOTIFICATION_SITE_TAG, get_bound_http_recorder, skip_body_recording
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -269,6 +269,20 @@ def _failure_body(resp: Response | None) -> bytes | None:
     except Exception:
         return None
     return content[:_FAILURE_BODY_LIMIT]
+
+
+def _log_safe_url(url: str) -> str:
+    """通知端点请求的 URL 路径段是凭据: 日志只保留 scheme+host.
+
+    其余请求 (爬虫/媒体服务器) 原样返回, 排障需要完整 URL.
+    """
+    if structlog.contextvars.get_contextvars().get("site") != NOTIFICATION_SITE_TAG:
+        return url
+    parts = urlsplit(url)
+    if parts.hostname is None:
+        return "***"
+    netloc = parts.hostname if parts.port is None else f"{parts.hostname}:{parts.port}"
+    return f"{parts.scheme}://{netloc}***"
 
 
 # 失败响应正文保留上限 (防大响应驻留内存)
@@ -558,7 +572,7 @@ class WebClient:
         log_failed(
             "request failed",
             method=method,
-            url=url,
+            url=_log_safe_url(url),
             error=failure.message if failure else None,
             attempts=sent,
             duration_s=round(time.monotonic() - t0, 2),

@@ -12,9 +12,6 @@ RECORD_VERSION: Literal[2] = 2
 SECRETS_HOT_FILENAME = ".secrets.hot.json"
 REDACTION_PLACEHOLDER = "***"
 
-NOTIFICATION_SITE_TAG = "notification"
-"""task record 里通知端点请求的 site 标签: 该类请求的 URL 路径段是凭据, 落盘前脱敏."""
-
 
 class CaptureReason(StrEnum):
     FAILURE = "failure"

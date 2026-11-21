@@ -15,7 +15,7 @@ from structlog.contextvars import bind_contextvars, reset_contextvars
 
 from ..config.manager import HotSettings
 from ..db.models import TaskType
-from ..observability.models import NOTIFICATION_SITE_TAG
+from ..net.recording import NOTIFICATION_SITE_TAG
 from ..organize.template import resolve_metadata_category
 from ..parsing import parse_file_info
 
