@@ -19,6 +19,7 @@ from ..net.recording import bind_http_recorder_lookup, skip_http_body
 from ..version import get_version
 from .logging import SHARED_PROCESSORS
 from .models import (
+    NOTIFICATION_SITE_TAG,
     OUTCOME_DETAIL_LIMIT,
     RECORD_VERSION,
     SECRETS_HOT_FILENAME,
@@ -30,7 +31,7 @@ from .models import (
     TaskSnapshot,
     TaskSummary,
 )
-from .redact import hot_slice_for_task, needs_secrets_file, redact_hot
+from .redact import hot_slice_for_task, needs_secrets_file, redact_hook_url, redact_hot
 
 if TYPE_CHECKING:
     from ..config import HotSettings
@@ -197,6 +198,12 @@ class Recorder:
     ) -> None:
         """body 只写入 http/, 不写入 task.log."""
         site = _site_from_context()
+        if site == NOTIFICATION_SITE_TAG:
+            # 通知端点 URL 的路径段是凭据: 落盘与日志都只保留 scheme+host.
+            # 先剥 error 里的原始 URL (出站失败信息常带完整 URL), 再替换 url 本身.
+            if error:
+                error = error.replace(url, redact_hook_url(url))
+            url = redact_hook_url(url)
         self._seq += 1
         seq = self._seq
         body_file: str | None = None

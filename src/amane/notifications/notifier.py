@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import structlog
 from jinja2 import Undefined
 from jinja2.sandbox import SandboxedEnvironment
+from structlog.contextvars import bind_contextvars, reset_contextvars
 
 from ..config.manager import HotSettings
 from ..db.models import TaskType
+from ..observability.models import NOTIFICATION_SITE_TAG
+from ..organize.template import resolve_metadata_category
 from ..parsing import parse_file_info
 
 if TYPE_CHECKING:
@@ -109,7 +114,14 @@ class TaskNotifier:
             try:
                 await self._send_one(endpoint, variables)
             except Exception as exc:
-                logger.warning("notification endpoint failed", name=endpoint.name, error=str(exc))
+                # RequestError.__init__ 把 f"{url}: {message}" 塞进 str(exc), 首段即完整 URL;
+                # hook URL 的路径段是凭据, 故只记 host 与剥掉 URL 的异常摘要 (P2-01).
+                logger.warning(
+                    "notification endpoint failed",
+                    name=endpoint.name,
+                    host=_host_of(endpoint.url),
+                    error=_strip_url(exc, endpoint.url),
+                )
 
     async def _send_one(self, endpoint, variables: dict[str, object]) -> None:
         url = self._render(endpoint.url, variables)
@@ -117,15 +129,21 @@ class TaskNotifier:
         body: str | None = None
         if endpoint.method != "GET" and endpoint.body_template is not None:
             body = self._render(endpoint.body_template, variables)
-        await self._web.request(
-            endpoint.method,
-            url,
-            headers=headers,
-            data=body,
-            timeout=endpoint.timeout,
-            use_proxy=endpoint.use_proxy,
-            max_attempts=1,
-        )
+        # site 标签让 Recorder 在 http/index.jsonl 里脱敏该请求的 URL (P2-01):
+        # 通知端点 URL 的路径段是凭据, 而爬虫 URL 需原样留证.
+        tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
+        try:
+            await self._web.request(
+                endpoint.method,
+                url,
+                headers=headers,
+                data=body,
+                timeout=endpoint.timeout,
+                use_proxy=endpoint.use_proxy,
+                max_attempts=1,
+            )
+        finally:
+            reset_contextvars(**tokens)
         # 只记 host 与端点名: 自定义机器人 URL 的路径段即凭据, 不落日志 (N-07).
         logger.info("notification sent", name=endpoint.name, host=_host_of(url))
 
@@ -196,7 +214,15 @@ class TaskNotifier:
                     variables["actor"] = variables["first_actor"]
                     variables["tags"] = ",".join(meta.tags or [])
                     variables["outline"] = meta.plot or ""
-                    variables["category"] = str(meta.content_type)
+                    # {category} 与命名模板同源: category_rules 匹配 + category_mapping 映射,
+                    # 否则用户按「与命名设置一致」写的模板会拿到英文枚举 (P2-02).
+                    naming = self._get_hot().naming
+                    variables["category"] = resolve_metadata_category(
+                        meta,
+                        Path(source_path) if source_path else None,
+                        rules=naming.category_rules,
+                        mapping=naming.category_mapping,
+                    )
             except Exception:
                 logger.debug("notification metadata lookup failed", number=number)
         return variables
@@ -204,7 +230,13 @@ class TaskNotifier:
 
 def _host_of(url: str) -> str:
     """URL 的 scheme+host, 用于日志 (路径段可能含凭据)."""
-    from urllib.parse import urlsplit
-
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}" if parts.netloc else "(invalid url)"
+
+
+def _strip_url(exc: BaseException, url: str) -> str:
+    """异常摘要剥掉 URL 路径 (RequestError 的 str() 首段即完整 URL)."""
+    text = str(exc)
+    if url and url in text:
+        text = text.replace(url, _host_of(url))
+    return text

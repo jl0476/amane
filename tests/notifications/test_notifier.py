@@ -1,14 +1,20 @@
 """通知发送器: 过滤、渲染契约与出站参数 (WebClient 以桩 capture)."""
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
+import structlog
+from structlog.contextvars import bind_contextvars, reset_contextvars
 
 from amane.config.manager import HotSettings, NotificationEndpoint
 from amane.db.models import TaskType
 from amane.db.repository import Repository
+from amane.net.errors import RequestError
 from amane.notifications.notifier import TaskNotifier
+from amane.observability.models import NOTIFICATION_SITE_TAG
+from amane.observability.recorder import Recorder
 from amane.parsing import ContentType
 
 
@@ -122,18 +128,18 @@ async def test_send_failure_does_not_raise(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_endpoint_isolation_and_missing_variables(tmp_path: Path) -> None:
-    """单端点失败不影响其余; 缺变量渲染空串 (MDC Undefined 语义)."""
-    web = _CaptureWeb(fail=False)
+    """出站失败不影响其余端点; 缺变量渲染空串 (MDC Undefined 语义).
+
+    渲染期失败 (而非出站失败) 的隔离由 test_one_endpoint_render_failure_does_not_block_others
+    与 test_bad_url_template_does_not_block_others 覆盖.
+    """
+    web = _CaptureWeb(fail=True)
     bad = NotificationEndpoint(name="bad", url="https://bad", events={"failed"}, body_template="{{ never_defined }}")
     good = NotificationEndpoint(name="good", url="https://good", events={"failed"}, body_template="{{ number }}")
     notifier = TaskNotifier(lambda: _settings(bad, good), web)
-    # bad 端点自身不发 (渲染空串不算失败) —— 改用 fail 注入验证隔离: bad fail=True
-    web.fail = True
     await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
-    # good 端点仍收到请求 (bad 抛异常被吞)
-    assert len(web.calls) == 2
-    assert web.calls[0]["url"] == "https://bad"
-    assert web.calls[1]["url"] == "https://good"
+    # 两个端点都被请求 (出站异常逐个吞掉), 且缺变量未抛错
+    assert [call["url"] for call in web.calls] == ["https://bad", "https://good"]
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -315,6 +321,83 @@ async def test_sent_log_keeps_credentials_out(capsys: pytest.CaptureFixture[str]
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_send_failure_log_keeps_credentials_out(capsys: pytest.CaptureFixture[str]) -> None:
+    """P2-01 回归: 出站失败日志同样不得含 hook 路径 (真实 RequestError 会把 URL 拼进 str)."""
+    secret = "https://open.feishu.cn/open-apis/bot/v2/hook/AAAA-BBBB-SECRET-TOKEN"
+
+    class _FailingWeb:
+        async def request(self, method, url, **_kw):
+            raise RequestError(url, "HTTP 400")
+
+    notifier = TaskNotifier(
+        lambda: _settings(NotificationEndpoint(name="feishu", url=secret, events={"failed"})), _FailingWeb()
+    )
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    text = capsys.readouterr().out
+    assert "AAAA-BBBB-SECRET-TOKEN" not in text
+    assert "https://open.feishu.cn" in text
+
+
+def test_notification_http_exchange_url_redacted(tmp_path: Path) -> None:
+    """P2-01 回归: site=notification 的 http 交换落盘时 URL 与 error 都只留 scheme+host."""
+    secret = "https://open.feishu.cn/open-apis/bot/v2/hook/AAAA-BBBB-SECRET-TOKEN"
+    recorder = Recorder(tmp_path, task_id=1)
+    tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
+    try:
+        recorder.record_http(
+            method="POST",
+            url=secret,
+            status=None,
+            error=f"{secret}: HTTP 400",
+            content_type=None,
+            body=None,
+            elapsed_ms=1,
+        )
+    finally:
+        reset_contextvars(**tokens)
+    recorder._flush_http(tmp_path / "http")
+    line = (tmp_path / "http" / "index.jsonl").read_text(encoding="utf-8").strip()
+    assert "AAAA-BBBB-SECRET-TOKEN" not in line
+    assert json.loads(line)["url"].startswith("https://open.feishu.cn")
+
+
+def test_non_notification_http_exchange_url_kept(tmp_path: Path) -> None:
+    """对照: 爬虫交换的 URL 必须原样留证, 不得被通知脱敏波及."""
+    recorder = Recorder(tmp_path, task_id=1)
+    recorder.record_http(
+        method="GET",
+        url="https://www.javbus.com/search/ABC-123",
+        status=200,
+        error=None,
+        content_type="text/html",
+        body=None,
+        elapsed_ms=1,
+    )
+    recorder._flush_http(tmp_path / "http")
+    line = (tmp_path / "http" / "index.jsonl").read_text(encoding="utf-8").strip()
+    assert json.loads(line)["url"] == "https://www.javbus.com/search/ABC-123"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_notifier_binds_notification_site_tag() -> None:
+    """P2-01 回归 (端到端): notifier 发出的请求必须带 site=notification, 否则 Recorder 无从脱敏."""
+    seen: list[str | None] = []
+
+    class _TagCapturingWeb:
+        async def request(self, method, url, **_kw):
+            seen.append(structlog.contextvars.get_contextvars().get("site"))
+
+    notifier = TaskNotifier(
+        lambda: _settings(NotificationEndpoint(name="feishu", url="https://open.feishu.cn/hook/X", events={"failed"})),
+        _TagCapturingWeb(),
+    )
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert seen == [NOTIFICATION_SITE_TAG]
+    # 发送后标签必须还原, 不得泄漏到后续请求 (任务内还有别的出站).
+    assert structlog.contextvars.get_contextvars().get("site") != NOTIFICATION_SITE_TAG
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_scrape_metadata_variables_populated(repo: Repository, tmp_path: Path) -> None:
     """N-05 回归: 设计 §3.3 声明的 metadata 与相位变量实际有值."""
     web = _CaptureWeb()
@@ -344,6 +427,34 @@ async def test_scrape_metadata_variables_populated(repo: Repository, tmp_path: P
     await notifier.notify_task_finished(task, success=False, error="x", started_at="t", duration=1.0)
     body = web.calls[0]["data"]
     assert body == "作品名|演员甲|演员甲|标签一,标签二|简介文本|censored|C|cracked|1080p", body
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_category_follows_naming_mapping(repo: Repository, tmp_path: Path) -> None:
+    """P2-02 回归: {category} 与命名模板同源 (category_mapping 生效, 不是英文枚举)."""
+    web = _CaptureWeb()
+    lib = await repo.create_library(name="t", path=str(tmp_path))
+    assert lib.id is not None
+    await repo.upsert_metadata(number="ABC-123", content_type=ContentType.CENSORED, title="作品名")
+    settings = _settings(NotificationEndpoint(url="https://feishu", events={"failed"}, body_template="{{ category }}"))
+    settings.naming.category_mapping = {"censored": "日本有码"}
+    notifier = TaskNotifier(lambda: settings, web, repo=repo)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert web.calls[0]["data"] == "日本有码", web.calls[0]["data"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_category_falls_back_to_enum_without_mapping(repo: Repository, tmp_path: Path) -> None:
+    """映射缺键时回退枚举值 (与命名管线 resolve_category 的既有行为一致)."""
+    web = _CaptureWeb()
+    lib = await repo.create_library(name="t", path=str(tmp_path))
+    assert lib.id is not None
+    await repo.upsert_metadata(number="ABC-123", content_type=ContentType.CENSORED, title="作品名")
+    settings = _settings(NotificationEndpoint(url="https://feishu", events={"failed"}, body_template="{{ category }}"))
+    settings.naming.category_mapping = {"uncensored": "日本无码"}
+    notifier = TaskNotifier(lambda: settings, web, repo=repo)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    assert web.calls[0]["data"] == "censored", web.calls[0]["data"]
 
 
 @pytest.mark.asyncio(loop_scope="function")

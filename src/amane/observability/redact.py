@@ -170,9 +170,14 @@ def redact_dsn(dsn: str) -> str:
 
 
 def redact_hook_url(url: str) -> str:
-    """通知端点 URL 脱敏: 保留 scheme+host, 路径与查询串整体替换 (路径段即凭据)."""
+    """通知端点 URL 脱敏: 保留 scheme+hostname(+port), 路径与查询串整体替换 (路径段即凭据).
+
+    userinfo 一并剔除: `user:pass@host` 的密码同样是凭据.
+    """
     parts = urlsplit(url)
-    if not parts.netloc:
+    host = parts.hostname
+    if host is None:
         return REDACTION_PLACEHOLDER
+    netloc = host if parts.port is None else f"{host}:{parts.port}"
     suffix = f"{parts.path}?{parts.query}" if parts.query else parts.path
-    return f"{parts.scheme}://{parts.netloc}{REDACTION_PLACEHOLDER}" if suffix else url
+    return f"{parts.scheme}://{netloc}{REDACTION_PLACEHOLDER}" if suffix else f"{parts.scheme}://{netloc}"
