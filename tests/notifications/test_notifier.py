@@ -533,3 +533,21 @@ def test_notification_credentials_redacted_in_exports() -> None:
 
     # 导出判据须识别为含密钥
     assert needs_secrets_file(hot) is True
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        pytest.param("https://open.feishu.cn/hook/S", "https://open.feishu.cn", id="常规"),
+        pytest.param("https://user:pass@hooks.example.com/P", "https://hooks.example.com", id="剔除 userinfo"),
+        pytest.param("https://hooks.example.com:8443/P", "https://hooks.example.com:8443", id="保留合法端口"),
+        pytest.param("https://hooks.example.com:99999/P", "https://hooks.example.com", id="端口越界"),
+        pytest.param("http://host:8o80/P", "http://host", id="端口非数字"),
+        pytest.param("not a url", "(invalid url)", id="非 URL"),
+    ],
+)
+def test_host_of_drops_credentials(url: str, expected: str) -> None:
+    """O-08 回归: 日志 host 字段不得含 userinfo (密码同样是凭据), 畸形端口不得抛错."""
+    from amane.notifications.notifier import _host_of
+
+    assert _host_of(url) == expected

@@ -229,9 +229,16 @@ class TaskNotifier:
 
 
 def _host_of(url: str) -> str:
-    """URL 的 scheme+host, 用于日志 (路径段可能含凭据)."""
+    """URL 的 scheme+hostname(+port), 用于日志 (路径段与 userinfo 都可能含凭据)."""
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}" if parts.netloc else "(invalid url)"
+    host = parts.hostname
+    if host is None:
+        return "(invalid url)"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None  # 畸形端口 (配置层不校验): 只保留 hostname
+    return f"{parts.scheme}://{host if port is None else f'{host}:{port}'}"
 
 
 def _strip_url(exc: BaseException, url: str) -> str:
