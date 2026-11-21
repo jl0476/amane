@@ -63,7 +63,7 @@ body_template = """
 | `number` / `content_type` | 番号与内容类型 |
 | `title` / `actor` / `first_actor` | 标题与演员; `actor` 取首位, 与 `first_actor` 同值 |
 | `tags` / `outline` | 标签 (逗号连接) 与简介 |
-| `category` | 归档分类; 与命名模板的 `{category}` 同源 (经 `naming.category_rules` 与 `category_mapping`), 缺映射时为内容类型枚举值 |
+| `category` | 归档分类; 经**全局** `naming.category_rules` 与 `category_mapping` 解析, 缺映射时为内容类型枚举值. 库级 `naming` 覆盖不影响本变量 |
 | `subtitle` / `mosaic` / `resolution` | 中字标记 (`C` 或空) / 马赛克性质 / 清晰度 |
 
 变量取自该番号的本地元数据与文件名相位; 查不到时渲染为空字符串 (与 MDC 的模板语义一致).
