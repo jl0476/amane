@@ -3875,6 +3875,13 @@ export const HotSettingsSchema = {
                 style: 'default'
             }
         },
+        notifications: {
+            $ref: '#/components/schemas/NotificationsConfig',
+            default: {
+                enabled: false,
+                endpoints: []
+            }
+        },
         llm: {
             $ref: '#/components/schemas/LLMConfig',
             default: {
@@ -7390,6 +7397,112 @@ export const NfoRewriteResponseSchema = {
     type: 'object',
     title: 'NfoRewriteResponse',
     description: '逐文件独立重写的结果: 成功者不回滚, 失败清单随响应返回.'
+} as const;
+
+export const NotificationEndpointSchema = {
+    properties: {
+        name: {
+            type: 'string',
+            title: 'Name',
+            default: ''
+        },
+        method: {
+            type: 'string',
+            enum: [
+                'POST',
+                'GET',
+                'PUT',
+                'PATCH'
+            ],
+            title: 'Method',
+            default: 'POST'
+        },
+        url: {
+            type: 'string',
+            title: 'Url'
+        },
+        events: {
+            items: {
+                type: 'string',
+                enum: [
+                    'finished',
+                    'failed'
+                ]
+            },
+            type: 'array',
+            uniqueItems: true,
+            title: 'Events',
+            default: [
+                'failed',
+                'finished'
+            ]
+        },
+        categories: {
+            items: {
+                $ref: '#/components/schemas/ContentType'
+            },
+            type: 'array',
+            uniqueItems: true,
+            title: 'Categories',
+            default: []
+        },
+        headers: {
+            additionalProperties: {
+                type: 'string'
+            },
+            type: 'object',
+            title: 'Headers'
+        },
+        body_template: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Body Template'
+        },
+        timeout: {
+            type: 'number',
+            maximum: 60,
+            minimum: 1,
+            title: 'Timeout',
+            default: 10
+        },
+        use_proxy: {
+            type: 'boolean',
+            title: 'Use Proxy',
+            default: false
+        }
+    },
+    type: 'object',
+    required: [
+        'url'
+    ],
+    title: 'NotificationEndpoint',
+    description: '出站通知端点: 刮削任务终态到达 events 时向 url 发送 HTTP 请求 (MDC webhook 的对应物).'
+} as const;
+
+export const NotificationsConfigSchema = {
+    properties: {
+        enabled: {
+            type: 'boolean',
+            title: 'Enabled',
+            default: false
+        },
+        endpoints: {
+            items: {
+                $ref: '#/components/schemas/NotificationEndpoint'
+            },
+            type: 'array',
+            title: 'Endpoints'
+        }
+    },
+    type: 'object',
+    title: 'NotificationsConfig',
+    description: '出站通知配置; 刮削任务终态到达时向 endpoints 发送 HTTP 请求.'
 } as const;
 
 export const OptionalPathTemplateDefaultsSchema = {

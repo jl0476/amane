@@ -1934,6 +1934,7 @@ export type HotSettings = {
     sr?: SrConfig;
     semantic?: SemanticConfig;
     watermark?: WatermarkConfig;
+    notifications?: NotificationsConfig;
     llm?: LlmConfig;
     r18?: R18Config;
     watcher?: WatcherConfig;
@@ -3754,6 +3755,68 @@ export type NfoRewriteResponse = {
      * Failures
      */
     failures?: Array<NfoRewriteFailure>;
+};
+
+/**
+ * NotificationEndpoint
+ *
+ * 出站通知端点: 刮削任务终态到达 events 时向 url 发送 HTTP 请求 (MDC webhook 的对应物).
+ */
+export type NotificationEndpoint = {
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Method
+     */
+    method?: 'POST' | 'GET' | 'PUT' | 'PATCH';
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Events
+     */
+    events?: Array<'finished' | 'failed'>;
+    /**
+     * Categories
+     */
+    categories?: Array<ContentType>;
+    /**
+     * Headers
+     */
+    headers?: {
+        [key: string]: string;
+    };
+    /**
+     * Body Template
+     */
+    body_template?: string | null;
+    /**
+     * Timeout
+     */
+    timeout?: number;
+    /**
+     * Use Proxy
+     */
+    use_proxy?: boolean;
+};
+
+/**
+ * NotificationsConfig
+ *
+ * 出站通知配置; 刮削任务终态到达时向 endpoints 发送 HTTP 请求.
+ */
+export type NotificationsConfig = {
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Endpoints
+     */
+    endpoints?: Array<NotificationEndpoint>;
 };
 
 /**

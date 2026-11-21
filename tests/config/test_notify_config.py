@@ -13,7 +13,9 @@ from amane.config.manager import HotSettings, NotificationEndpoint, Notification
         pytest.param({"method": "DELETE"}, True, id="method 白名单外"),
         pytest.param({"body_template": "{{ number +++ }"}, True, id="body 模板语法错误"),
         pytest.param({"url": "https://example.com/hook", "body_template": "{{ number }}"}, False, id="合法模板"),
-        pytest.param({"url": "https://example.com/hook", "method": "GET", "body_template": None}, False, id="GET 无 body"),
+        pytest.param(
+            {"url": "https://example.com/hook", "method": "GET", "body_template": None}, False, id="GET 无 body"
+        ),
     ],
 )
 def test_endpoint_validation(patch: dict, expect_error: bool) -> None:
@@ -37,12 +39,13 @@ def test_hot_settings_registers_notifications() -> None:
     settings = HotSettings()
     assert settings.notifications.enabled is False
     settings.notifications.enabled = True
-    settings.notifications.endpoints = [
-        NotificationEndpoint(name="feishu", url="https://open.feishu.cn/hook", events={"failed"})
-    ]
+    endpoint = NotificationEndpoint(name="feishu", url="https://open.feishu.cn/hook")
+    endpoint.events = {"failed"}
+    settings.notifications.endpoints = [endpoint]
     assert settings.notifications.endpoints[0].events == {"failed"}
 
 
 def test_events_rejects_unknown_value() -> None:
+    """events 只收 finished / failed; 构造期即拒绝 (赋值期 Pydantic 默认不校验)."""
     with pytest.raises(ValueError):
-        NotificationEndpoint(url="https://example.com", events={"crashed"})
+        NotificationEndpoint.model_validate({"url": "https://example.com", "events": ["crashed"]})

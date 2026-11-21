@@ -13,9 +13,29 @@ from ..db.models import TaskType
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from typing import Any, Protocol
 
     from ..db.repository import Repository
-    from ..net.http import WebClient
+
+    class _RequestClient(Protocol):
+        """通知只需一个能发 HTTP 请求的对象 (生产传 WebClient, 测试传桩).
+
+        签名与 `WebClient.request` 的前缀对齐 (额外参数由实现自带默认值), 因此 WebClient
+        结构性满足本协议; 桩只需实现通知实际用到的参数.
+        """
+
+        async def request(
+            self,
+            method: Any,
+            url: str,
+            *,
+            headers: dict[str, str] | None = None,
+            data: Any = None,
+            timeout: float | None = None,
+            use_proxy: bool = True,
+            max_attempts: int | None = None,
+        ) -> Any: ...
+
 
 logger = structlog.get_logger()
 
@@ -33,7 +53,7 @@ class TaskNotifier:
     def __init__(
         self,
         get_hot: Callable[[], HotSettings],
-        web: WebClient,
+        web: _RequestClient,
         *,
         repo: Repository | None = None,
     ) -> None:
@@ -114,7 +134,8 @@ class TaskNotifier:
         started_at: str,
         duration: float,
     ) -> dict[str, object]:
-        payload = task.get("payload") or {}
+        raw_payload = task.get("payload")
+        payload: Mapping[str, object] = raw_payload if isinstance(raw_payload, Mapping) else {}
         variables: dict[str, object] = {
             "event": "finished" if success else "failed",
             "timestamp": datetime.now(UTC).isoformat(),
@@ -130,9 +151,9 @@ class TaskNotifier:
             "actor": "",
         }
         media_file_id = payload.get("media_file_id")
-        if self._repo is not None and media_file_id is not None:
+        if self._repo is not None and isinstance(media_file_id, int):
             try:
-                media = await self._repo.get_media_file(int(media_file_id))
+                media = await self._repo.get_media_file(media_file_id)
                 if media is not None:
                     variables["source_path"] = media.path
                     variables["number"] = variables["number"] or media.number or ""
