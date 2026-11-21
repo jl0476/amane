@@ -94,6 +94,16 @@ payload 键缺失 = 继承, 键存在 = 覆盖; 禁止 JSON null, 可空字段�
 
 建图对编译后站点链的消费见 [task-system.md](task-system.md), 默认表取舍见 [content-routes.md](content-routes.md).
 
+## `notifications` (Hot)
+
+出站通知: SCRAPE 任务到达 `finished` / `failed` 终态时向 endpoint 列表发送 HTTP 请求 (MDC webhook 的对应物). `events` 与 `categories` 双重过滤, `categories` 空集 = 全部.
+
+**body 契约**: 模板渲染文本经 `data=` 原文发出, 请求头内置 `Content-Type: application/json` (endpoint `headers` 可覆盖). 不得改用 `json=` —— 那会把渲染字符串再 JSON 编码一次, 接收方拿到的是字符串字面量而非对象.
+
+发送 best-effort: `max_attempts=1` 不重试, 渲染与出站失败仅记 warning, 不影响任务终态 (worker 在终态落库**之后**调用). 不挂钩的出口: 取消分支 (`CancelledError`) 与 worker 领取期的两种前置失败 (无处理器 / 参数无效) —— 后者发生在 `start_time` 之前, 无 duration 语境.
+
+模板变量表见 [../user/notifications.md](../user/notifications.md); 挂钩点与任务终态的关系见 [task-system.md](task-system.md).
+
 ## `media_server` (Hot)
 
 单服务器, `url` 与 `api_key` 齐备才启用; `kind` 标识 Emby / Jellyfin, 两家接口同源. 客户端不读 `network.proxy`, 单请求超时固定 30s; `api_key` 与其他密钥一样进 secrets 脱敏. 配置变更经 `_rebuild()` 重建 handler 后对新任务生效, 运行中的推送继续使用旧客户端.

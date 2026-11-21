@@ -59,6 +59,7 @@ nav:
       - 智能体: user/agent.md
       - 任务与定时任务: user/tasks.md
       - 订阅: user/feeds.md
+      - 出站通知: user/notifications.md
   - 本地文件:
       - 媒体库: user/libraries.md
       - 整理与路径模板: user/organize.md
