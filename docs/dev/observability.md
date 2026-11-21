@@ -76,6 +76,8 @@ Feed 失败记在源的 `last_error`, 不写入站点 outcome 表.
 
 默认脱敏 (`manifest.redacted=true`), 占位符 `***`; HTTP 索引不收录 Cookie / Authorization; 无密钥时不写 `.secrets.hot.json`.
 
+通知端点 URL 的路径段即凭据, 因此三方共用 `net.recording.NOTIFICATION_SITE_TAG` 这个 contextvar 标签: notifier 发请求前打标, 出站栈的日志与 `Recorder.record_http` 见到该标签才脱敏 URL; 爬虫等其余请求不带标签、原样留证, 排障需要完整地址. 新增出站日志点若可能承载通知 URL, 必须走 `_log_safe_url`.
+
 ### 回放 CLI
 
 经 `just repro` (或 `python -m amane.observability`) 回放: 有 `http/` 且未 `--online` 时使用 Offline 模式 (`ReplayWebClient` + `ScrapeHandler`), 否则 Online. v1 仅 `type=scrape`, 只读取 `http/` 与 `task.json`, 不依赖站点结果结构化字段.

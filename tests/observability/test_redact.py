@@ -173,7 +173,7 @@ def test_redact_dsn_hides_password():
 def test_redact_hook_url_tolerates_malformed_ports(url: str, expected: str) -> None:
     """P2-04 回归: 脱敏是只读展示变换, 任何配置接受的字符串都不得抛错.
 
-    畸形端口 (配置层不校验) 回退为只保留 scheme+hostname —— 否则 `Recorder.begin`
-    会在 `redact_hot` 抛 ValueError, 非 SCRAPE 任务丢记录并泄漏日志 handler.
+    `urlsplit` 拒绝的 netloc 与非法端口 (配置层不校验) 一律回退为占位符 —— 否则
+    `Recorder.begin` 会在 `redact_hot` 抛 ValueError, 非 SCRAPE 任务丢记录并泄漏日志 handler.
     """
     assert redact_hook_url(url) == expected

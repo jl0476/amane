@@ -431,7 +431,7 @@ async def test_scrape_metadata_variables_populated(repo: Repository, tmp_path: P
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_category_follows_naming_mapping(repo: Repository, tmp_path: Path) -> None:
-    """P2-02 回归: {category} 与命名模板同源 (category_mapping 生效, 不是英文枚举)."""
+    """P2-02 回归: {category} 经全局 naming 的 category_mapping 解析 (不是英文枚举)."""
     web = _CaptureWeb()
     lib = await repo.create_library(name="t", path=str(tmp_path))
     assert lib.id is not None

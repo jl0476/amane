@@ -1169,7 +1169,7 @@ class TestCooldownChannel:
         ],
     )
     def test_log_safe_url_tolerates_malformed_ports(self, url: str, expected: str):
-        """P2-04 回归: 脱敏不得抛错 —— 畸形端口 (配置层不校验) 回退为 scheme+hostname."""
+        """P2-04 回归: 脱敏不得抛错 —— 非法端口与 `urlsplit` 拒绝的 netloc 一律回退占位符."""
         tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
         try:
             assert _log_safe_url(url) == expected

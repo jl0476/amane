@@ -105,7 +105,7 @@ class TaskNotifier:
         variables = await self._build_variables(
             task, success=success, error=error, started_at=started_at, duration=duration
         )
-        for endpoint in hot.notifications.endpoints:
+        for index, endpoint in enumerate(hot.notifications.endpoints):
             if event not in endpoint.events:
                 continue
             if endpoint.categories and variables.get("content_type") not in endpoint.categories:
@@ -116,7 +116,12 @@ class TaskNotifier:
             try:
                 requested = self._render(endpoint.url, variables)
             except Exception as exc:
-                logger.warning("notification endpoint url render failed", name=endpoint.name, error=type(exc).__name__)
+                logger.warning(
+                    "notification endpoint url render failed",
+                    name=endpoint.name,
+                    index=index,
+                    error=type(exc).__name__,
+                )
                 continue
             try:
                 await self._send_one(endpoint, requested, variables)
@@ -221,8 +226,8 @@ class TaskNotifier:
                     variables["actor"] = variables["first_actor"]
                     variables["tags"] = ",".join(meta.tags or [])
                     variables["outline"] = meta.plot or ""
-                    # {category} 与命名模板同源: category_rules 匹配 + category_mapping 映射,
-                    # 否则用户按「与命名设置一致」写的模板会拿到英文枚举 (P2-02).
+                    # {category} 经**全局** naming 的 category_rules + category_mapping 解析
+                    # (库级覆盖不参与, 见 docs/user/notifications.md), 缺映射回退枚举值 (P2-02).
                     naming = self._get_hot().naming
                     variables["category"] = resolve_metadata_category(
                         meta,

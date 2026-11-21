@@ -173,8 +173,8 @@ def redact_hook_url(url: str) -> str:
     """通知端点 URL 脱敏: 保留 scheme+hostname(+port), 路径与查询串整体替换 (路径段即凭据).
 
     userinfo 一并剔除: `user:pass@host` 的密码同样是凭据. 脱敏是只读展示变换,
-    任何配置能接受的字符串都不得令其抛错 —— `urlsplit` 本身会拒绝全角冒号 / 未闭合
-    IPv6 等 netloc, 一律回退为占位符; 畸形端口回退为不带端口.
+    任何配置能接受的字符串都不得令其抛错: `urlsplit` 拒绝的 netloc (全角冒号 / 未闭合
+    IPv6) 与非法端口 (越界 / 非数字) 一律回退为占位符.
     """
     try:
         parts = urlsplit(url)
