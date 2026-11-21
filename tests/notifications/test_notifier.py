@@ -300,6 +300,21 @@ async def test_bad_url_template_does_not_block_others() -> None:
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_sent_log_keeps_credentials_out(capsys: pytest.CaptureFixture[str]) -> None:
+    """N-07 回归: 发送日志只记 scheme+host, hook 路径段 (凭据) 不得进日志.
+
+    structlog 走 PrintLogger (stdout), caplog 抓不到, 故用 capsys.
+    """
+    secret = "https://open.feishu.cn/open-apis/bot/v2/hook/AAAA-BBBB-SECRET-TOKEN"
+    web = _CaptureWeb()
+    notifier = TaskNotifier(lambda: _settings(NotificationEndpoint(name="feishu", url=secret, events={"failed"})), web)
+    await notifier.notify_task_finished(_failed_task(), success=False, error="x", started_at="t", duration=1.0)
+    text = capsys.readouterr().out
+    assert "AAAA-BBBB-SECRET-TOKEN" not in text
+    assert "https://open.feishu.cn" in text
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_scrape_metadata_variables_populated(repo: Repository, tmp_path: Path) -> None:
     """N-05 回归: 设计 §3.3 声明的 metadata 与相位变量实际有值."""
     web = _CaptureWeb()

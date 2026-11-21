@@ -1,6 +1,7 @@
 """notifications 配置节: 校验、默认值与 HotSettings 注册."""
 
 import pytest
+from pydantic import ValidationError
 
 from amane.config.manager import HotSettings, NotificationEndpoint, NotificationsConfig
 
@@ -49,3 +50,29 @@ def test_events_rejects_unknown_value() -> None:
     """events 只收 finished / failed; 构造期即拒绝 (赋值期 Pydantic 默认不校验)."""
     with pytest.raises(ValueError):
         NotificationEndpoint.model_validate({"url": "https://example.com", "events": ["crashed"]})
+
+
+@pytest.mark.parametrize(
+    ("payload", "match"),
+    [
+        pytest.param(
+            {"notifications": {"enabled": True, "endpoint": [{"url": "https://e.com"}]}},
+            "notifications.endpoint",
+            id="节内键名拼错",
+        ),
+        pytest.param(
+            {"notifications": {"enabled": True, "endpoints": [{"url": "https://e.com", "body_templat": "x"}]}},
+            "body_templat",
+            id="端点键名拼错",
+        ),
+        pytest.param(
+            {"notifications": {"enabled": True, "endpoints": [{"url": "https://e.com", "event": ["failed"]}]}},
+            "event",
+            id="event 单数拼错",
+        ),
+    ],
+)
+def test_unknown_notification_key_rejected(payload: dict, match: str) -> None:
+    """两节均 extra=forbid: 拼错键名须显式报错, 不能静默回退到默认值 (N-03)."""
+    with pytest.raises(ValidationError, match=match):
+        HotSettings.model_validate(payload)
