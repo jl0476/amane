@@ -3,7 +3,14 @@
 import pytest
 
 from amane.observability.models import REDACTION_PLACEHOLDER
-from amane.observability.redact import hot_slice_for_task, needs_secrets_file, redact_dsn, redact_hot, redact_proxy
+from amane.observability.redact import (
+    hot_slice_for_task,
+    needs_secrets_file,
+    redact_dsn,
+    redact_hook_url,
+    redact_hot,
+    redact_proxy,
+)
 
 
 def test_hot_slice_scrape_drops_noise():
@@ -150,3 +157,23 @@ def test_redact_proxy(proxy: str, expected: str):
 def test_redact_dsn_hides_password():
     assert "secret" not in redact_dsn("postgresql://u:secret@localhost/db")
     assert "localhost" in redact_dsn("postgresql://u:secret@localhost/db")
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        pytest.param("https://open.feishu.cn/open-apis/bot/v2/hook/SECRET", "https://open.feishu.cn***", id="常规"),
+        pytest.param("https://user:pass@hooks.example.com/p/SECRET", "https://hooks.example.com***", id="剔 userinfo"),
+        pytest.param("https://open.feishu.cn:8443/p/SECRET", "https://open.feishu.cn:8443***", id="保留合法端口"),
+        pytest.param("https://open.feishu.cn:99999/p/SECRET", "https://open.feishu.cn***", id="端口越界"),
+        pytest.param("http://host:8o80/p/SECRET", "http://host***", id="端口非数字"),
+        pytest.param("not a url", REDACTION_PLACEHOLDER, id="非 URL"),
+    ],
+)
+def test_redact_hook_url_tolerates_malformed_ports(url: str, expected: str) -> None:
+    """P2-04 回归: 脱敏是只读展示变换, 任何配置接受的字符串都不得抛错.
+
+    畸形端口 (配置层不校验) 回退为只保留 scheme+hostname —— 否则 `Recorder.begin`
+    会在 `redact_hot` 抛 ValueError, 非 SCRAPE 任务丢记录并泄漏日志 handler.
+    """
+    assert redact_hook_url(url) == expected

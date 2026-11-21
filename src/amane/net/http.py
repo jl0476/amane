@@ -275,13 +275,19 @@ def _log_safe_url(url: str) -> str:
     """通知端点请求的 URL 路径段是凭据: 日志只保留 scheme+host.
 
     其余请求 (爬虫/媒体服务器) 原样返回, 排障需要完整 URL.
+    畸形端口 (配置可接受的任意字符串) 回退为占位符, 脱敏不得抛错.
     """
     if structlog.contextvars.get_contextvars().get("site") != NOTIFICATION_SITE_TAG:
         return url
     parts = urlsplit(url)
-    if parts.hostname is None:
+    host = parts.hostname
+    if host is None:
         return "***"
-    netloc = parts.hostname if parts.port is None else f"{parts.hostname}:{parts.port}"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None  # 畸形端口: 只保留 scheme+hostname
+    netloc = host if port is None else f"{host}:{port}"
     return f"{parts.scheme}://{netloc}***"
 
 
@@ -536,12 +542,12 @@ class WebClient:
                 # 先记录拒绝项并选出下一个: 预算用尽时它留给该 host 的下一次请求, 不重复试探同一个指纹.
                 rotated = self._fingerprints.rotate(key)
                 if rotated is None:
-                    logger.warning("host rejected every fingerprint", url=url, status=resp.status_code)
+                    logger.warning("host rejected every fingerprint", url=_log_safe_url(url), status=resp.status_code)
                 elif rotations < _MAX_IMPERSONATE_ROTATIONS:
                     rotations += 1
                     logger.warning(
                         "impersonate rotated",
-                        url=url,
+                        url=_log_safe_url(url),
                         status=resp.status_code,
                         rejected=impersonate,
                         impersonate=rotated,
@@ -558,7 +564,7 @@ class WebClient:
             logger.warning(
                 "request retry",
                 method=method,
-                url=url,
+                url=_log_safe_url(url),
                 attempt=retries,
                 max_retries=attempts,
                 error=failure.message if failure else None,

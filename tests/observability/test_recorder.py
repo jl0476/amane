@@ -291,3 +291,32 @@ def test_site_outcomes_include_unqueried(tmp_path: Path, task: Task):
 def test_site_outcomes_without_recorder_is_empty():
     """无 begin 时 (回放等) 的空壳没有站点结果."""
     assert _LogOnly(structlog.get_logger()).site_outcomes() == []
+
+
+def test_recorder_begin_rolls_back_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """P2-04 回归: begin 中途抛错必须回收已装的 handler 与 contextvar.
+
+    否则每次失败都在 amane logger 上叠一个打开的 task.log, 且后续日志写进永不 finalize 的
+    Recorder (任务目录缺 manifest.json, `GET /api/tasks/{id}/record` 报 record not found).
+    """
+    import logging
+
+    from amane.observability.recorder import _recorder_ctx, _task_id_ctx
+
+    task = Task(id=99, type=TaskType.ORGANIZE, status=TaskStatus.RUNNING, payload={"library_id": 1})
+    root_logger = logging.getLogger("amane")
+    # 相对断言: 同文件其余用例不一定 finalize/close, 全局 contextvar 可能已被污染.
+    before_handlers = len(root_logger.handlers)
+    before_recorder = _recorder_ctx.get()
+    before_task_id = _task_id_ctx.get()
+
+    def _boom(*_a, **_kw):
+        raise ValueError("Port out of range 0-65535")
+
+    monkeypatch.setattr(Recorder, "_write_json", _boom)
+    with pytest.raises(ValueError):
+        Recorder.begin(tmp_path, task, HotSettings())
+
+    assert len(root_logger.handlers) == before_handlers, "handler 泄漏"
+    assert _recorder_ctx.get() is before_recorder, "recorder contextvar 未回滚到 begin 前的值"
+    assert _task_id_ctx.get() == before_task_id, "task_id contextvar 未回滚到 begin 前的值"

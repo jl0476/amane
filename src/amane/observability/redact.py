@@ -172,12 +172,17 @@ def redact_dsn(dsn: str) -> str:
 def redact_hook_url(url: str) -> str:
     """通知端点 URL 脱敏: 保留 scheme+hostname(+port), 路径与查询串整体替换 (路径段即凭据).
 
-    userinfo 一并剔除: `user:pass@host` 的密码同样是凭据.
+    userinfo 一并剔除: `user:pass@host` 的密码同样是凭据. 脱敏是只读展示变换,
+    任何配置能接受的字符串都不得令其抛错 —— 畸形端口回退为不带端口.
     """
     parts = urlsplit(url)
     host = parts.hostname
     if host is None:
         return REDACTION_PLACEHOLDER
-    netloc = host if parts.port is None else f"{host}:{parts.port}"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None  # 畸形端口: 只保留 scheme+hostname
+    netloc = host if port is None else f"{host}:{port}"
     suffix = f"{parts.path}?{parts.query}" if parts.query else parts.path
     return f"{parts.scheme}://{netloc}{REDACTION_PLACEHOLDER}" if suffix else f"{parts.scheme}://{netloc}"

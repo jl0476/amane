@@ -1115,3 +1115,63 @@ class TestCooldownChannel:
             assert "open.feishu.cn" in out
         else:
             assert "SECRET-TOKEN-XYZ" in out
+
+    @pytest.mark.asyncio
+    async def test_fingerprint_rotation_logs_redact_notification_url(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        """P2-03 回归: 403 触发的 `impersonate rotated` / `host rejected every fingerprint` 也不得含 hook 路径.
+
+        这两个分支不占重试预算, `max_attempts=1` 挡不住, 故须单独覆盖.
+        """
+        secret = "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN-403"
+        session = _StubSession(_StubResponse(status=403))
+        client = _blocked_client(monkeypatch, session, max_retries=0)
+        tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
+        try:
+            with pytest.raises(RequestError):
+                await client.request("POST", secret, max_attempts=1)
+        finally:
+            reset_contextvars(**tokens)
+        out = capsys.readouterr().out
+        assert "SECRET-TOKEN-403" not in out, out
+        assert "open.feishu.cn" in out
+        # 两条分支都真的走过了, 否则该用例可能空跑
+        assert "impersonate rotated" in out or "host rejected every fingerprint" in out
+
+    @pytest.mark.asyncio
+    async def test_exhausted_fingerprints_log_redacts_notification_url(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ):
+        """P2-03 回归: 指纹试尽时 `host rejected every fingerprint` 同样不得含 hook 路径."""
+        secret = "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN-EXHAUSTED"
+        session = _StubSession(_StubResponse(status=403))
+        client = _blocked_client(monkeypatch, session, max_retries=0)
+        # 只留一个指纹: 首个 403 就把它记为拒绝项, rotate() 随即返回 None
+        client._fingerprints._options = (_IMPERSONATE_OPTIONS[0],)
+        client._fingerprints._default = _IMPERSONATE_OPTIONS[0]
+        tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
+        try:
+            with pytest.raises(RequestError):
+                await client.request("POST", secret, max_attempts=1)
+        finally:
+            reset_contextvars(**tokens)
+        out = capsys.readouterr().out
+        assert "SECRET-TOKEN-EXHAUSTED" not in out, out
+        assert "host rejected every fingerprint" in out
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            pytest.param("https://open.feishu.cn:99999/p/SECRET", "https://open.feishu.cn***", id="端口越界"),
+            pytest.param("http://host:8o80/p/SECRET", "http://host***", id="端口非数字"),
+            pytest.param("not a url", "***", id="非 URL"),
+        ],
+    )
+    def test_log_safe_url_tolerates_malformed_ports(self, url: str, expected: str):
+        """P2-04 回归: 脱敏不得抛错 —— 畸形端口 (配置层不校验) 回退为 scheme+hostname."""
+        tokens = bind_contextvars(site=NOTIFICATION_SITE_TAG)
+        try:
+            assert _log_safe_url(url) == expected
+        finally:
+            reset_contextvars(**tokens)

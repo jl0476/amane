@@ -159,13 +159,28 @@ class Recorder:
         rec._task_id_token = _task_id_ctx.set(task.id)
         rec._recorder_token = _recorder_ctx.set(rec)
         rec._install_log_handler()
-        rec._write_task_snapshot(task)
-        task_type = str(task.type)
-        hot_dump = hot_slice_for_task(hot.model_dump(mode="json"), task_type)
-        rec._write_json(root / "config.hot.json", redact_hot(hot_dump))
-        if needs_secrets_file(hot_dump):
-            rec._write_json(root / SECRETS_HOT_FILENAME, hot_dump)
+        try:
+            rec._write_task_snapshot(task)
+            task_type = str(task.type)
+            hot_dump = hot_slice_for_task(hot.model_dump(mode="json"), task_type)
+            rec._write_json(root / "config.hot.json", redact_hot(hot_dump))
+            if needs_secrets_file(hot_dump):
+                rec._write_json(root / SECRETS_HOT_FILENAME, hot_dump)
+        except Exception:
+            # 已装的 handler 与 contextvar 必须回收: 否则每次失败都在 amane logger 上
+            # 叠一个打开的 task.log, 且后续日志写进一个永不 finalize 的 Recorder.
+            rec._rollback_start()
+            raise
         return rec
+
+    def _rollback_start(self) -> None:
+        self._close_log_handler()
+        if self._recorder_token is not None:
+            _recorder_ctx.reset(self._recorder_token)
+            self._recorder_token = None
+        if self._task_id_token is not None:
+            _task_id_ctx.reset(self._task_id_token)
+            self._task_id_token = None
 
     def debug(self, event: str, **kwargs: Any) -> None:
         self._logger.debug(event, **kwargs)
