@@ -355,3 +355,14 @@ def test_recorder_begin_tolerates_unparsable_notification_url(tmp_path: Path):
     assert (root / "manifest.json").is_file()
     cfg = json.loads((root / "config.hot.json").read_text(encoding="utf-8"))
     assert "SECRET" not in json.dumps(cfg, ensure_ascii=False)
+
+
+def test_recorder_begin_tolerates_unparsable_proxy(tmp_path: Path):
+    """O-15 回归: 畸形 `network.proxy` 不得让任务丢记录 (含不走代理的任务)."""
+    hot = HotSettings()
+    hot.network.proxy = "http://u:p@host：8080"
+    task = Task(id=91, type=TaskType.ORGANIZE, status=TaskStatus.RUNNING, payload={"library_id": 1})
+    rec = Recorder.begin(tmp_path, task, hot)
+    task.status = TaskStatus.DONE
+    rec.finalize(task, success=True, error=None, debug_capture=False)
+    assert (task_dir_for(tmp_path, 91) / "manifest.json").is_file()

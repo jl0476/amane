@@ -515,7 +515,11 @@ class TestSiteBrowserMode:
 
 
 class TestSiteProxy:
-    """站点代理地址必须带协议 (curl 需要它区分 http 与 socks), 空白归一为未配置."""
+    """代理地址必须带协议 (curl 需要它区分 http 与 socks), 空白归一为未配置.
+
+    `SiteConfig.proxy` 与 `NetworkConfig.proxy` 共用同一套校验: 后者若放行畸形值,
+    `redact_hot` 的 proxy 分支会在 `Recorder.begin` 抛错, **所有**任务失去记录.
+    """
 
     @pytest.mark.parametrize(
         "value",
@@ -529,10 +533,12 @@ class TestSiteProxy:
     )
     def test_accepts_supported_schemes(self, value: str):
         assert SiteConfig(proxy=value).proxy == value
+        assert HotSettings.model_validate({"network": {"proxy": value}}).network.proxy == value
 
     @pytest.mark.parametrize("value", ["", "   "])
     def test_blank_becomes_unset(self, value: str):
         assert SiteConfig(proxy=value).proxy is None
+        assert HotSettings.model_validate({"network": {"proxy": value}}).network.proxy is None
 
     @pytest.mark.parametrize(
         "value",
@@ -547,6 +553,19 @@ class TestSiteProxy:
     def test_rejects_invalid(self, value: str):
         with pytest.raises(ValidationError, match="代理地址必须带协议"):
             SiteConfig(proxy=value)
+
+    @pytest.mark.parametrize(
+        ("value", "match"),
+        [
+            pytest.param("http://u:p@host：8080", "无法解析", id="全角冒号"),
+            pytest.param("http://u:p@host:99999", "无法解析", id="端口越界"),
+            pytest.param("127.0.0.1:1080", "必须带协议", id="无协议"),
+        ],
+    )
+    def test_network_config_rejects_malformed(self, value: str, match: str):
+        """O-15: 全局代理的保存期校验 —— 畸形值必须在配置加载阶段被拒."""
+        with pytest.raises(ValidationError, match=match):
+            HotSettings.model_validate({"network": {"proxy": value}})
 
     def test_defaults(self):
         cfg = SiteConfig()

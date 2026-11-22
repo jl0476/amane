@@ -148,9 +148,13 @@ def test_redact_hot_does_not_mutate_input():
         ("socks5://u:p@host:1", "socks5://host:1"),
         ("http://host", "http://host"),
         ("http://user@host:80/path", "http://host:80/path"),
+        pytest.param("http://u:p@host：8080", REDACTION_PLACEHOLDER, id="全角冒号"),
+        pytest.param("http://u:p@host:99999", REDACTION_PLACEHOLDER, id="端口越界"),
+        pytest.param("http://[::1/x", REDACTION_PLACEHOLDER, id="IPv6 未闭合"),
     ],
 )
 def test_redact_proxy(proxy: str, expected: str):
+    """O-15 回归: 脱敏不得抛错 —— 否则 Recorder.begin 失败, **所有**任务丢记录."""
     assert redact_proxy(proxy) == expected
 
 
