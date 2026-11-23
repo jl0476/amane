@@ -1245,6 +1245,85 @@
         "label": "幕后图并入剧照",
         "description": "整理与刮削物化期把幕后花絮图并入 extrafanart 候选"
       }
+    },
+    "notifications": {
+      "enabled": {
+        "label": "启用出站通知"
+      },
+      "endpoints": {
+        "label": "通知端点",
+        "description": "刮削任务到达终态时向各端点发送 HTTP 请求; 单个端点失败不影响其余端点",
+        "$": {
+          "name": {
+            "label": "名称",
+            "description": "仅用于日志定位, 不随请求发送"
+          },
+          "method": {
+            "label": "请求方法",
+            "options": {
+              "POST": "POST",
+              "GET": "GET",
+              "PUT": "PUT",
+              "PATCH": "PATCH"
+            }
+          },
+          "url": {
+            "label": "地址",
+            "description": "支持模板变量; 自定义机器人 URL 的路径段即凭据, 不会写入日志"
+          },
+          "events": {
+            "label": "触发事件",
+            "options": {
+              "finished": "完成",
+              "failed": "失败"
+            },
+            "$": {
+              "options": {
+                "finished": "完成",
+                "failed": "失败"
+              }
+            }
+          },
+          "categories": {
+            "label": "内容类型",
+            "description": "留空表示全部类型",
+            "options": {
+              "censored": "有码",
+              "uncensored": "无码",
+              "chinese": "国产",
+              "western": "欧美",
+              "fc2": "FC2",
+              "amateur": "素人",
+              "hentai": "动漫"
+            },
+            "$": {
+              "options": {
+                "censored": "有码",
+                "uncensored": "无码",
+                "chinese": "国产",
+                "western": "欧美",
+                "fc2": "FC2",
+                "amateur": "素人",
+                "hentai": "动漫"
+              }
+            }
+          },
+          "headers": {
+            "label": "请求头",
+            "description": "附加到请求的自定义头"
+          },
+          "body_template": {
+            "label": "消息体模板",
+            "description": "Jinja2 模板; 渲染结果按原文发送, 内容类型为 application/json"
+          },
+          "timeout": {
+            "label": "超时秒数"
+          },
+          "use_proxy": {
+            "label": "走代理"
+          }
+        }
+      }
     }
   }
 }

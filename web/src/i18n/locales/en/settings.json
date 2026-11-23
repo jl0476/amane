@@ -1245,6 +1245,85 @@
         "label": "Behind scenes into extrafanart",
         "description": "Merge behind-the-scenes images into extrafanart candidates during organize and scraping materialization"
       }
+    },
+    "notifications": {
+      "enabled": {
+        "label": "Enable outbound notifications"
+      },
+      "endpoints": {
+        "label": "Notification endpoints",
+        "description": "HTTP requests sent when a scrape task reaches a terminal state; one failing endpoint does not affect the others",
+        "$": {
+          "name": {
+            "label": "Name",
+            "description": "For locating logs only; never sent with the request"
+          },
+          "method": {
+            "label": "Method",
+            "options": {
+              "POST": "POST",
+              "GET": "GET",
+              "PUT": "PUT",
+              "PATCH": "PATCH"
+            }
+          },
+          "url": {
+            "label": "URL",
+            "description": "Supports template variables; the path segment of a bot URL is a credential and never written to logs"
+          },
+          "events": {
+            "label": "Events",
+            "options": {
+              "finished": "Finished",
+              "failed": "Failed"
+            },
+            "$": {
+              "options": {
+                "finished": "Finished",
+                "failed": "Failed"
+              }
+            }
+          },
+          "categories": {
+            "label": "Content types",
+            "description": "Empty means all types",
+            "options": {
+              "censored": "Censored",
+              "uncensored": "Uncensored",
+              "chinese": "Chinese",
+              "western": "Western",
+              "fc2": "FC2",
+              "amateur": "Amateur",
+              "hentai": "Hentai"
+            },
+            "$": {
+              "options": {
+                "censored": "Censored",
+                "uncensored": "Uncensored",
+                "chinese": "Chinese",
+                "western": "Western",
+                "fc2": "FC2",
+                "amateur": "Amateur",
+                "hentai": "Hentai"
+              }
+            }
+          },
+          "headers": {
+            "label": "Headers",
+            "description": "Extra headers sent with the request"
+          },
+          "body_template": {
+            "label": "Body template",
+            "description": "Jinja2 template; the rendered text is sent as-is with content type application/json"
+          },
+          "timeout": {
+            "label": "Timeout (seconds)"
+          },
+          "use_proxy": {
+            "label": "Use proxy"
+          }
+        }
+      }
     }
   }
 }
