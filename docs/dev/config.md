@@ -54,6 +54,8 @@ Worker 替换不取消运行中任务: `_rebuild()` 构建新 worker 后旧 work
 
 **浏览器池**: 只在 `network.browser` / `network.proxy` 变化时重建 (见 `src/amane/app/runtime.py::AppRuntime._rebuild`), 其余热重载复用同一实例以保留已解决的挑战会话; 被替换的旧池由 `_release_browser()` 在引用它的退役 worker 排空后关闭.
 
+**代理地址的判定以消费端为准**: 播放侧在**启动时**构造 httpx 客户端, 任何它不接受的地址都会让服务起不来. 因此 `network.proxy` 的加载期判定 (降级为未配置, 不拒绝整份配置) 走两道 —— 端口越界由 `urlsplit` 判, 其余由 httpx 自己的规则判 (`net/egress.py::proxy_accepted_by_httpx`); 站点代理只作用于抓取, 故协议集比全局代理多两个 (socks4 / socks4a), 两者的报错文案各自按**本校验器实际接受的集合**列出协议. 判定不可只靠 `urlsplit`: 它会剥掉 host 里的控制字符, 而 httpx 拿原串构造 —— 差异在启动期才暴露.
+
 ## TOML 持久化
 
 写 TOML 必须用临时文件 + `os.replace` 原子化 — 直接覆盖时写入中途进程中止会留下空文件. `tomli_w` 不接受 `None` / `set`, 持久化前须按 JSON 模式导出并剔除 `None` 与默认值.
