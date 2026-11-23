@@ -101,8 +101,10 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
     try:
         await runtime.apply_rebuild()
     except Exception:
-        # 重建失败: 回滚内存配置 (persist=False —— 磁盘上本来就还是旧值, 不能再写一次).
-        config.update(previous_hot, persist=False)
+        # 重建失败: 回滚内存配置. 必须用 replace 而非 update —— 后者是合并语义,
+        # 快照里"等于默认值"的字段 (exclude_unset 不含) 不会覆盖回改动后的坏值.
+        # persist=False: 磁盘上本来就还是旧值, 不能再写一次.
+        config.replace(previous_hot, persist=False)
         logger.exception("runtime rebuild failed after config update", sections=changed_sections)
         raise HTTPException(status_code=500, detail="配置生效失败, 已回滚到改动前的配置.") from None
     config.persist_current()

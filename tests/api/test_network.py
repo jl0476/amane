@@ -224,6 +224,29 @@ async def test_backend_endpoint_probe_does_not_echo_peer_payload(
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_backend_endpoint_probe_does_not_echo_peer_version(
+    client: HttpxClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R0008-02: `version` 取自对端 (CDP 的 Browser 字段), 同样不得回显."""
+
+    async def fake_probe(url: str) -> BackendProbe:
+        return BackendProbe(
+            backend=BrowserBackendName.CDP,
+            available=True,
+            detail="http://127.0.0.1:9222/json/version",
+            version="PEER-CONTROLLED-VERSION-TEXT",
+        )
+
+    monkeypatch.setattr("amane.api.routes.network.probe_cdp", fake_probe)
+
+    resp = await client.post("network/backend/probe", json={"backend": "cdp", "url": "http://127.0.0.1:9222"})
+
+    assert resp.status_code == 200
+    assert "PEER-CONTROLLED-VERSION-TEXT" not in resp.text
+    assert resp.json()["version"] is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
 @pytest.mark.parametrize("backend", ["patchright", "camoufox", "bsk", "off"])
 async def test_backend_endpoint_probe_rejects_non_address_backends(
     client: HttpxClient, app: FastAPI, backend: str

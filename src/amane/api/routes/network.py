@@ -23,6 +23,23 @@ from ..models import (
 router = APIRouter(prefix="/network", tags=["network"])
 logger = structlog.get_logger(__name__)
 
+_PEER_TEXT_LIMIT = 200
+"""对端文本进日志的长度上限."""
+
+
+def _sanitize_peer_text(value: str | None) -> str | None:
+    """对端可控文本进日志前清洗: 去控制字符 + 限长.
+
+    对端能注入任意文本 (含换行、控制字符); 日志面比 API 响应面更持久 (备份、上传、聚合),
+    注入内容会污染日志结构.
+    """
+    if value is None:
+        return None
+    cleaned = "".join(ch if ch.isprintable() else " " for ch in value).strip()
+    if len(cleaned) > _PEER_TEXT_LIMIT:
+        return cleaned[:_PEER_TEXT_LIMIT] + "…"
+    return cleaned
+
 
 def _item(check: SourceCheck) -> ConnectivityItemResponse:
     outcome = check.outcome
@@ -95,12 +112,18 @@ async def probe_backend_endpoint(req: BackendEndpointProbeRequest) -> BackendEnd
         )
     # 对端应答原文只进服务端日志, 不回显到响应体: 本端点可被编程调用, 回显等于
     # 提供一条批量读取"任意地址回了什么"的通道 (含对端注入的任意文本).
-    logger.info("backend endpoint probed", backend=str(probe.backend), available=probe.available, detail=probe.detail)
+    logger.info(
+        "backend endpoint probed",
+        backend=str(probe.backend),
+        available=probe.available,
+        detail=_sanitize_peer_text(probe.detail),
+    )
+    # `version` 同样取自对端 (CDP 的 Browser 字段), 属对端可控文本 —— 不回显.
     return BackendEndpointProbeResponse(
         backend=probe.backend,
         available=probe.available,
         detail=None if probe.available else "不可用, 详见服务日志",
-        version=probe.version,
+        version=None,
     )
 
 

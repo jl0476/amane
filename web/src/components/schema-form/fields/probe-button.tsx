@@ -3,7 +3,7 @@ import { IconPlayerPlay } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { probeBackendEndpoint } from "@/client";
-import type { BrowserBackendName } from "../schema/types";
+import type { BrowserBackendName } from "@/client/types.gen";
 
 interface ProbeButtonProps {
   /** 后端枚举名 (solver / cdp), 与后端 schema 的 `x-probe-backend` 一致. */

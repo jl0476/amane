@@ -284,8 +284,18 @@ class ColdSettings(BaseSettings):
         return self.data_dir / "amane.db"
 
 
-_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks5", "socks5h"})
-"""curl 接受的代理协议; 地址必须带协议, 否则无法区分 http 与 socks."""
+_CURL_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks5", "socks5h"})
+"""curl (抓取栈) 接受的代理协议; 地址必须带协议, 否则无法区分 http 与 socks."""
+
+_PROXY_SCHEMES = frozenset({"http", "https", "socks5", "socks5h"})
+"""全局代理可用的协议 = **两个出站栈的交集**.
+
+抓取走 curl_cffi (支持 socks4/socks4a), 播放走 httpx (不支持) —— 而播放客户端在**启动时**
+构造, 所以只被其中一个栈接受的 scheme 会让服务起不来 (httpx 抛 ``Unknown scheme for proxy
+URL``). 声明一个用不了的协议没有意义, 故全局代理只保留两边都支持的.
+
+站点代理只作用于抓取, 不受此限 —— 见 ``SiteConfig.proxy``.
+"""
 
 
 _PROXY_HINT = f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(_PROXY_SCHEMES))}"
@@ -304,7 +314,7 @@ def _validate_proxy_url(value: str | None) -> str | None:
         _ = parsed.port  # 非法端口在此抛错
     except ValueError as exc:
         raise ValueError(f"{_PROXY_HINT} (当前值无法解析: {exc})") from None
-    if parsed.scheme not in _PROXY_SCHEMES or not hostname:
+    if parsed.scheme not in _CURL_PROXY_SCHEMES or not hostname:
         raise ValueError(_PROXY_HINT)
     return value
 
@@ -776,7 +786,9 @@ class NetworkConfig(BaseModel):
         try:
             parsed = urlsplit(text)
             _ = parsed.port  # 非法端口在此抛错
-            ok = bool(parsed.scheme) and bool(parsed.hostname)
+            # scheme 必须是出站栈真正支持的: 只被 curl_cffi 支持的 (socks4/socks4a)
+            # 会让播放侧的 httpx 在**启动时**抛 "Unknown scheme for proxy URL".
+            ok = parsed.scheme in _PROXY_SCHEMES and bool(parsed.hostname)
         except ValueError:
             ok = False
         if not ok:
@@ -1339,6 +1351,17 @@ class ConfigManager:
         hot = HotSettings(**toml_data)
 
         return cls(cold=cold, hot=hot)
+
+    def replace(self, hot: HotSettings, *, persist: bool = True) -> None:
+        """整体替换当前配置 (回滚用).
+
+        与 :meth:`update` 的差别: update 是**合并**补丁, replace 是**替换**全部字段.
+        回滚必须用 replace —— 合并语义下, 改动前的快照里那些"等于默认值"的字段
+        (``exclude_unset`` 不含它们) 不会覆盖回改动后的坏值, 界面说"已回滚"而内存没回滚.
+        """
+        if persist:
+            self._persist(hot)
+        self._hot = hot
 
     def update(self, patch: HotSettings | dict, *, persist: bool = True) -> None:
         """校验通过后持久化并交换引用. 校验失败不改动当前配置.

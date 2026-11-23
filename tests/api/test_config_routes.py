@@ -199,6 +199,28 @@ class TestConfigRebuild:
         assert after == before
 
     @pytest.mark.asyncio(loop_scope="function")
+    async def test_rebuild_failure_rolls_back_bad_value(self, client: AsyncClient, app, monkeypatch):
+        """R0008-03: 回滚必须覆盖**改动前等于默认值**的字段 (如 network.proxy).
+
+        改动前的快照用 `exclude_unset` 不含默认 None 的字段, 合并语义下改坏的代理值
+        不会被覆盖回 —— 界面说"已回滚"而内存里还是坏值, 之后每次保存都 500.
+        """
+        config = app.state.runtime.config
+        previous = config.hot.model_copy(deep=True)
+        assert previous.network.proxy is None
+
+        async def boom() -> None:
+            raise RuntimeError("rebuild exploded")
+
+        monkeypatch.setattr(app.state.runtime, "apply_rebuild", boom)
+
+        resp = await client.patch("config", json={"network": {"proxy": "http://192.168.50.68:6789"}})
+
+        assert resp.status_code == 500
+        # 关键: 代理必须真的回到 None, 而不是保留改动后的坏值
+        assert config.hot.network.proxy is None
+
+    @pytest.mark.asyncio(loop_scope="function")
     async def test_successful_update_persists_config(self, client: AsyncClient, app):
         """对照组: 重建成功后配置确实落盘 (否则上一条的"没落盘"是假阳性)."""
         config = app.state.runtime.config

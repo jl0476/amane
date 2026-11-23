@@ -528,12 +528,28 @@ class TestSiteProxy:
             "https://proxy.example:8443",
             "socks5://127.0.0.1:1080",
             "socks5h://user:pass@proxy.example:1080",
-            "socks4://127.0.0.1:1080",
         ],
     )
     def test_accepts_supported_schemes(self, value: str):
         assert SiteConfig(proxy=value).proxy == value
-        assert HotSettings.model_validate({"network": {"proxy": value}}).network.proxy == value
+
+    @pytest.mark.parametrize("value", ["socks4://127.0.0.1:1080", "socks4a://127.0.0.1:1080"])
+    def test_site_proxy_accepts_schemes_only_curl_supports(self, value: str):
+        """站点代理只作用于抓取 (curl_cffi), 故可接受 socks4/socks4a.
+
+        与全局代理不同: 后者还要用于播放 (httpx), 只被一个栈接受的协议会让服务起不来.
+        """
+        assert SiteConfig(proxy=value).proxy == value
+
+    @pytest.mark.parametrize("value", ["socks4://127.0.0.1:1080", "socks4a://127.0.0.1:1080"])
+    def test_global_proxy_drops_schemes_only_curl_supports(self, value: str):
+        """全局代理还要用于播放 (httpx 不支持 socks4/socks4a), 故降级为未配置.
+
+        只被一个栈接受的协议会让播放客户端在**启动时**抛 "Unknown scheme for proxy URL",
+        服务直接起不来 —— 声明一个用不了的协议没有意义.
+        """
+        settings = HotSettings.model_validate({"network": {"proxy": value}})
+        assert settings.network.proxy is None
 
     @pytest.mark.parametrize("value", ["", "   "])
     def test_blank_becomes_unset(self, value: str):
@@ -1223,3 +1239,54 @@ class TestMalformedProxySurvivability:
         mgr = ConfigManager.with_cold(cold)
 
         assert mgr.hot.network.proxy == "http://192.168.50.68:6789"
+
+
+class TestProxyStartupSurvivability:
+    """畸形全局代理不得让**服务启动**失败.
+
+    上一轮的用例只验证了 `HotSettings.model_validate` 通过, 站不到启动这一层 ——
+    而真正炸的是启动时构造的播放客户端 (httpx 只认 http/https/socks5/socks5h).
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "socks4://127.0.0.1:1080",  # 只被 curl_cffi 支持, httpx 不认
+            "socks4a://127.0.0.1:1080",
+            "ftp://127.0.0.1:1080",
+            "ws://127.0.0.1:1080",
+            "192.168.50.68:6789",  # 无协议
+            "http://u:p@host：8080",  # 全角冒号
+            "http://u:p@host:99999",  # 端口越界
+        ],
+    )
+    def test_service_starts_with_malformed_proxy(self, tmp_path: Path, proxy: str):
+        """含畸形代理的 config.toml 必须能完整启动服务."""
+        import asyncio
+
+        from amane.app.bootstrap import start_app
+
+        (tmp_path / "config.toml").write_text(f'[network]\nproxy = "{proxy}"\n', encoding="utf-8")
+
+        async def _boot() -> None:
+            with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+                session = await start_app()
+                await session.aclose()
+
+        asyncio.run(_boot())
+
+    @pytest.mark.parametrize("proxy", ["http://127.0.0.1:7890", "socks5://127.0.0.1:1080"])
+    def test_valid_proxy_survives_startup(self, tmp_path: Path, proxy: str):
+        """合法代理不受影响 —— 降级不能误伤."""
+        import asyncio
+
+        from amane.app.bootstrap import start_app
+
+        (tmp_path / "config.toml").write_text(f'[network]\nproxy = "{proxy}"\n', encoding="utf-8")
+
+        async def _boot() -> None:
+            with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+                session = await start_app()
+                await session.aclose()
+
+        asyncio.run(_boot())

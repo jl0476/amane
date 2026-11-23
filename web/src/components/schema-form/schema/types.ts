@@ -3,13 +3,13 @@
  * Uses discriminated unions with per-type extensions.
  */
 
+// 浏览器后端名复用 API 生成类型 (单一真相源: 后端枚举增删时这里自动跟随).
+import type { BrowserBackendName } from "@/client/types.gen";
+
 // ==================== Extension interfaces ====================
 
 /** Widget types supported by the schema form system */
 export type AmaneWidget = "PathPicker" | "LibraryPicker" | string;
-
-/** 浏览器后端名 (与 API 的 BrowserBackendName 同一取值集). */
-export type BrowserBackendName = "off" | "patchright" | "camoufox" | "bsk" | "solver" | "cdp";
 
 export interface AmaneBaseExtensions {
   "x-widget"?: AmaneWidget;
