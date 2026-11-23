@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import pytest
@@ -244,6 +245,47 @@ async def test_backend_endpoint_probe_does_not_echo_peer_version(
     assert resp.status_code == 200
     assert "PEER-CONTROLLED-VERSION-TEXT" not in resp.text
     assert resp.json()["version"] is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("detail", "expected_in_log", "unexpected_in_log"),
+    [
+        ("A" * 500, "A" * 200 + "…", "A" * 300),  # 超长 → 截断
+        ("line1\nline2", "line1 line2", "\n"),  # 控制字符 → 空格
+    ],
+)
+async def test_backend_endpoint_probe_sanitizes_peer_text_in_log(
+    client: HttpxClient,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    detail: str,
+    expected_in_log: str,
+    unexpected_in_log: str,
+) -> None:
+    """R0008-06: 日志里的对端原文要限长 + 去控制字符.
+
+    日志面比 API 响应面更持久 (备份、上传、聚合), 对端能注入任意文本 —— 原样落盘会污染日志结构.
+    """
+
+    async def fake_probe(url: str) -> BackendProbe:
+        return BackendProbe(
+            backend=BrowserBackendName.SOLVER,
+            available=False,
+            detail=detail,
+        )
+
+    monkeypatch.setattr("amane.api.routes.network.probe_solver", fake_probe)
+
+    with caplog.at_level(logging.INFO, logger="amane.api.routes.network"):
+        resp = await client.post("network/backend/probe", json={"backend": "solver", "url": "http://10.0.0.9:1234"})
+
+    assert resp.status_code == 200
+    logged = next(r for r in caplog.records if "backend endpoint probed" in r.getMessage())
+    message = logged.getMessage()
+    assert expected_in_log in message
+    assert unexpected_in_log not in message
 
 
 @pytest.mark.asyncio(loop_scope="function")
