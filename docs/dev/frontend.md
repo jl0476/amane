@@ -97,6 +97,16 @@ OpenAPI 字符串联合若需运行时迭代, 集中放置于 `lib/exhaustive-ma
 
 相位水印是 CSS overlay (`FilePhaseOverlay`), 读列表聚合的 `file_phase`, 不修改 Resource 像素; 表格与文件列表仍用 `FilePhaseBadges`. `FanartLightbox` 必须 Portal 到 `document.body`. 外链图片的并发限流见 `components/media/proxy-image.tsx` 与 `lib/image-loader.ts` 的注释; 代理会下载上游原图并写入 `Resource`, 因此「对比来源」面板 (`components/metadata/merge-dialog.tsx`) 的图先渲染为与缩略图同形的占位块, 点击后才加载; 面板头的「加载全部图片」一次放开整个对话框 — 展开面板不得触发回源.
 
+## 安全模式
+
+界面侧的隐私遮挡, 纯前端, 只作用于本机浏览器: 状态存于 `stores/safe-mode.ts` 的 localStorage, 不写服务端配置, 与其它端不同步. 顶栏开关 (`components/common/safe-mode-toggle.tsx`) 切换.
+
+图片统一模糊由根元素的 `data-amane-safe-mode` 标记驱动 (`global.css`), 不逐个组件加类 —— 图片散落在海报、演员头像、剧照大图、评论正文与模型输出的 Markdown 里, 逐处加类必然漏; 标记必须挂在 `<html>` 上, 剧照灯箱是 Portal 到 `document.body` 的.
+
+视频播放的禁用必须**不发请求**: 播放流探测会真的取回内容, 因此安全模式下 `playback-panel.tsx` 连探测都不发起 (面板给说明), 详情页的预告片按钮不渲染.
+
+状态**同步**读写 localStorage, 不走 zustand 的 persist 中间件: 那条路径的水合是异步的, 页面打开的一瞬会先渲染出清晰图片再被模糊 —— 安全模式要挡的正是"被人扫一眼".
+
 ## `lib/` 分层
 
 根目录只放跨域工具 (`confirm` / `exhaustive*` / `api-token` / `connection` / `shell` / `utils` 等); 只服务一个产品域的模块纳入 `lib/<domain>/` (`actors` / `feeds` / `agent` / `task` / `media`), 不允许再往根上堆叠带域前缀的文件. 不设根 barrel, 调用方直引文件.
