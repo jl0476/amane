@@ -56,7 +56,7 @@ Worker 替换不取消运行中任务: `_rebuild()` 构建新 worker 后旧 work
 
 **代理地址的判定以消费端为准**: 代理有**两个消费端** —— 抓取的 libcurl 与播放的 httpx2, 两者接受的地址集不同且互不包含. 判定一律**问消费端自己** (`net/egress.py::proxy_accepted_by_httpx` / `proxy_accepted_by_curl`), 不手写字符清单 (那种清单必然漏, 也随库版本漂移).
 
-`network.proxy` (全局) 的加载期判定降级为未配置, 不拒绝整份配置 —— 配置文件里的一个手误不该让服务起不来; 播放侧在**启动时**构造客户端, 任何它不接受的地址都会让服务起不来. 判定走三道, 缺一不可: 端口越界由 `urlsplit` 判 (httpx 构造期不查端口范围); 协议与主机字符由 httpx 判 (`urlsplit` 会剥掉 host 里的控制字符, 而 httpx 拿原串构造 —— 差异在启动期才暴露); 显式的协议集判定 (交集: http / https / socks5 / socks5h —— 不寄望于 httpx2 当前恰好只认这几个, 那是它的实现细节).
+`network.proxy` (全局) 的加载期判定降级为未配置, 不拒绝整份配置 —— 配置文件里的一个手误不该让服务起不来; 播放侧在**启动时**构造客户端, 任何它不接受的地址都会让服务起不来. 判定走四道, 缺一不可: 端口越界由 `urlsplit` 判 (httpx 构造期不查端口范围); 协议与主机字符由 httpx 判 (`urlsplit` 会剥掉 host 里的控制字符, 而 httpx 拿原串构造 —— 差异在启动期才暴露); 显式的协议集判定 (交集: http / https / socks5 / socks5h —— 不寄望于 httpx2 当前恰好只认这几个, 那是它的实现细节); 主机名形态判定 (与站点代理同一道, 见下).
 
 站点代理只作用于抓取, 故协议集比全局代理多两个 (socks4 / socks4a), 但**同样要过 libcurl 那一道** —— libcurl 的语法要求比 httpx2 严 (host 含空格或特殊字符、password 含 `@` 等, httpx2 一律接受, libcurl 直接拒收). 两者的报错文案各自按**本校验器实际接受的集合**列出协议.
 
@@ -64,11 +64,15 @@ libcurl 判定只把**语法错**算作不可用: DNS 解析失败与连不上�
 
 **代理串本身**就是凭据 (userinfo 里常是口令), 凡打印它的地方一律脱敏 —— 实现只有一份, 在 `net/redact.py` (`redact_proxy` / `redact_proxy_in_message`), `observability/redact.py::redact_proxy` 由此转出. 触发面不止 libcurl 的报错: 浏览器池也会打印全局代理 (`net/browser.py` 的 "backend ignores global proxy" 警告), 而那个代理**完全合法**、不需要用户犯错. 新增打印代理串的地方一律走 `net/redact.py`, 不要就地写一份.
 
+`redact_proxy_in_message` 对错误原文做两件事: 配置里的代理串按**原串**精确替换成脱敏形态 (保留 host/port 供排障), 消息里剩余的 `scheme://userinfo@` 形态**无条件**剥掉. 后者不依赖"回显与原串逐字相同"这个外部假设 —— libcurl 可能回显**解码后**的代理串 (口令里的 `%40` 已解成 `@`), 只做原串替换会漏.
+
 站点代理还要过一道**主机名形态**判定 (`net/egress.py::proxy_host_accepted`): libcurl 对主机名里的若干字符是**静默剥离**而不是报错 —— ``ho\x00st`` 实际连 ``ho``, ``local\u200bhost`` 实际连 ``localhost`` (零宽空格 / 零宽连接符 / BOM / 软连字符这类格式字符是复制粘贴时极容易带进来的). 后果不是"抓取失败", 而是**流量走错出口** —— 比失败更坏. 判定问 httpx2 的 **URL 解析** (`httpx2.URL`): 它对控制字符与非法 IDNA 主机名一律拒绝, 而这些字符恰是 libcurl 会静默改写的那一类.
 
 **不能用 `proxy_accepted_by_httpx` 整体照搬**: 它的协议白名单不认 socks4 / socks4a, 而站点代理**支持** socks4 —— 整体照搬会把合法的站点代理拒掉. `httpx2.URL` 只校验 URL 本身、不管协议, 正是这里要的.
 
 `urlsplit` 不可用于这类判定: 它会剥掉这些字符, 正是问题所在.
+
+**两个消费端对百分号编码形态的解读不同**: httpx2 保留主机名里已有的 `%xx` 转义, libcurl 则**先解码**再规范化 —— 于是 `local%E2%80%8Bhost` 在 httpx2 眼里是"一个含转义的主机名", 在 libcurl 眼里是"含零宽空格的主机名" (会被静默剥离, 实际连 `localhost`). 主机名形态判定因此额外问一道**解码后不变**: 解码会改变主机名的每一处都是**改写**, 用户填的就不是那个名字. IPv6 字面量的 zone id 另算 —— zone 选的是网卡而非主机, libcurl 连主机时把它整个丢掉, 主机身份不受影响, 故 zone 不参与该判定 (zone 本身是否合法由 libcurl 那一道判).
 
 **两处的反馈方式不同**: 站点代理保存时**拒绝并提示** (422); 全局代理**静默丢弃存成空值** (不落盘、无提示) —— 它写在配置文件里, 拒绝它等于让服务启动失败. 用户文档与前端字段描述都要写明这个差别 (见 `docs/user/network.md`).
 

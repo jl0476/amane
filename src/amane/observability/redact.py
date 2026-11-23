@@ -26,10 +26,12 @@ def hot_slice_for_task(hot_dump: dict[str, Any], task_type: str) -> dict[str, An
 def _proxy_has_userinfo(proxy: str) -> bool:
     """代理串里是否带 userinfo (``user:pass@host``) —— 那部分是凭据.
 
-    只看 ``@`` 出现在 authority 段里: 路径与查询串中的 ``@`` (如 ``http://h/p@q``) 不是凭据.
+    只看 ``@`` 出现在 authority 段里: 路径、查询串与片段中的 ``@`` (如 ``http://h/p@q``、
+    ``http://h?q=a@b``) 不是凭据.
     """
     after_scheme = proxy.split("://", 1)[-1]
-    return "@" in after_scheme.split("/", 1)[0]
+    authority = after_scheme.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    return "@" in authority
 
 
 def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:

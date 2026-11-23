@@ -232,3 +232,36 @@ class TestSiteProxyRedaction:
         redact_hot(original)
 
         assert original["scraping"]["site_config"]["dmm"]["proxy"] == self._SECRET
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://host:1080/p@q",
+            "http://host:1080?q=a@b",
+            "http://host:1080#a@b",
+            "http://host:1080/p?q=a@b",
+        ],
+    )
+    def test_at_sign_outside_authority_is_not_a_credential(self, proxy: str):
+        """路径 / 查询串 / 片段里的 ``@`` 不是凭据 —— 不该触发旁路密文.
+
+        钉住这条语义: 只在 authority 段里找 ``@``, 而不是整串找. 误判成凭据会**多写一份**
+        明文配置 (方向保守, 但属存储冗余).
+        """
+        original = {"scraping": {"site_config": {"dmm": {"proxy": proxy}}}}
+
+        assert needs_secrets_file(original) is False
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://user@host:1080",
+            "http://user:pass@host:1080",
+            "socks5://user:pass@host:1080",
+        ],
+    )
+    def test_at_sign_in_authority_is_a_credential(self, proxy: str):
+        """authority 段里的 ``@`` 是 userinfo —— 触发旁路密文."""
+        original = {"scraping": {"site_config": {"dmm": {"proxy": proxy}}}}
+
+        assert needs_secrets_file(original) is True

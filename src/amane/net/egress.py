@@ -7,6 +7,11 @@
 **代理地址**另有一组判定 (``proxy_accepted_by_httpx`` / ``proxy_accepted_by_curl``): 代理有
 **两个消费端** —— 抓取的 libcurl 与播放的 httpx2, 两者接受的地址集不同且互不包含. 判定一律
 **问消费端自己**, 不手写字符清单 (那种清单必然漏, 也随库版本漂移).
+
+两个消费端对**同一个**主机名的解读也可能不同: httpx2 保留已有的 ``%xx`` 转义, libcurl 则
+**先解码**再规范化 —— 于是 ``local%E2%80%8Bhost`` 在 httpx2 眼里是"含转义的主机名", 在
+libcurl 眼里是"含零宽空格的主机名" (会被静默剥离). 判定因此还要问一道**解码稳定性**:
+主机名解码后必须仍是它自己.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import asyncio
 import socket
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
 
 import httpx2 as httpx
 from curl_cffi import Curl, CurlError
@@ -104,6 +109,9 @@ def proxy_accepted_by_httpx(proxy: str) -> bool:
     注意它**还管协议**: httpx2 的 ``Proxy`` 只认 http/https/socks5/socks5h, 不认 socks4 /
     socks4a. 因此只用它判**全局代理** (那边两个栈都用), 站点代理要判字符时用
     ``proxy_host_accepted`` —— 后者不管协议.
+
+    它**不**覆盖主机名的解码稳定性: ``Proxy`` 与 ``URL`` 共用同一套 ``encode_host``, 都会
+    保留已有的 ``%xx`` 转义. 全局代理因此还要过 ``proxy_host_accepted`` 那一道.
     """
     try:
         httpx.Proxy(proxy)
@@ -128,12 +136,34 @@ def proxy_host_accepted(proxy: str) -> bool:
     本身, 不管协议, 正是这里要的.
 
     ``urlsplit`` 不可用: 它会剥掉这些字符, 正是问题所在.
+
+    **百分号编码形态同样要拒** (否则同一个洞换个入口又开着): httpx2 判的是**字面** ——
+    它的 ``encode_host`` 保留已存在的 ``%xx`` 转义, 于是 ``local%E2%80%8Bhost`` 在它眼里
+    是"一个含转义的主机名", 而 libcurl 会**先解码**再规范化, 解出零宽空格后照样静默剥离.
+    因此这里额外问一道: 主机名**解码后必须仍是它自己**. 不问这一道, 原始形态与编码形态
+    就会**判得不一样** —— 同一个洞换个入口又开着.
+
+    判定只认"解码后不变": 解码会改变主机名的每一处 (``%2E`` → ``.``, ``%6C`` → ``l``,
+    ``%E2%80%8B`` → 零宽空格) 都是**改写** —— 哪怕改写后的名字碰巧与某个真实主机同名, 用户
+    填的也不是那个名字. 与其逐个追问"改写后指向谁", 不如要求"根本没被改写".
+
+    IPv6 字面量另算: 括号里的 ``%`` 是 **zone id** (链路本地的接口号), libcurl 连主机时
+    把它整个丢掉 —— zone 选的是**网卡**, 不是主机, 主机身份不受影响. 故 zone 不参与"解码后
+    不变"的判定, zone 本身是否合法交给 ``proxy_accepted_by_curl`` 那一道 (libcurl 对畸形
+    zone 报语法错).
     """
     try:
-        httpx.URL(proxy)
+        url = httpx.URL(proxy)
     except httpx.InvalidURL, ValueError:
         return False
-    return True
+    raw = url.raw_host
+    host = raw.decode("ascii", "replace") if isinstance(raw, bytes) else str(raw)
+    if "%" not in host:
+        return True
+    if ":" in host:
+        # IPv6 字面量: zone id 不影响主机身份.
+        return True
+    return unquote(host) == host
 
 
 def proxy_accepted_by_curl(proxy: str) -> bool:

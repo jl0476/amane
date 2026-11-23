@@ -351,3 +351,86 @@ class TestProxyHostAcceptance:
         socks4 = "socks4://127.0.0.1:1080"
         assert proxy_accepted_by_httpx(socks4) is False
         assert proxy_host_accepted(socks4) is True
+
+
+class TestProxyHostPercentEncoding:
+    """主机名里的**百分号编码**形态与原始形态必须同判.
+
+    httpx2 判的是**字面**: 它的 ``encode_host`` 保留已存在的 ``%xx`` 转义, 于是
+    ``local%E2%80%8Bhost`` 在它眼里是"一个含转义的主机名", 而 libcurl **先解码**再规范化 ——
+    解出零宽空格后照样静默剥离, 实际连的是 ``localhost``. 判定的对象必须是**解码后**的主机名.
+
+    漏掉这一道, 同一个洞换个入口又开着: 原始形态被拒, 编码形态放行.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://local%E2%80%8Bhost:1080",  # U+200B 零宽空格
+            "http://local%EF%BB%BFhost:1080",  # U+FEFF BOM
+            "http://local%C2%ADhost:1080",  # U+00AD 软连字符
+            "http://local%E2%81%A0host:1080",  # U+2060 word joiner
+            "http://local%E2%80%8Chost:1080",  # U+200C 零宽连接符
+            "http://local%E2%80%8Dhost:1080",  # U+200D 零宽连字符
+            "http://local%E1%A0%8Bhost:1080",  # U+180B 蒙古文 vowel separator
+            "http://local%EF%B8%80host:1080",  # U+FE00 变体选择符
+            "http://local%F0%9B%B2%A0host:1080",  # U+1BCA0 组合记号
+            "http://local%C2%A0host:1080",  # U+00A0 不换行空格
+            "http://local%C2%B7host:1080",  # U+00B7 IDNA2003 标签分隔符
+            "http://local%E2%80%A7host:1080",  # U+2027 表格分隔符
+            "http://local%2Ehost:1080",  # 编码的点 —— libcurl 解成 "local.host"
+            "http://%6Cocalhost:1080",  # 编码的 "l"
+            "http://%41.example:1080",  # 编码的 "A"
+            "http://127.0.0.1%2eattacker.example:1080",  # 编码的点: 指向别的主机
+        ],
+    )
+    def test_rejects_percent_encoded_host(self, proxy: str):
+        assert proxy_host_accepted(proxy) is False
+
+    @pytest.mark.parametrize(
+        "raw,encoded",
+        [
+            ("http://local\u200bhost:1080", "http://local%E2%80%8Bhost:1080"),
+            ("http://local\ufeffhost:1080", "http://local%EF%BB%BFhost:1080"),
+            ("http://local\u00adhost:1080", "http://local%C2%ADhost:1080"),
+            ("http://local\u2060host:1080", "http://local%E2%81%A0host:1080"),
+            ("http://local\u200chost:1080", "http://local%E2%80%8Chost:1080"),
+            ("http://local\u200dhost:1080", "http://local%E2%80%8Dhost:1080"),
+            ("http://local\u180bhost:1080", "http://local%E1%A0%8Bhost:1080"),
+            ("http://local\ufe00host:1080", "http://local%EF%B8%80host:1080"),
+            ("http://local\U0001bca0host:1080", "http://local%F0%9B%B2%A0host:1080"),
+            ("http://local\u00a0host:1080", "http://local%C2%A0host:1080"),
+            ("http://local\u00b7host:1080", "http://local%C2%B7host:1080"),
+            ("http://local\u2027host:1080", "http://local%E2%80%A7host:1080"),
+        ],
+    )
+    def test_raw_and_encoded_are_judged_alike(self, raw: str, encoded: str):
+        """同一字符的两种形态必须同判 —— 这是防回归的最小不变量.
+
+        少了它, "只查原始字符、放过百分号编码"的实现照样全绿 (洞换个入口又开着).
+        """
+        assert proxy_host_accepted(raw) is proxy_host_accepted(encoded) is False
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://127.0.0.1:1080",
+            "http://[::1]:1080",
+            "socks4://127.0.0.1:1080",
+            # zone id 里的 "%" 是链路接口号, libcurl 连主机时整个丢掉 —— zone 选的是网卡,
+            # 不是主机, 主机身份不受影响, 故不按百分号编码解码.
+            "http://[fe80::1%25eth0]:1080",
+            "http://[fe80::1%eth0]:1080",
+        ],
+    )
+    def test_accepts_hosts_with_percent(self, proxy: str):
+        assert proxy_host_accepted(proxy) is True
+
+    def test_malformed_zone_is_libcurls_call(self):
+        """畸形 zone 由 libcurl 那一道判 —— 本判定只管主机身份.
+
+        ``[::1%2eattacker]`` 的 zone 藏着别的字符, libcurl 报语法错; 但 zone 选的是网卡,
+        主机身份未变, 故不按"解码后不变"拒它.
+        """
+        assert proxy_host_accepted("http://[::1%2eattacker]:1080") is True
+        assert proxy_accepted_by_curl("http://[::1%2eattacker]:1080") is False

@@ -789,7 +789,7 @@ class NetworkConfig(BaseModel):
         代理格式错误若直接抛错, 服务**起不来** —— 配置文件里的一个手误不该让整个实例不可用.
         这里把无法解析的值降为"未配置"; 用户仍可从日志看到原因, 修好再填.
 
-        判定分三道, 缺一不可 (消费端有**两个**: 抓取的 libcurl 与播放的 httpx2):
+        判定分四道, 缺一不可 (消费端有**两个**: 抓取的 libcurl 与播放的 httpx2):
 
         - **端口越界**: ``urlsplit`` 抛错. httpx 构造期不查端口范围, 越界端口要到真正连接时才失败,
           留着它等于把一次手误推迟到出站时;
@@ -798,7 +798,9 @@ class NetworkConfig(BaseModel):
           —— 差异在**启动期**才暴露, 那时服务已经在启动流程里了;
         - **libcurl 接受**: 全局代理也被抓取栈消费, 而 libcurl 的语法要求比 httpx2 严
           (host 含空格 / 特殊字符、password 含 ``@`` 等), 那些地址会被 httpx2 放行却被 libcurl
-          拒收 —— 少了这一道, 会留下一批"保存成功但抓取必然失败"的代理.
+          拒收 —— 少了这一道, 会留下一批"保存成功但抓取必然失败"的代理;
+        - **主机名形态**: 两个消费端对百分号编码形态的解读不同 (httpx2 保留 ``%xx``, libcurl
+          先解码), 走错出口比抓取失败更坏, 故与站点代理走同一道.
         """
         if v is None:
             return None
@@ -817,6 +819,10 @@ class NetworkConfig(BaseModel):
         if parsed.scheme not in _PROXY_SCHEMES:
             return None
         if not proxy_accepted_by_httpx(text) or not proxy_accepted_by_curl(text):
+            return None
+        # httpx2 与 libcurl 对同一个主机名的解读可能不同 (百分号编码形态): 全局代理两个栈都走,
+        # 走错出口的后果与站点代理一样, 故同样要过主机名形态这一道.
+        if not proxy_host_accepted(text):
             return None
         return text
 

@@ -1523,3 +1523,61 @@ class TestSiteProxyControlCharacter:
         那正是交付方第一版的坑.
         """
         assert SiteConfig.model_validate({"proxy": proxy}).proxy == proxy
+
+
+class TestSiteProxyPercentEncoding:
+    """站点代理的**百分号编码**形态必须与原始形态同判.
+
+    httpx2 判的是字面 (保留 ``%xx`` 转义), libcurl 先解码再规范化 —— 于是
+    ``local%E2%80%8Bhost`` 保存成功却连到 ``localhost``. 后果是**流量走错出口**,
+    比"抓取失败"更坏.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://local%E2%80%8Bhost:1080",
+            "http://local%EF%BB%BFhost:1080",
+            "http://local%C2%ADhost:1080",
+            "http://local%E2%81%A0host:1080",
+            "http://local%E2%80%8Chost:1080",
+            "http://local%E2%80%8Dhost:1080",
+            "http://local%E1%A0%8Bhost:1080",
+            "http://local%F0%9B%B2%A0host:1080",
+            "http://local%C2%A0host:1080",
+            "http://local%C2%B7host:1080",
+            "http://local%E2%80%A7host:1080",
+            "http://local%2Ehost:1080",
+            "http://%6Cocalhost:1080",
+            "http://127.0.0.1%2eattacker.example:1080",
+        ],
+    )
+    def test_site_proxy_rejected(self, proxy: str):
+        with pytest.raises(ValidationError):
+            SiteConfig.model_validate({"proxy": proxy})
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://local%E2%80%8Bhost:1080",
+            "http://local%2Ehost:1080",
+            "http://127.0.0.1%2eattacker.example:1080",
+        ],
+    )
+    def test_global_proxy_dropped(self, proxy: str):
+        """全局代理两个栈都走, 走错出口的后果与站点代理一样 —— 故同样丢弃.
+
+        反馈形态不同: 全局代理静默存成"未配置" (不落盘、无提示).
+        """
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
+
+    def test_global_proxy_host_check_is_not_bypassed_by_consumer_checks(self, monkeypatch: pytest.MonkeyPatch):
+        """即便两个消费端的判定都被放行, 主机名形态这一道仍要拦.
+
+        防回退: 少了这一道, 百分号编码形态就会**原样落盘并生效**.
+        """
+        monkeypatch.setattr("amane.config.manager.proxy_accepted_by_httpx", lambda _proxy: True, raising=True)
+        monkeypatch.setattr("amane.config.manager.proxy_accepted_by_curl", lambda _proxy: True, raising=True)
+
+        for proxy in ("http://local%E2%80%8Bhost:1080", "http://local%2Ehost:1080"):
+            assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
