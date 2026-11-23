@@ -25,6 +25,11 @@ export interface AmaneBaseExtensions {
 export interface AmaneTextExtensions extends AmaneBaseExtensions {
   /** 多行文本框 (rows=8); 顶层字段与 dict 值共用同一控制符. */
   "x-long"?: boolean;
+  /**
+   * 该字段的地址可先试再存: 字段旁出现「测试」按钮, 按当前输入值调用
+   * `POST /api/network/backend/probe` 并就地显示结论. 值是后端枚举名 (solver / cdp).
+   */
+  "x-probe-backend"?: string;
 }
 
 /** 仅用于 x-widget: "PathPicker" 的 string 字段 */

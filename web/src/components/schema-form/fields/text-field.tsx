@@ -5,6 +5,7 @@ import { isNullable } from "../schema";
 import type { TextJSONSchema } from "../schema/types";
 import { useFieldDomId } from "./dict-entry-form";
 import { FieldChrome } from "./field-chrome";
+import { ProbeButton } from "./probe-button";
 import { fieldError } from "./field-error";
 
 /**
@@ -29,6 +30,8 @@ export function TextField({
   const id = useFieldDomId(name);
   const nullable = isNullable(schema);
   const multiline = schema["x-long"] === true;
+  // `x-probe-backend` 声明该字段的地址可先试再存 (见 net.backends 的 probe_cdp / probe_solver).
+  const probeBackend = schema["x-probe-backend"];
 
   return (
     <form.Field name={name}>
@@ -72,6 +75,9 @@ export function TextField({
               >
                 Clear
               </Button>
+            )}
+            {probeBackend && (
+              <ProbeButton backend={probeBackend} url={(field.state.value as string) ?? ""} />
             )}
           </Group>
         </FieldChrome>

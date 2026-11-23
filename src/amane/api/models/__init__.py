@@ -82,6 +82,8 @@ from .metadata import (
     SemanticHitInfo,
 )
 from .network import (
+    BackendEndpointProbeRequest,
+    BackendEndpointProbeResponse,
     BrowserBackendItemResponse,
     BrowserBackendReportResponse,
     BrowserInstanceResponse,
@@ -151,6 +153,8 @@ __all__ = [
     "ActorScrapeSubmission",
     "ActorUpdateRequest",
     "ActorUserTagsRequest",
+    "BackendEndpointProbeRequest",
+    "BackendEndpointProbeResponse",
     "BrowserBackendItemResponse",
     "BrowserBackendReportResponse",
     "BrowserInstanceResponse",

@@ -1237,6 +1237,69 @@ export const ApprovalsRowSchema = {
     description: '未决审批快照. 每个回合结束发一条, **空列表表示已无未决**, 后者覆盖前者.\n\n原样携带 AG-UI 中断: 前端既用它渲染审批入口, 也把它交给 runtime 完成 `resume`.'
 } as const;
 
+export const BackendEndpointProbeRequestSchema = {
+    properties: {
+        backend: {
+            $ref: '#/components/schemas/BrowserBackendName'
+        },
+        url: {
+            type: 'string',
+            minLength: 1,
+            title: 'Url'
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+        'backend',
+        'url'
+    ],
+    title: 'BackendEndpointProbeRequest',
+    description: '探测一个后端地址 (不落配置): 设置页填完地址即可先试再存.'
+} as const;
+
+export const BackendEndpointProbeResponseSchema = {
+    properties: {
+        backend: {
+            $ref: '#/components/schemas/BrowserBackendName'
+        },
+        available: {
+            type: 'boolean',
+            title: 'Available'
+        },
+        detail: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Detail'
+        },
+        version: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Version'
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+        'backend',
+        'available'
+    ],
+    title: 'BackendEndpointProbeResponse',
+    description: '单个地址的探测结果; 结构与面板里的 ``BrowserBackendItemResponse`` 一致, 便于前端复用渲染.'
+} as const;
+
 export const Body_install_pluginSchema = {
     properties: {
         file: {
@@ -1383,13 +1446,15 @@ export const BrowserConfigSchema = {
             type: 'string',
             pattern: '^https?://.+',
             title: 'Solver Url',
-            default: 'http://127.0.0.1:8191'
+            default: 'http://127.0.0.1:8191',
+            'x-probe-backend': 'solver'
         },
         cdp_endpoint: {
             type: 'string',
             pattern: '^https?://.+',
             title: 'Cdp Endpoint',
-            default: 'http://127.0.0.1:9222'
+            default: 'http://127.0.0.1:9222',
+            'x-probe-backend': 'cdp'
         }
     },
     type: 'object',

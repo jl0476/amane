@@ -700,6 +700,40 @@ export type ApprovalsRow = {
 };
 
 /**
+ * BackendEndpointProbeRequest
+ *
+ * 探测一个后端地址 (不落配置): 设置页填完地址即可先试再存.
+ */
+export type BackendEndpointProbeRequest = {
+    backend: BrowserBackendName;
+    /**
+     * Url
+     */
+    url: string;
+};
+
+/**
+ * BackendEndpointProbeResponse
+ *
+ * 单个地址的探测结果; 结构与面板里的 ``BrowserBackendItemResponse`` 一致, 便于前端复用渲染.
+ */
+export type BackendEndpointProbeResponse = {
+    backend: BrowserBackendName;
+    /**
+     * Available
+     */
+    available: boolean;
+    /**
+     * Detail
+     */
+    detail?: string | null;
+    /**
+     * Version
+     */
+    version?: string | null;
+};
+
+/**
  * Body_install_plugin
  */
 export type BodyInstallPlugin = {
@@ -7859,6 +7893,31 @@ export type BrowserBackendsResponses = {
 };
 
 export type BrowserBackendsResponse = BrowserBackendsResponses[keyof BrowserBackendsResponses];
+
+export type ProbeBackendEndpointData = {
+    body: BackendEndpointProbeRequest;
+    path?: never;
+    query?: never;
+    url: '/api/network/backend/probe';
+};
+
+export type ProbeBackendEndpointErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ProbeBackendEndpointError = ProbeBackendEndpointErrors[keyof ProbeBackendEndpointErrors];
+
+export type ProbeBackendEndpointResponses = {
+    /**
+     * Successful Response
+     */
+    200: BackendEndpointProbeResponse;
+};
+
+export type ProbeBackendEndpointResponse = ProbeBackendEndpointResponses[keyof ProbeBackendEndpointResponses];
 
 export type CheckConnectivityData = {
     /**

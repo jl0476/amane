@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from ...crawlers.connectivity import ConnectivityChecker, SourceCheck
-from ...net.backends import BackendProbe, probe_backends
+from ...enums import BrowserBackendName
+from ...net.backends import BackendProbe, probe_backends, probe_cdp, probe_solver
 from ..deps import RuntimeDep
 from ..models import (
+    BackendEndpointProbeRequest,
+    BackendEndpointProbeResponse,
     BrowserBackendItemResponse,
     BrowserBackendReportResponse,
     BrowserInstanceResponse,
@@ -68,6 +71,31 @@ async def browser_backends(runtime: RuntimeDep) -> BrowserBackendReportResponse:
     return BrowserBackendReportResponse(
         selected=browser.backend,
         items=[_backend_item(probe) for probe in probes],
+    )
+
+
+@router.post("/backend/probe", response_model=BackendEndpointProbeResponse)
+async def probe_backend_endpoint(req: BackendEndpointProbeRequest) -> BackendEndpointProbeResponse:
+    """探测一个地址型后端 (solver / cdp), **不读也不写**已保存的配置.
+
+    设置页填完地址即可先试再存: 探测的是请求里的 url, 与热配置无关.
+    只支持带地址的后端 —— patchright / camoufox 是本机模块, bsk 是本机 CLI, 它们的可用性
+    由 ``GET /api/network/browser`` 一次性给出.
+    """
+    if req.backend == BrowserBackendName.SOLVER:
+        probe = await probe_solver(req.url)
+    elif req.backend == BrowserBackendName.CDP:
+        probe = await probe_cdp(req.url)
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="该后端不是地址型, 请用「网络 → 浏览器渲染」面板的可用性列表查看.",
+        )
+    return BackendEndpointProbeResponse(
+        backend=probe.backend,
+        available=probe.available,
+        detail=probe.detail,
+        version=probe.version,
     )
 
 

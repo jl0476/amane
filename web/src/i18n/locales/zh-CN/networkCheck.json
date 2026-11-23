@@ -65,5 +65,11 @@
       "solver": "部署 FlareSolverr 兼容服务, 并在设置中填写地址.",
       "cdp": "当前分发包不含 patchright; 源码安装后可启用, 并填写 CDP 地址."
     }
+  },
+  "probe": {
+    "test": "测试",
+    "available": "可用{{detail}}",
+    "unavailable": "不可用",
+    "requestFailed": "探测请求失败"
   }
 }

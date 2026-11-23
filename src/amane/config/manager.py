@@ -692,10 +692,24 @@ class BrowserConfig(BaseModel):
     """``bsk`` CLI 的路径; 桌面壳的 PATH 不含登录 shell 条目, 留空时从 PATH 查找."""
     timeout: int = Field(default=30000, ge=5000, le=120000)
     """页面导航默认超时 (毫秒); 单次渲染可覆盖."""
-    solver_url: str = Field(default="http://127.0.0.1:8191", pattern=r"^https?://.+")
-    """FlareSolverr 兼容服务地址; 仅 ``solver`` 后端使用. 服务不允许暴露到公网."""
-    cdp_endpoint: str = Field(default="http://127.0.0.1:9222", pattern=r"^https?://.+")
-    """远程浏览器的 CDP 端点; 仅 ``cdp`` 后端使用. 端点无鉴权, 不允许暴露到公网."""
+    solver_url: str = Field(
+        default="http://127.0.0.1:8191",
+        pattern=r"^https?://.+",
+        json_schema_extra={"x-probe-backend": "solver"},
+    )
+    """FlareSolverr 兼容服务地址; 仅 ``solver`` 后端使用. 服务不允许暴露到公网.
+
+    设置页可先试再存 (``x-probe-backend``): 探测用填入的地址, 不读也不写已保存值.
+    """
+    cdp_endpoint: str = Field(
+        default="http://127.0.0.1:9222",
+        pattern=r"^https?://.+",
+        json_schema_extra={"x-probe-backend": "cdp"},
+    )
+    """远程浏览器的 CDP 端点; 仅 ``cdp`` 后端使用. 端点无鉴权, 不允许暴露到公网.
+
+    设置页可先试再存 (``x-probe-backend``): 探测用填入的地址, 不读也不写已保存值.
+    """
 
     @model_validator(mode="after")
     def _engine_available(self) -> BrowserConfig:

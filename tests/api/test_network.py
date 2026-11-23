@@ -164,3 +164,68 @@ async def test_browser_backend_report(client: HttpxClient, app: FastAPI, monkeyp
         {"instance_id": "b1", "name": "edge", "extension_version": "0.3.3", "unresponsive": False}
     ]
     assert (solver["available"], solver["detail"], solver["browsers"]) == (False, "无法连接 solver", [])
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("backend", "probe_name", "expected_detail"),
+    [
+        pytest.param("solver", "probe_solver", "solver ok", id="solver"),
+        pytest.param("cdp", "probe_cdp", "cdp ok", id="cdp"),
+    ],
+)
+async def test_backend_endpoint_probe(
+    client: HttpxClient,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+    probe_name: str,
+    expected_detail: str,
+) -> None:
+    """地址型后端可先试再存: 探测用的是请求里的 url, 与已保存配置无关."""
+    seen: dict[str, str] = {}
+
+    async def fake_probe(url: str) -> BackendProbe:
+        seen["url"] = url
+        return BackendProbe(backend=BrowserBackendName(backend), available=True, detail=expected_detail)
+
+    monkeypatch.setattr(f"amane.api.routes.network.{probe_name}", fake_probe)
+
+    resp = await client.post("network/backend/probe", json={"backend": backend, "url": "http://10.0.0.9:1234"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["backend"] == backend
+    assert body["available"] is True
+    assert body["detail"] == expected_detail
+    assert seen["url"] == "http://10.0.0.9:1234"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("backend", ["patchright", "camoufox", "bsk", "off"])
+async def test_backend_endpoint_probe_rejects_non_address_backends(
+    client: HttpxClient, app: FastAPI, backend: str
+) -> None:
+    """非地址型后端 (本机模块 / CLI) 没有"地址"可试, 须明确拒绝而不是含糊返回."""
+    resp = await client.post("network/backend/probe", json={"backend": backend, "url": "http://127.0.0.1:1"})
+
+    assert resp.status_code == 400
+    assert "不是地址型" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"url": "http://127.0.0.1:8191"}, id="缺 backend"),
+        pytest.param({"backend": "solver"}, id="缺 url"),
+        pytest.param({"backend": "solver", "url": ""}, id="url 为空"),
+        pytest.param({"backend": "solver", "url": "http://x", "extra": 1}, id="未知键"),
+        pytest.param({"backend": "not-a-backend", "url": "http://x"}, id="未知后端"),
+    ],
+)
+async def test_backend_endpoint_probe_validates_request(client: HttpxClient, app: FastAPI, payload: dict) -> None:
+    """请求体须完整且无多余键 —— 拼错的字段名不能静默放行."""
+    resp = await client.post("network/backend/probe", json=payload)
+
+    assert resp.status_code == 422

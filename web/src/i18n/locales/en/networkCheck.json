@@ -65,5 +65,11 @@
       "solver": "Deploy a FlareSolverr-compatible service and set its address in the settings.",
       "cdp": "This build does not include patchright; install from source, then set the CDP URL."
     }
+  },
+  "probe": {
+    "test": "Test",
+    "available": "Available{{detail}}",
+    "unavailable": "Unavailable",
+    "requestFailed": "Probe request failed"
   }
 }

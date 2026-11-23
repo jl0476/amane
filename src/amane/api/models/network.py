@@ -81,3 +81,24 @@ class BrowserBackendReportResponse(BaseModel):
 
     selected: BrowserBackendName
     items: list[BrowserBackendItemResponse] = Field(default_factory=list)
+
+
+class BackendEndpointProbeRequest(BaseModel):
+    """探测一个后端地址 (不落配置): 设置页填完地址即可先试再存."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: BrowserBackendName
+    url: str = Field(min_length=1)
+    """solver 用 FlareSolverr 兼容服务地址, cdp 用浏览器调试端口地址."""
+
+
+class BackendEndpointProbeResponse(BaseModel):
+    """单个地址的探测结果; 结构与面板里的 ``BrowserBackendItemResponse`` 一致, 便于前端复用渲染."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    backend: BrowserBackendName
+    available: bool
+    detail: str | None = None
+    version: str | None = None
