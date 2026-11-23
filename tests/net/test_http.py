@@ -1193,3 +1193,54 @@ class TestCooldownChannel:
         out = capsys.readouterr().out
         assert "SECRET-TOKEN-RETRY" not in out, out
         assert "request retry" in out
+
+
+class TestProxyCredentialNotLeaked:
+    """代理口令不得进应用日志.
+
+    libcurl 的报错会**原样回显**代理串 (``Unsupported proxy syntax in '<代理>'``), 而代理的
+    userinfo 里常是口令. 本用例**真走 curl_cffi** (不 mock ``CurlError``), 否则挡不住
+    "接上了但没真跑"的缺陷.
+    """
+
+    # host 含空格 → libcurl 判**语法错**并在报错里回显整串代理 (含口令).
+    # 不能用可解析的域名: 那种地址先撞 DNS 失败, 报错里根本不会出现代理串, 用例就成了假阳性.
+    _SECRET_PROXY = "http://user:SECRET-PASSWORD-XYZ@proxy host:8080"
+
+    @pytest.mark.asyncio
+    async def test_curl_error_message_drops_proxy_credentials(self, caplog: pytest.LogCaptureFixture):
+        """真实 libcurl 报错里的代理口令必须被剥掉."""
+        import logging
+
+        client = WebClient(
+            proxy=self._SECRET_PROXY,
+            max_retries=0,
+            limiters=RateLimiters(default_rate=100),
+        )
+
+        with caplog.at_level(logging.INFO, logger="amane.net.http"), pytest.raises(RequestError) as excinfo:
+            await client.request("GET", "http://example.com/x")
+
+        message = str(excinfo.value)
+        assert "SECRET-PASSWORD-XYZ" not in message
+        assert "SECRET-PASSWORD-XYZ" not in caplog.text
+        # 主机与端口保留, 排障仍看得出走了哪个代理.
+        assert "proxy host:8080" in message
+
+    def test_redaction_helper_keeps_host_drops_userinfo(self):
+        from amane.net.http import _redact_proxy_in_message
+
+        raw = f"curl: (5) Unsupported proxy syntax in '{self._SECRET_PROXY}': Bad hostname."
+        safe = _redact_proxy_in_message(raw, self._SECRET_PROXY)
+
+        assert "SECRET-PASSWORD-XYZ" not in safe
+        assert "proxy host:8080" in safe
+
+    def test_redaction_helper_tolerates_unparsable_proxy(self):
+        """urlsplit 拒绝的 netloc: 整段替掉, 不抛错."""
+        from amane.net.http import _redact_proxy_in_message
+
+        raw = "curl error: bad proxy 'http://u:p@host：8080'"
+        safe = _redact_proxy_in_message(raw, "http://u:p@host：8080")
+
+        assert "u:p" not in safe

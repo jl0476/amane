@@ -54,7 +54,15 @@ Worker 替换不取消运行中任务: `_rebuild()` 构建新 worker 后旧 work
 
 **浏览器池**: 只在 `network.browser` / `network.proxy` 变化时重建 (见 `src/amane/app/runtime.py::AppRuntime._rebuild`), 其余热重载复用同一实例以保留已解决的挑战会话; 被替换的旧池由 `_release_browser()` 在引用它的退役 worker 排空后关闭.
 
-**代理地址的判定以消费端为准**: 播放侧在**启动时**构造 httpx 客户端, 任何它不接受的地址都会让服务起不来. 因此 `network.proxy` 的加载期判定 (降级为未配置, 不拒绝整份配置) 走两道 —— 端口越界由 `urlsplit` 判, 其余由 httpx 自己的规则判 (`net/egress.py::proxy_accepted_by_httpx`); 站点代理只作用于抓取, 故协议集比全局代理多两个 (socks4 / socks4a), 两者的报错文案各自按**本校验器实际接受的集合**列出协议. 判定不可只靠 `urlsplit`: 它会剥掉 host 里的控制字符, 而 httpx 拿原串构造 —— 差异在启动期才暴露.
+**代理地址的判定以消费端为准**: 代理有**两个消费端** —— 抓取的 libcurl 与播放的 httpx2, 两者接受的地址集不同且互不包含. 判定一律**问消费端自己** (`net/egress.py::proxy_accepted_by_httpx` / `proxy_accepted_by_curl`), 不手写字符清单 (那种清单必然漏, 也随库版本漂移).
+
+`network.proxy` (全局) 的加载期判定降级为未配置, 不拒绝整份配置 —— 配置文件里的一个手误不该让服务起不来; 播放侧在**启动时**构造客户端, 任何它不接受的地址都会让服务起不来. 判定走三道, 缺一不可: 端口越界由 `urlsplit` 判 (httpx 构造期不查端口范围); 协议与主机字符由 httpx 判 (`urlsplit` 会剥掉 host 里的控制字符, 而 httpx 拿原串构造 —— 差异在启动期才暴露); 显式的协议集判定 (交集: http / https / socks5 / socks5h —— 不寄望于 httpx2 当前恰好只认这几个, 那是它的实现细节).
+
+站点代理只作用于抓取, 故协议集比全局代理多两个 (socks4 / socks4a), 但**同样要过 libcurl 那一道** —— libcurl 的语法要求比 httpx2 严 (host 含空格或特殊字符、password 含 `@` 等, httpx2 一律接受, libcurl 直接拒收). 两者的报错文案各自按**本校验器实际接受的集合**列出协议.
+
+libcurl 判定只把**语法错**算作不可用: DNS 解析失败与连不上说明地址本身合法, 只是这台代理此刻不可达, 拒绝它会让"代理暂时离线"的实例连配置都保存不了.
+
+libcurl 的报错会**原样回显代理串** (含 userinfo 里的口令), 落日志前须经 `net/http.py::_redact_proxy_in_message` 脱敏 —— 否则任何畸形代理都能把口令写进 `app.log`.
 
 ## TOML 持久化
 

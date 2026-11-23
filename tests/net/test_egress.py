@@ -2,7 +2,12 @@
 
 import pytest
 
-from amane.net.egress import EgressPolicy, is_internal_address, proxy_accepted_by_httpx
+from amane.net.egress import (
+    EgressPolicy,
+    is_internal_address,
+    proxy_accepted_by_curl,
+    proxy_accepted_by_httpx,
+)
 from amane.net.errors import EgressRejected, RequestError
 
 
@@ -238,3 +243,61 @@ class TestProxyAcceptance:
         httpx 拒绝的理由, 两道判定各管一段, 少了任何一道都会漏.
         """
         assert proxy_accepted_by_httpx(proxy) is True
+
+
+class TestProxyAcceptanceByCurl:
+    """抓取栈 (libcurl) 对代理地址的接受判定.
+
+    libcurl 的语法要求比 httpx2 严: host 含空格或特殊字符、userinfo 含空格、password 含 ``@``
+    等, httpx2 一律接受 (会百分号编码), libcurl 直接拒收 —— 只问 httpx2 会放过一批
+    "保存成功但抓取必然失败"的地址.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://user:p@ss@proxy.corp.example.com:8080",  # password 含 @
+            "http://user:pa ss@1.2.3.4:8080",  # password 含空格
+            "http://proxy host:3128",  # host 含空格
+            "http://127.0.0.1 :1080",  # host 与端口之间有空格
+            "http://ho|st:8080",  # host 含特殊字符
+            "http://ho$st:8080",
+            "ftp://127.0.0.1:1080",  # libcurl 不支持的代理协议
+        ],
+    )
+    def test_rejects_syntax_errors(self, proxy: str):
+        assert proxy_accepted_by_curl(proxy) is False
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://127.0.0.1:1080",
+            "socks5://127.0.0.1:1080",
+            "socks4://127.0.0.1:1080",
+            "http://user:pass@10.0.0.1:1080",
+            "http://[::1]:1080",
+            "http://proxy.corp.example.com:8080",
+            # 代理主机此刻不可达 —— 地址本身合法, 只是这台代理离线, 不该算配置错误
+            "http://nonexistent-host-xyz.invalid:8080",
+        ],
+    )
+    def test_accepts_valid_addresses(self, proxy: str):
+        """DNS 失败与连不上**不是**语法错: 地址合法, 只是这台代理此刻不可达.
+
+        把它算作不可用会让"代理暂时离线"的实例连配置都保存不了.
+        """
+        assert proxy_accepted_by_curl(proxy) is True
+
+    def test_httpx_would_have_accepted_these(self):
+        """对照: 这些地址 httpx2 全都接受 —— 只问 httpx2 会漏掉它们.
+
+        本用例把"两个消费端的接受集不同"这件事钉住: 若哪天 libcurl 放宽了语法,
+        本用例会红, 提示同步更新文档.
+        """
+        for proxy in (
+            "http://user:p@ss@proxy.corp.example.com:8080",
+            "http://proxy host:3128",
+            "http://ho|st:8080",
+        ):
+            assert proxy_accepted_by_httpx(proxy) is True
+            assert proxy_accepted_by_curl(proxy) is False

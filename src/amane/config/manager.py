@@ -43,7 +43,7 @@ from ..enums import (
 )
 from ..library.rules import DEFAULT_SUBTITLE_EXTENSIONS
 from ..net.bsk import resolve_bsk_path
-from ..net.egress import proxy_accepted_by_httpx
+from ..net.egress import proxy_accepted_by_curl, proxy_accepted_by_httpx
 from ..organize.path_templates import VIDEO_TEMPLATE_DEFAULT
 from ..parsing import ContentType
 from ..plugins.models import PluginConfig, is_external_source_id
@@ -296,6 +296,9 @@ _PROXY_SCHEMES = frozenset({"http", "https", "socks5", "socks5h"})
 URL``). 声明一个用不了的协议没有意义, 故全局代理只保留两边都支持的.
 
 站点代理只作用于抓取, 不受此限 —— 见 ``SiteConfig.proxy``.
+
+这一集合**显式判定**, 不寄望于 httpx2 当前恰好只认这四个: 消费端的接受集是 httpx2 的
+实现细节, 随版本可能变; 显式钉住才能在它变时立刻发现差异.
 """
 
 
@@ -312,18 +315,23 @@ def _validate_proxy_url(value: str | None) -> str | None:
     """严格校验站点代理地址; 空白归一为未配置.
 
     `urlsplit` 拒绝的字符串 (全角冒号 / 未闭合 IPv6) 与非法端口同样视为非法.
+    站点代理只走抓取 (libcurl), 因此还要问 libcurl 能不能用这个地址 —— 它的语法要求比
+    httpx2 严, 只问 httpx2 会放过一批"保存成功但抓取必然失败"的地址.
     """
     if value is None or not value.strip():
         return None
+    text = value.strip()
     try:
-        parsed = urlsplit(value)
+        parsed = urlsplit(text)
         hostname = parsed.hostname
         _ = parsed.port  # 非法端口在此抛错
     except ValueError as exc:
         raise ValueError(f"{_CURL_PROXY_HINT} (当前值无法解析: {exc})") from None
     if parsed.scheme not in _CURL_PROXY_SCHEMES or not hostname:
         raise ValueError(_CURL_PROXY_HINT)
-    return value
+    if not proxy_accepted_by_curl(text):
+        raise ValueError(f"{_CURL_PROXY_HINT} (当前值不被抓取栈接受)")
+    return text
 
 
 class SiteConfig(BaseModel):
@@ -774,13 +782,16 @@ class NetworkConfig(BaseModel):
         代理格式错误若直接抛错, 服务**起不来** —— 配置文件里的一个手误不该让整个实例不可用.
         这里把无法解析的值降为"未配置"; 用户仍可从日志看到原因, 修好再填.
 
-        判定有两道, 缺一不可:
+        判定分三道, 缺一不可 (消费端有**两个**: 抓取的 libcurl 与播放的 httpx2):
 
         - **端口越界**: ``urlsplit`` 抛错. httpx 构造期不查端口范围, 越界端口要到真正连接时才失败,
           留着它等于把一次手误推迟到出站时;
-        - **消费端接受**: 用 httpx 自己的规则判定. ``urlsplit`` 会剥掉 host 里的控制字符,
+        - **httpx2 接受**: 用 httpx 自己的规则判定. ``urlsplit`` 会剥掉 host 里的控制字符,
           于是 ``http://ho\\nst:1080`` 看着正常, 而 httpx 拿**原串**构造会抛 ``InvalidURL``
-          —— 差异在**启动期**才暴露, 那时服务已经在启动流程里了.
+          —— 差异在**启动期**才暴露, 那时服务已经在启动流程里了;
+        - **libcurl 接受**: 全局代理也被抓取栈消费, 而 libcurl 的语法要求比 httpx2 严
+          (host 含空格 / 特殊字符、password 含 ``@`` 等), 那些地址会被 httpx2 放行却被 libcurl
+          拒收 —— 少了这一道, 会留下一批"保存成功但抓取必然失败"的代理.
         """
         if v is None:
             return None
@@ -794,7 +805,11 @@ class NetworkConfig(BaseModel):
             # 配置层不打日志 (保持纯配置): 畸形值直接丢弃, 代理视为未配置.
             # 用户从"代理没生效"的现象自行排查, 不在这里制造第二处真相.
             return None
-        if not parsed.scheme or not parsed.hostname or not proxy_accepted_by_httpx(text):
+        if not parsed.scheme or not parsed.hostname:
+            return None
+        if parsed.scheme not in _PROXY_SCHEMES:
+            return None
+        if not proxy_accepted_by_httpx(text) or not proxy_accepted_by_curl(text):
             return None
         return text
 

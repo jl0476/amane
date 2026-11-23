@@ -64,6 +64,15 @@ _CONTROL_CHAR_PROXIES = [
 TOML 的基本字符串里控制字符必须转义, 否则 TOML 自身就解析失败 —— 用例写的是转义后的形态.
 """
 
+_CURL_REJECTED_PROXIES = [
+    "http://user:p@ss@proxy.corp.example.com:8080",
+    "http://user:pa ss@1.2.3.4:8080",
+    "http://proxy host:3128",
+    "http://127.0.0.1 :1080",
+    "http://ho|st:8080",
+]
+"""libcurl 判为**语法错**的代理地址 (httpx2 一律接受)."""
+
 
 class TestColdSettings:
     """ColdSettings: 仅环境变量, 不可变"""
@@ -1373,3 +1382,84 @@ class TestProxyControlCharacterSurvivability:
     def test_valid_proxies_survive_control_char_check(self, proxy: str):
         """判定改用消费端的规则后, 常见形态不能被误伤."""
         assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy == proxy
+
+
+class TestProxyCurlAcceptance:
+    """抓取栈 (libcurl) 不接受的代理地址必须在配置层就被拦住.
+
+    libcurl 的语法要求比 httpx2 严: password 含 ``@``、host 含空格或特殊字符等, httpx2 全都
+    接受, libcurl 则直接拒收 (``curl: (5) Unsupported proxy syntax``). 只问 httpx2 会放过
+    一批"保存成功但抓取必然失败"的地址.
+    """
+
+    @pytest.mark.parametrize("proxy", _CURL_REJECTED_PROXIES)
+    def test_site_proxy_rejected_at_save(self, proxy: str):
+        """站点代理保存时拒收 (严格校验)."""
+        with pytest.raises(ValidationError):
+            SiteConfig.model_validate({"proxy": proxy})
+
+    @pytest.mark.parametrize("proxy", _CURL_REJECTED_PROXIES)
+    def test_global_proxy_dropped_at_load(self, proxy: str):
+        """全局代理加载期降为未配置 (不拒绝整份配置)."""
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://127.0.0.1:1080",
+            "socks5://127.0.0.1:1080",
+            "http://user:pass@10.0.0.1:1080",
+            "http://[::1]:1080",
+        ],
+    )
+    def test_usable_proxies_survive(self, proxy: str):
+        """合法地址不受影响 —— 降级与拒绝都不能误伤."""
+        assert SiteConfig.model_validate({"proxy": proxy}).proxy == proxy
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy == proxy
+
+    def test_socks4_survives_site_proxy_only(self):
+        """socks4 只被抓取栈接受: 站点代理可用, 全局代理不可 (播放栈不认它).
+
+        两条判定各自的协议集不同, 这里分开断言.
+        """
+        proxy = "socks4://127.0.0.1:1080"
+        assert SiteConfig.model_validate({"proxy": proxy}).proxy == proxy
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
+
+    def test_unreachable_proxy_still_accepted(self):
+        """代理主机此刻不可达**不是**配置错误: 地址合法, 只是这台代理离线.
+
+        把它算作不可用会让"代理暂时离线"的实例连配置都保存不了.
+        """
+        proxy = "http://nonexistent-host-xyz.invalid:8080"
+        assert SiteConfig.model_validate({"proxy": proxy}).proxy == proxy
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy == proxy
+
+
+class TestGlobalProxySchemeSetIsExplicit:
+    """全局代理的协议集必须**显式**判定, 不寄望于 httpx2 当前恰好只认这几个.
+
+    httpx2 的接受集是它的实现细节, 随版本可能变. 若哪天它开始接受 socks4, 少了显式判定
+    就会让"播放侧不认的协议"混进全局代理, 而播放客户端是在**启动时**构造的 —— 那会让服务
+    起不来.
+    """
+
+    def test_scheme_set_is_pinned_independently_of_httpx(self, monkeypatch: pytest.MonkeyPatch):
+        """即便 httpx2 接受一切, 全局代理也只放行交集内的协议."""
+        monkeypatch.setattr("amane.config.manager.proxy_accepted_by_httpx", lambda _proxy: True, raising=True)
+        monkeypatch.setattr("amane.config.manager.proxy_accepted_by_curl", lambda _proxy: True, raising=True)
+
+        for scheme in ("http", "https", "socks5", "socks5h"):
+            proxy = f"{scheme}://127.0.0.1:1080"
+            assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy == proxy
+
+        for scheme in ("socks4", "socks4a", "ftp", "ws"):
+            proxy = f"{scheme}://127.0.0.1:1080"
+            assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
+
+    def test_scheme_set_matches_documented_intersection(self):
+        """交集集就是两个栈都支持的那几个 —— 文档与代码同源."""
+        from amane.config.manager import _PROXY_SCHEMES
+
+        assert frozenset({"http", "https", "socks5", "socks5h"}) == _PROXY_SCHEMES
+        assert _PROXY_SCHEMES < _CURL_PROXY_SCHEMES

@@ -1,8 +1,12 @@
-"""出站 URL 策略: 协议白名单与内网地址判定.
+"""出站 URL 策略: 协议白名单与内网地址判定, 以及代理地址的可用性判定.
 
 协议是全局底线 (``WebClient`` 的每个请求都校验): curl 本身还支持 ``file`` / ``gopher`` 等协议,
 而调用方的 URL 可能来自第三方数据. 地址判定按调用点开启 — 资源下载把第三方 URL 带进出站通道,
 是否允许私网由调用方决定 (见 ``docs/dev/api.md``).
+
+**代理地址**另有一组判定 (``proxy_accepted_by_httpx`` / ``proxy_accepted_by_curl``): 代理有
+**两个消费端** —— 抓取的 libcurl 与播放的 httpx2, 两者接受的地址集不同且互不包含. 判定一律
+**问消费端自己**, 不手写字符清单 (那种清单必然漏, 也随库版本漂移).
 """
 
 from __future__ import annotations
@@ -14,12 +18,28 @@ from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from urllib.parse import SplitResult, urlsplit
 
 import httpx2 as httpx
+from curl_cffi import Curl, CurlError
+from curl_cffi.const import CurlOpt
 
 from .errors import EgressRejected, FailureKind, RequestError, RequestFailure
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+_CURL_PROXY_SYNTAX_ERROR = "Unsupported proxy"
+"""libcurl 判定代理地址**语法**非法时的错误文案片段.
+
+``Could not resolve proxy`` (DNS 失败) 与 ``Failed to connect`` (连不上) 不含此片段 ——
+它们说明地址本身合法, 只是这台代理此刻不可达.
+"""
+
+_CURL_PROXY_CHECK_TIMEOUT_MS = 5
+"""代理语法判定的超时 (毫秒).
+
+语法错误在 DNS 解析之前就被拒, 因此这个超时只在"地址合法"时才用得上 —— 用来兜住
+"代理主机不可达"的连接等待, 使判定不因代理离线而变慢.
+"""
 
 _INTERNAL_NETWORKS = (
     ip_network("0.0.0.0/8"),
@@ -86,6 +106,37 @@ def proxy_accepted_by_httpx(proxy: str) -> bool:
     except httpx.InvalidURL, ValueError:
         return False
     return True
+
+
+def proxy_accepted_by_curl(proxy: str) -> bool:
+    """代理地址能否被 libcurl 接受 (抓取栈).
+
+    libcurl 对代理地址的语法要求**比 httpx2 严得多**: host 含空格或 ``| ! $ & * + , ; = " < >
+    ` ^ { } ( ) \\ %20``、userinfo 含空格、password 含 ``@`` 等, httpx2 一律接受 (会百分号编码),
+    libcurl 则直接拒收 (``curl: (5) Unsupported proxy syntax``). 只问 httpx2 会放过一批
+    **保存成功但抓取必然失败**的地址.
+
+    同样**不手写字符清单** —— 直接问 libcurl 自己: 设置 ``CURLOPT_PROXY`` 后触发一次
+    ``perform()``, 语法错误在 DNS 解析之前就被拒, 因此不产生网络流量.
+
+    只把**语法错**算作不可用: DNS 解析失败 (``Could not resolve proxy``) 与连不上
+    (``Failed to connect``) 说明地址本身合法, 只是这台代理现在不可达 —— 那是运行期状态,
+    不是配置错误, 拒绝它会让"代理暂时离线"的实例无法保存配置.
+    """
+    curl = Curl()
+    try:
+        curl.setopt(CurlOpt.PROXY, proxy)
+        curl.setopt(CurlOpt.URL, "http://localhost/")
+        # CONNECT_ONLY: 只建连不收发, 目标固定为 localhost, 不产生对外流量.
+        curl.setopt(CurlOpt.CONNECT_ONLY, 1)
+        curl.setopt(CurlOpt.TIMEOUT_MS, _CURL_PROXY_CHECK_TIMEOUT_MS)
+        curl.setopt(CurlOpt.NOSIGNAL, 1)
+        curl.perform()
+        return True
+    except CurlError as exc:
+        return _CURL_PROXY_SYNTAX_ERROR not in str(exc)
+    finally:
+        curl.close()
 
 
 def is_internal_address(address: str) -> bool:
