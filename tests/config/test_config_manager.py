@@ -29,7 +29,7 @@ from amane.config import (
     WatermarkConfig,
     WorkerConfig,
 )
-from amane.config.manager import LANG_METADATA_FIELD_SET, WatermarkTarget
+from amane.config.manager import _CURL_PROXY_SCHEMES, LANG_METADATA_FIELD_SET, WatermarkTarget
 from amane.enums import (
     ApiType,
     BrowserBackendName,
@@ -48,6 +48,21 @@ from amane.parsing import ContentType
 # ---------------------------------------------------------------------------
 # ColdSettings
 # ---------------------------------------------------------------------------
+
+_CONTROL_CHAR_PROXIES = [
+    ("\n", "\\n"),
+    ("\t", "\\t"),
+    ("\r", "\\r"),
+    ("\x00", "\\u0000"),
+    ("\x0b", "\\u000b"),
+    ("\x0c", "\\u000c"),
+    ("\x1b", "\\u001b"),
+    ("\x7f", "\\u007f"),
+]
+"""主机名里的控制字符及其 TOML 转义写法.
+
+TOML 的基本字符串里控制字符必须转义, 否则 TOML 自身就解析失败 —— 用例写的是转义后的形态.
+"""
 
 
 class TestColdSettings:
@@ -550,6 +565,22 @@ class TestSiteProxy:
         """
         settings = HotSettings.model_validate({"network": {"proxy": value}})
         assert settings.network.proxy is None
+
+    def test_rejection_hint_lists_accepted_schemes(self):
+        """报错文案列出的协议必须与**该校验器实际接受的集合**一致.
+
+        站点代理接受 6 个协议 (含 socks4/socks4a), 文案却只列 4 个时, 用户按提示填
+        `socks4://` 会被拒 —— 提示把用户引向一条无效路径.
+        """
+        with pytest.raises(ValidationError) as excinfo:
+            SiteConfig.model_validate({"proxy": "ftp://127.0.0.1:1080"})
+
+        message = str(excinfo.value)
+        for scheme in _CURL_PROXY_SCHEMES:
+            assert scheme in message
+        # 只属于全局代理的协议口径不属于站点代理 —— 但 socks4/socks4a 必须在列.
+        assert "socks4" in message
+        assert "socks4a" in message
 
     @pytest.mark.parametrize("value", ["", "   "])
     def test_blank_becomes_unset(self, value: str):
@@ -1290,3 +1321,55 @@ class TestProxyStartupSurvivability:
                 await session.aclose()
 
         asyncio.run(_boot())
+
+
+class TestProxyControlCharacterSurvivability:
+    """主机名含控制字符的全局代理: 服务必须仍能启动.
+
+    `urlsplit` 会把 host 里的控制字符**剥掉**, 于是 `http://ho\\nst:1080` 看着完全正常;
+    而 httpx 拿**原串**构造代理, 遇控制字符直接抛 `InvalidURL` —— 差异在**启动期**暴露,
+    那时服务已经在启动流程里了.
+    """
+
+    @pytest.mark.parametrize(("char", "escaped"), _CONTROL_CHAR_PROXIES)
+    def test_service_starts_with_control_char_in_host(self, tmp_path: Path, char: str, escaped: str):
+        """主机名含控制字符的 config.toml 必须能完整启动服务."""
+        import asyncio
+
+        from amane.app.bootstrap import start_app
+
+        (tmp_path / "config.toml").write_text(f'[network]\nproxy = "http://ho{escaped}st:1080"\n', encoding="utf-8")
+
+        async def _boot() -> None:
+            with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+                session = await start_app()
+                await session.aclose()
+
+        asyncio.run(_boot())
+
+    @pytest.mark.parametrize(("char", "escaped"), _CONTROL_CHAR_PROXIES)
+    def test_control_char_proxy_dropped_at_load(self, tmp_path: Path, char: str, escaped: str):
+        """加载期把这类值降为未配置."""
+        (tmp_path / "config.toml").write_text(f'[network]\nproxy = "http://ho{escaped}st:1080"\n', encoding="utf-8")
+        with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+            cold = ColdSettings()
+
+        mgr = ConfigManager.with_cold(cold)
+
+        assert mgr.hot.network.proxy is None
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://127.0.0.1:7890",
+            "socks5://127.0.0.1:1080",
+            "socks5h://127.0.0.1:1080",
+            "http://user:pass@10.0.0.1:1080",
+            "http://[::1]:1080",
+            "HTTP://HOST:1080",
+            "http://host:1080/path?q=1",
+        ],
+    )
+    def test_valid_proxies_survive_control_char_check(self, proxy: str):
+        """判定改用消费端的规则后, 常见形态不能被误伤."""
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy == proxy

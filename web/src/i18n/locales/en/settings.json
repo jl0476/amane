@@ -311,7 +311,7 @@
           },
           "proxy": {
             "label": "Site Proxy",
-            "description": "Dedicated proxy for this site; empty uses the global proxy. Turns direct when \"Use Proxy\" is off"
+            "description": "Proxy URL dedicated to this site; falls back to the global proxy; supports http / https / socks4 / socks4a / socks5 / socks5h"
           },
           "use_browser": {
             "label": "Browser Mode",
@@ -504,7 +504,7 @@
     "network": {
       "proxy": {
         "label": "Proxy",
-        "description": "HTTP/SOCKS5 proxy address (e.g. socks5://127.0.0.1:1080)"
+        "description": "HTTP/SOCKS5 proxy URL (e.g. socks5://127.0.0.1:1080); supports http / https / socks5 / socks5h"
       },
       "timeout": {
         "label": "Request Timeout",

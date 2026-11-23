@@ -43,6 +43,7 @@ from ..enums import (
 )
 from ..library.rules import DEFAULT_SUBTITLE_EXTENSIONS
 from ..net.bsk import resolve_bsk_path
+from ..net.egress import proxy_accepted_by_httpx
 from ..organize.path_templates import VIDEO_TEMPLATE_DEFAULT
 from ..parsing import ContentType
 from ..plugins.models import PluginConfig, is_external_source_id
@@ -298,7 +299,13 @@ URL``). 声明一个用不了的协议没有意义, 故全局代理只保留两�
 """
 
 
-_PROXY_HINT = f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(_PROXY_SCHEMES))}"
+def _proxy_hint(schemes: frozenset[str]) -> str:
+    """代理地址的报错文案. 协议清单必须与**该校验器实际接受的集合**一致."""
+    return f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(schemes))}"
+
+
+_CURL_PROXY_HINT = _proxy_hint(_CURL_PROXY_SCHEMES)
+"""站点代理的文案: 站点代理只走抓取, 故列出 curl 接受的全部协议."""
 
 
 def _validate_proxy_url(value: str | None) -> str | None:
@@ -313,20 +320,9 @@ def _validate_proxy_url(value: str | None) -> str | None:
         hostname = parsed.hostname
         _ = parsed.port  # 非法端口在此抛错
     except ValueError as exc:
-        raise ValueError(f"{_PROXY_HINT} (当前值无法解析: {exc})") from None
+        raise ValueError(f"{_CURL_PROXY_HINT} (当前值无法解析: {exc})") from None
     if parsed.scheme not in _CURL_PROXY_SCHEMES or not hostname:
-        raise ValueError(_PROXY_HINT)
-    return value
-
-
-def _normalize_global_proxy(value: str | None) -> str | None:
-    """全局代理地址只归一化空白, **不**拒绝格式.
-
-    全局代理写在配置文件里, 拒绝它等于让服务启动失败 —— 一次手误不该让整个实例起不来.
-    格式错误在真正使用时才暴露 (出站层报连接错误), 脱敏层另有容错, 不会连带丢任务记录.
-    """
-    if value is None or not value.strip():
-        return None
+        raise ValueError(_CURL_PROXY_HINT)
     return value
 
 
@@ -748,7 +744,7 @@ class NetworkConfig(BaseModel):
     """全局代理; 建议带协议 (如 ``http://127.0.0.1:7890``).
 
     与 ``SiteConfig.proxy`` 不同: 这里**不**因格式问题拒绝保存 —— 配置文件里的一个手误
-    不该让服务起不来. 格式错误在真正出站时才暴露.
+    不该让服务起不来. 不可用的值在**加载期**降为"未配置" (见 ``_normalize_proxy``).
     """
     timeout: float = Field(default=10.0, ge=5.0, le=300.0)
     max_retries: int = Field(default=2, ge=0, le=10)
@@ -776,7 +772,15 @@ class NetworkConfig(BaseModel):
         """加载期丢弃畸形代理, 不因格式问题拒绝整个配置.
 
         代理格式错误若直接抛错, 服务**起不来** —— 配置文件里的一个手误不该让整个实例不可用.
-        这里把无法解析的值降为"未配置"并记 warning; 用户仍可从日志看到原因, 修好再填.
+        这里把无法解析的值降为"未配置"; 用户仍可从日志看到原因, 修好再填.
+
+        判定有两道, 缺一不可:
+
+        - **端口越界**: ``urlsplit`` 抛错. httpx 构造期不查端口范围, 越界端口要到真正连接时才失败,
+          留着它等于把一次手误推迟到出站时;
+        - **消费端接受**: 用 httpx 自己的规则判定. ``urlsplit`` 会剥掉 host 里的控制字符,
+          于是 ``http://ho\\nst:1080`` 看着正常, 而 httpx 拿**原串**构造会抛 ``InvalidURL``
+          —— 差异在**启动期**才暴露, 那时服务已经在启动流程里了.
         """
         if v is None:
             return None
@@ -786,14 +790,11 @@ class NetworkConfig(BaseModel):
         try:
             parsed = urlsplit(text)
             _ = parsed.port  # 非法端口在此抛错
-            # scheme 必须是出站栈真正支持的: 只被 curl_cffi 支持的 (socks4/socks4a)
-            # 会让播放侧的 httpx 在**启动时**抛 "Unknown scheme for proxy URL".
-            ok = parsed.scheme in _PROXY_SCHEMES and bool(parsed.hostname)
         except ValueError:
-            ok = False
-        if not ok:
             # 配置层不打日志 (保持纯配置): 畸形值直接丢弃, 代理视为未配置.
             # 用户从"代理没生效"的现象自行排查, 不在这里制造第二处真相.
+            return None
+        if not parsed.scheme or not parsed.hostname or not proxy_accepted_by_httpx(text):
             return None
         return text
 

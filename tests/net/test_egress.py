@@ -2,7 +2,7 @@
 
 import pytest
 
-from amane.net.egress import EgressPolicy, is_internal_address
+from amane.net.egress import EgressPolicy, is_internal_address, proxy_accepted_by_httpx
 from amane.net.errors import EgressRejected, RequestError
 
 
@@ -185,3 +185,56 @@ class TestInternalAddress:
     def test_rejects_non_address(self, address: str):
         with pytest.raises(ValueError, match="does not appear to be an IPv4 or IPv6 address"):
             is_internal_address(address)
+
+
+class TestProxyAcceptance:
+    """代理地址的接受判定以消费端 (httpx) 的规则为准.
+
+    `urlsplit` 会剥掉 host 里的控制字符, 只看它的解析结果会漏判; httpx 拿**原串**构造,
+    遇控制字符直接拒绝 —— 差异在启动期才暴露.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://127.0.0.1:7890",
+            "https://proxy.example:8443",
+            "socks5://127.0.0.1:1080",
+            "socks5h://user:pass@proxy.example:1080",
+            "http://[::1]:1080",
+            "HTTP://HOST:1080",
+            "http://host:1080/path?q=1",
+        ],
+    )
+    def test_accepts_usable_proxies(self, proxy: str):
+        assert proxy_accepted_by_httpx(proxy) is True
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "socks4://127.0.0.1:1080",
+            "socks4a://127.0.0.1:1080",
+            "ftp://127.0.0.1:1080",
+            "ws://127.0.0.1:1080",
+            "192.168.50.68:6789",
+            "http://u:p@host：8080",
+            "http://ho\nst:1080",
+            "http://ho\tst:1080",
+            "http://ho\rst:1080",
+            "http://ho\x00st:1080",
+            "http://ho\x0bst:1080",
+            "http://ho\x1bst:1080",
+            "http://ho\x7fst:1080",
+        ],
+    )
+    def test_rejects_unusable_proxies(self, proxy: str):
+        assert proxy_accepted_by_httpx(proxy) is False
+
+    @pytest.mark.parametrize("proxy", ["http://u:p@host:99999", "http://host:0"])
+    def test_port_range_is_not_this_functions_job(self, proxy: str):
+        """端口越界由调用方判 (urlsplit 的 port 属性会抛错), 本函数只管 httpx 那一道.
+
+        httpx 构造期不查端口范围, 越界端口要到真正连接时才失败 —— 因此端口越界**不**是
+        httpx 拒绝的理由, 两道判定各管一段, 少了任何一道都会漏.
+        """
+        assert proxy_accepted_by_httpx(proxy) is True

@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from urllib.parse import SplitResult, urlsplit
 
+import httpx2 as httpx
+
 from .errors import EgressRejected, FailureKind, RequestError, RequestFailure
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
@@ -67,6 +69,23 @@ def ensure_http_scheme(url: str) -> None:
     scheme = _split(url).scheme.lower()
     if scheme not in _ALLOWED_SCHEMES:
         raise _rejected(url, f"拒绝的协议: {scheme or '(空)'}")
+
+
+def proxy_accepted_by_httpx(proxy: str) -> bool:
+    """代理地址能否被 httpx2 接受.
+
+    **以消费端的判定为准**, 不另写一套规则: httpx2 构造代理时按原串校验 URL, 对控制字符、
+    非法 IDNA 主机名等一律拒绝; 而 ``urlsplit`` 会把这些字符**剥掉**, 只看它的解析结果
+    就会漏判 —— 同一个地址, validator 看着正常, httpx2 却拒绝, 差异发生在启动期.
+
+    httpx2 的 ``Proxy`` 与 ``AsyncClient(proxy=...)`` 用同一套 URL 校验, 因此这里直接构造
+    ``Proxy`` 即等价.
+    """
+    try:
+        httpx.Proxy(proxy)
+    except httpx.InvalidURL, ValueError:
+        return False
+    return True
 
 
 def is_internal_address(address: str) -> bool:
