@@ -1466,10 +1466,15 @@ class TestGlobalProxySchemeSetIsExplicit:
 
 
 class TestSiteProxyControlCharacter:
-    """站点代理也必须拒 host 里的控制字符.
+    """站点代理必须拒主机名里的畸形字符.
 
-    libcurl 对 host 里的 NUL 是**静默截断** (``ho\\x00st`` 实际连 ``ho``) 而不是报错 ——
-    那会让流量走错出口, 比"抓取失败"更坏. httpx2 对这类字符是拒绝的, 用它当兜底.
+    libcurl 对这些字符是**静默剥离**而不是报错: ``ho\\x00st`` 实际连 ``ho``,
+    ``local\\u200bhost`` 实际连 ``localhost`` (零宽空格 / 零宽连接符 / BOM / 软连字符这类
+    格式字符是复制粘贴时极容易带进来的). 后果不是"抓取失败", 而是**流量走错出口** ——
+    比失败更坏.
+
+    判定用 ``proxy_host_accepted`` (问 httpx2 的 URL 解析): 它对控制字符与非法 IDNA 主机名
+    一律拒绝, 而这些字符恰是 libcurl 会静默改写的那一类.
     """
 
     @pytest.mark.parametrize(
@@ -1479,6 +1484,14 @@ class TestSiteProxyControlCharacter:
             "http://ho\nst:1080",
             "http://ho\tst:1080",
             "http://ho\rst:1080",
+            # 零宽 / 格式字符: libcurl 静默剥离, httpx2 拒绝
+            "http://local\u200bhost:1080",
+            "http://lo\ufeffcalhost:1080",
+            "http://local\u00adhost:1080",
+            "http://local\u2060host:1080",
+            "http://local\u034fhost:1080",
+            "http://local\u00a0host:1080",
+            "http://local\u2028host:1080",
         ],
     )
     def test_site_proxy_rejected(self, proxy: str):
@@ -1489,9 +1502,24 @@ class TestSiteProxyControlCharacter:
         "proxy",
         [
             "http://ho\x00st:1080",
-            "http://ho\nst:1080",
+            "http://local\u200bhost:1080",
         ],
     )
     def test_global_proxy_dropped(self, proxy: str):
         """全局代理本就靠 httpx 那道, 这里只作对照."""
         assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "socks4://127.0.0.1:1080",
+            "socks4a://127.0.0.1:1080",
+        ],
+    )
+    def test_socks4_still_accepted(self, proxy: str):
+        """防回退: 站点代理**支持** socks4, 判定不能误伤它.
+
+        整体照搬 ``proxy_accepted_by_httpx`` 会因它的协议白名单而拒掉 socks4 ——
+        那正是交付方第一版的坑.
+        """
+        assert SiteConfig.model_validate({"proxy": proxy}).proxy == proxy

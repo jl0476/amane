@@ -23,6 +23,15 @@ def hot_slice_for_task(hot_dump: dict[str, Any], task_type: str) -> dict[str, An
     return {k: deepcopy(v) for k, v in hot_dump.items() if k not in drop}
 
 
+def _proxy_has_userinfo(proxy: str) -> bool:
+    """代理串里是否带 userinfo (``user:pass@host``) —— 那部分是凭据.
+
+    只看 ``@`` 出现在 authority 段里: 路径与查询串中的 ``@`` (如 ``http://h/p@q``) 不是凭据.
+    """
+    after_scheme = proxy.split("://", 1)[-1]
+    return "@" in after_scheme.split("/", 1)[0]
+
+
 def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:
     """默认 r18 密码不算需旁路保存的明文密钥."""
     scraping = hot_dump.get("scraping")
@@ -34,6 +43,10 @@ def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:
                     continue
                 if site_cfg.get("cookie") or site_cfg.get("api_token"):
                     return True
+                # 站点代理的 userinfo 与全局代理一样是凭据: 触发旁路密文, 否则默认导出
+                # 的 zip 里带着明文口令.
+                if site_cfg.get("proxy") and _proxy_has_userinfo(str(site_cfg["proxy"])):
+                    return True
     llm = hot_dump.get("llm")
     if isinstance(llm, dict) and llm.get("api_key"):
         return True
@@ -41,12 +54,8 @@ def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:
     if isinstance(media_server, dict) and media_server.get("api_key"):
         return True
     network = hot_dump.get("network")
-    if isinstance(network, dict) and network.get("proxy"):
-        proxy = str(network["proxy"])
-        # userinfo@host
-        after_scheme = proxy.split("://", 1)[-1]
-        if "@" in after_scheme.split("/", 1)[0]:
-            return True
+    if isinstance(network, dict) and network.get("proxy") and _proxy_has_userinfo(str(network["proxy"])):
+        return True
     r18 = hot_dump.get("r18")
     if isinstance(r18, dict) and r18.get("dsn"):
         return True
@@ -84,6 +93,9 @@ def redact_hot(data: dict[str, Any]) -> dict[str, Any]:
                     site_cfg["cookie"] = dict.fromkeys(cookie, REDACTION_PLACEHOLDER)
                 if site_cfg.get("api_token"):
                     site_cfg["api_token"] = REDACTION_PLACEHOLDER
+                # 站点代理的 userinfo 里常是口令, 与全局代理同样处理.
+                if site_cfg.get("proxy"):
+                    site_cfg["proxy"] = redact_proxy(str(site_cfg["proxy"]))
 
     llm = out.get("llm")
     if isinstance(llm, dict) and llm.get("api_key"):

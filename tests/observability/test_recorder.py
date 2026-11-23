@@ -366,3 +366,23 @@ def test_recorder_begin_tolerates_unparsable_proxy(tmp_path: Path):
     task.status = TaskStatus.DONE
     rec.finalize(task, success=True, error=None, debug_capture=False)
     assert (task_dir_for(tmp_path, 91) / "manifest.json").is_file()
+
+
+def test_build_record_zip_strips_site_proxy_password(tmp_path: Path, task: Task):
+    """站点代理的口令不得进**默认**导出 zip.
+
+    `redact_hot` 此前只处理 `network["proxy"]`, 漏了 `scraping.site_config[*]["proxy"]` ——
+    站点代理的口令因此明文进 `config.hot.json`, 并随默认导出分发.
+    """
+    hot = HotSettings()
+    hot.scraping.site_config["dmm"].proxy = "http://user:SITE-SECRET-PW@site.proxy.example.com:3128"
+    rec = Recorder.begin(tmp_path, task, hot)
+    task.status = TaskStatus.FAILED
+    rec.finalize(task, success=False, error="boom", debug_capture=False)
+
+    data = build_record_zip(tmp_path, 42, include_secrets=False)
+    with zipfile.ZipFile(BytesIO(data)) as zf:
+        raw = zf.read("task-42/config.hot.json")
+        assert b"SITE-SECRET-PW" not in raw
+        cfg = json.loads(raw)
+        assert cfg["scraping"]["site_config"]["dmm"]["proxy"] == "http://site.proxy.example.com:3128"

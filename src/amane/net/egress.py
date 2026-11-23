@@ -101,8 +101,9 @@ def proxy_accepted_by_httpx(proxy: str) -> bool:
     httpx2 的 ``Proxy`` 与 ``AsyncClient(proxy=...)`` 用同一套 URL 校验, 因此这里直接构造
     ``Proxy`` 即等价.
 
-    注意它**也管协议**: httpx2 不认 socks4 / socks4a. 因此只用它判**全局代理** (那边两个栈
-    都用), 站点代理只用它挑控制字符 —— 见 ``proxy_has_control_char``.
+    注意它**还管协议**: httpx2 的 ``Proxy`` 只认 http/https/socks5/socks5h, 不认 socks4 /
+    socks4a. 因此只用它判**全局代理** (那边两个栈都用), 站点代理要判字符时用
+    ``proxy_host_accepted`` —— 后者不管协议.
     """
     try:
         httpx.Proxy(proxy)
@@ -111,16 +112,28 @@ def proxy_accepted_by_httpx(proxy: str) -> bool:
     return True
 
 
-def proxy_has_control_char(proxy: str) -> bool:
-    """代理地址里是否含控制字符 (NUL / 换行 / 制表 / CR 等).
+def proxy_host_accepted(proxy: str) -> bool:
+    """代理地址里的**主机名**是否是消费端认可的形态 (不管协议).
 
-    libcurl 对 host 里的这类字符是**静默截断** (``ho\\x00st`` 实际连 ``ho``) 而不是报错 ——
-    那会让流量走错出口, 比"抓取失败"更坏. httpx2 对它们是拒绝的, 但它同时管协议
-    (不认 socks4), 故不能整体照搬; 这里只取它的**字符**这一面.
+    libcurl 对主机名里的若干字符是**静默剥离**而不是报错: ``ho\\x00st`` 实际连 ``ho``,
+    ``local\\u200bhost`` 实际连 ``localhost`` (零宽空格 / 零宽连接符 / BOM / 软连字符这类
+    格式字符都是复制粘贴时极容易带进来的). 后果不是"抓取失败", 而是**流量走错出口** ——
+    比失败更坏.
 
-    按 URL 的字面形态判定, 不经 ``urlsplit`` —— 它会剥掉这些字符, 正是问题所在.
+    判定问 **httpx2 的 URL 解析**: 它对控制字符、非法 IDNA 主机名一律拒绝, 而这些字符
+    恰恰是 libcurl 会静默改写的那一类.
+
+    为什么不用 ``httpx2.Proxy``: 它**额外**带一个协议白名单 (不认 socks4 / socks4a), 而
+    站点代理**支持** socks4 —— 整体照搬会把合法的站点代理拒掉. ``httpx2.URL`` 只校验 URL
+    本身, 不管协议, 正是这里要的.
+
+    ``urlsplit`` 不可用: 它会剥掉这些字符, 正是问题所在.
     """
-    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in proxy)
+    try:
+        httpx.URL(proxy)
+    except httpx.InvalidURL, ValueError:
+        return False
+    return True
 
 
 def proxy_accepted_by_curl(proxy: str) -> bool:

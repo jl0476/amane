@@ -43,7 +43,7 @@ from ..enums import (
 )
 from ..library.rules import DEFAULT_SUBTITLE_EXTENSIONS
 from ..net.bsk import resolve_bsk_path
-from ..net.egress import proxy_accepted_by_curl, proxy_accepted_by_httpx, proxy_has_control_char
+from ..net.egress import proxy_accepted_by_curl, proxy_accepted_by_httpx, proxy_host_accepted
 from ..organize.path_templates import VIDEO_TEMPLATE_DEFAULT
 from ..parsing import ContentType
 from ..plugins.models import PluginConfig, is_external_source_id
@@ -318,9 +318,10 @@ def _validate_proxy_url(value: str | None) -> str | None:
     站点代理只走抓取 (libcurl), 因此还要问 libcurl 能不能用这个地址 —— 它的语法要求比
     httpx2 严, 只问 httpx2 会放过一批"保存成功但抓取必然失败"的地址.
 
-    同时拒 host 里的控制字符: libcurl 对它们是**静默截断** (``ho\\x00st`` 实际连 ``ho``) 而不是
-    报错 —— 那会让流量走错出口, 比"抓取失败"更坏. 这里不能用 ``proxy_accepted_by_httpx``:
-    它也管协议 (不认 socks4), 而站点代理支持 socks4 —— 故只取它的字符那一面.
+    同时拒主机名里的畸形字符: libcurl 对它们是**静默剥离**而不是报错 (``ho\\x00st`` 实际连
+    ``ho``, ``local\\u200bhost`` 实际连 ``localhost``) —— 那会让流量走错出口, 比"抓取失败"
+    更坏. 这里用 ``proxy_host_accepted`` (只判主机名形态, 不管协议): 不能用
+    ``proxy_accepted_by_httpx``, 它带协议白名单 (不认 socks4), 而站点代理**支持** socks4.
     """
     if value is None or not value.strip():
         return None
@@ -333,8 +334,8 @@ def _validate_proxy_url(value: str | None) -> str | None:
         raise ValueError(f"{_CURL_PROXY_HINT} (当前值无法解析: {exc})") from None
     if parsed.scheme not in _CURL_PROXY_SCHEMES or not hostname:
         raise ValueError(_CURL_PROXY_HINT)
-    if proxy_has_control_char(text):
-        raise ValueError(f"{_CURL_PROXY_HINT} (当前值含控制字符)")
+    if not proxy_host_accepted(text):
+        raise ValueError(f"{_CURL_PROXY_HINT} (当前值的主机名形态不被接受)")
     if not proxy_accepted_by_curl(text):
         raise ValueError(f"{_CURL_PROXY_HINT} (当前值不被抓取栈接受)")
     return text

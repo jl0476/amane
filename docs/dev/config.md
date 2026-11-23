@@ -64,7 +64,11 @@ libcurl 判定只把**语法错**算作不可用: DNS 解析失败与连不上�
 
 **代理串本身**就是凭据 (userinfo 里常是口令), 凡打印它的地方一律脱敏 —— 实现只有一份, 在 `net/redact.py` (`redact_proxy` / `redact_proxy_in_message`), `observability/redact.py::redact_proxy` 由此转出. 触发面不止 libcurl 的报错: 浏览器池也会打印全局代理 (`net/browser.py` 的 "backend ignores global proxy" 警告), 而那个代理**完全合法**、不需要用户犯错. 新增打印代理串的地方一律走 `net/redact.py`, 不要就地写一份.
 
-站点代理还要过一道 httpx2 判定: libcurl 对 host 里的 NUL 之类控制字符是**静默截断** (``ho\x00st`` 实际连 ``ho``) 而不是报错, 那会让流量走错出口 —— 比"抓取失败"更坏. httpx2 对这类字符是拒绝的, 用它当兜底即可堵住.
+站点代理还要过一道**主机名形态**判定 (`net/egress.py::proxy_host_accepted`): libcurl 对主机名里的若干字符是**静默剥离**而不是报错 —— ``ho\x00st`` 实际连 ``ho``, ``local\u200bhost`` 实际连 ``localhost`` (零宽空格 / 零宽连接符 / BOM / 软连字符这类格式字符是复制粘贴时极容易带进来的). 后果不是"抓取失败", 而是**流量走错出口** —— 比失败更坏. 判定问 httpx2 的 **URL 解析** (`httpx2.URL`): 它对控制字符与非法 IDNA 主机名一律拒绝, 而这些字符恰是 libcurl 会静默改写的那一类.
+
+**不能用 `proxy_accepted_by_httpx` 整体照搬**: 它的协议白名单不认 socks4 / socks4a, 而站点代理**支持** socks4 —— 整体照搬会把合法的站点代理拒掉. `httpx2.URL` 只校验 URL 本身、不管协议, 正是这里要的.
+
+`urlsplit` 不可用于这类判定: 它会剥掉这些字符, 正是问题所在.
 
 **两处的反馈方式不同**: 站点代理保存时**拒绝并提示** (422); 全局代理**静默丢弃存成空值** (不落盘、无提示) —— 它写在配置文件里, 拒绝它等于让服务启动失败. 用户文档与前端字段描述都要写明这个差别 (见 `docs/user/network.md`).
 

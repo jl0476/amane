@@ -7,6 +7,7 @@ from amane.net.egress import (
     is_internal_address,
     proxy_accepted_by_curl,
     proxy_accepted_by_httpx,
+    proxy_host_accepted,
 )
 from amane.net.errors import EgressRejected, RequestError
 
@@ -301,3 +302,52 @@ class TestProxyAcceptanceByCurl:
         ):
             assert proxy_accepted_by_httpx(proxy) is True
             assert proxy_accepted_by_curl(proxy) is False
+
+
+class TestProxyHostAcceptance:
+    """主机名形态的判定 (不管协议).
+
+    libcurl 对主机名里的若干字符是**静默剥离**而不是报错 (``ho\\x00st`` 实际连 ``ho``,
+    ``local\\u200bhost`` 实际连 ``localhost``), 后果是流量走错出口. 判定问 httpx2 的 URL 解析.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://ho\x00st:1080",
+            "http://ho\nst:1080",
+            "http://ho\tst:1080",
+            "http://local\u200bhost:1080",
+            "http://lo\ufeffcalhost:1080",
+            "http://local\u00adhost:1080",
+            "http://local\u2060host:1080",
+            "http://local\u034fhost:1080",
+            "http://local\u00a0host:1080",
+        ],
+    )
+    def test_rejects_malformed_host(self, proxy: str):
+        assert proxy_host_accepted(proxy) is False
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://127.0.0.1:1080",
+            "socks5://127.0.0.1:1080",
+            # 协议不在 httpx2 的白名单里, 但**主机名**合法 —— 本站判定不管协议
+            "socks4://127.0.0.1:1080",
+            "socks4a://127.0.0.1:1080",
+            "ftp://127.0.0.1:1080",
+            "http://user:pass@proxy.corp.example.com:8080",
+        ],
+    )
+    def test_accepts_valid_hosts(self, proxy: str):
+        assert proxy_host_accepted(proxy) is True
+
+    def test_distinguishes_from_proxy_check(self):
+        """对照: httpx2 的 ``Proxy`` 带协议白名单, ``URL`` 不带.
+
+        站点代理要判主机名却必须支持 socks4, 故只能用后者.
+        """
+        socks4 = "socks4://127.0.0.1:1080"
+        assert proxy_accepted_by_httpx(socks4) is False
+        assert proxy_host_accepted(socks4) is True

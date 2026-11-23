@@ -181,3 +181,54 @@ def test_redact_hook_url_tolerates_malformed_ports(url: str, expected: str) -> N
     `Recorder.begin` 会在 `redact_hot` 抛 ValueError, 非 SCRAPE 任务丢记录并泄漏日志 handler.
     """
     assert redact_hook_url(url) == expected
+
+
+class TestSiteProxyRedaction:
+    """站点代理的 userinfo 是凭据, 与全局代理同样处理.
+
+    ``redact_hot`` 此前只处理 ``network["proxy"]``, 漏了 ``scraping.site_config[*]["proxy"]``
+    —— 站点代理的口令因此明文进 ``config.hot.json``, 并随**默认**导出 zip 分发.
+    """
+
+    _SECRET = "http://user:SITE-SECRET-PW@site.proxy.example.com:3128"
+
+    def test_site_proxy_userinfo_stripped(self):
+        original = {
+            "scraping": {"site_config": {"dmm": {"proxy": self._SECRET}}},
+            "network": {"proxy": "http://user:GLOBAL-SECRET-PW@proxy.corp.example.com:8080"},
+        }
+
+        redacted = redact_hot(original)
+
+        site_proxy = redacted["scraping"]["site_config"]["dmm"]["proxy"]
+        assert "SITE-SECRET-PW" not in site_proxy
+        assert site_proxy == "http://site.proxy.example.com:3128"
+        # 全局代理仍照旧脱敏
+        assert "GLOBAL-SECRET-PW" not in redacted["network"]["proxy"]
+
+    def test_site_proxy_without_userinfo_untouched(self):
+        """不带 userinfo 的站点代理不是凭据, 不必改写."""
+        original = {"scraping": {"site_config": {"dmm": {"proxy": "http://127.0.0.1:1080"}}}}
+
+        redacted = redact_hot(original)
+
+        assert redacted["scraping"]["site_config"]["dmm"]["proxy"] == "http://127.0.0.1:1080"
+
+    def test_site_proxy_triggers_secrets_file(self):
+        """站点代理带口令时也要触发旁路密文 —— 否则默认导出的 zip 里带着明文."""
+        original = {"scraping": {"site_config": {"dmm": {"proxy": self._SECRET}}}}
+
+        assert needs_secrets_file(original) is True
+
+    def test_site_proxy_without_userinfo_does_not_trigger_secrets(self):
+        original = {"scraping": {"site_config": {"dmm": {"proxy": "http://127.0.0.1:1080"}}}}
+
+        assert needs_secrets_file(original) is False
+
+    def test_redact_hot_does_not_mutate_input(self):
+        """脱敏是只读展示变换 —— 原对象不得被改."""
+        original = {"scraping": {"site_config": {"dmm": {"proxy": self._SECRET}}}}
+
+        redact_hot(original)
+
+        assert original["scraping"]["site_config"]["dmm"]["proxy"] == self._SECRET
