@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from sqlalchemy.engine.url import make_url
 
+from ..net.redact import redact_proxy as net_redact_proxy
 from .models import REDACTION_PLACEHOLDER
 
 # scrape 回放只需这些 section; watcher/worker/logging/sr 对解析无贡献
@@ -155,20 +156,10 @@ def _redact_secret_values(value: object, *, key: object | None = None) -> object
 def redact_proxy(proxy: str) -> str:
     """剥离 proxy URL 中的 userinfo, 保留 scheme/host/port/path.
 
-    脱敏是只读展示变换, 任何配置能保存的字符串都不得令其抛错: `urlsplit` 拒绝的 netloc
-    (全角冒号 / 未闭合 IPv6) 与非法端口一律回退为占位符 —— 否则 `Recorder.begin` 会抛错,
-    **所有**任务都失去记录 (含根本不走代理的任务).
+    实现已下沉到 ``net/redact.py``: 代理串会出现在出站栈与浏览器池的日志里, 留两份实现
+    迟早有一处漏. net 不得反向依赖 observability, 故由 net 侧持有实现, 此处转出.
     """
-    try:
-        parts = urlsplit(proxy)
-        host = parts.hostname
-        port = parts.port
-    except ValueError:
-        return REDACTION_PLACEHOLDER
-    if host is None:
-        return proxy
-    netloc = host if port is None else f"{host}:{port}"
-    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    return net_redact_proxy(proxy)
 
 
 def redact_dsn(dsn: str) -> str:

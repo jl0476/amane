@@ -96,16 +96,31 @@ def proxy_accepted_by_httpx(proxy: str) -> bool:
 
     **以消费端的判定为准**, 不另写一套规则: httpx2 构造代理时按原串校验 URL, 对控制字符、
     非法 IDNA 主机名等一律拒绝; 而 ``urlsplit`` 会把这些字符**剥掉**, 只看它的解析结果
-    就会漏判 —— 同一个地址, validator 看着正常, httpx2 却拒绝, 差异发生在启动期.
+    就会漏判 —— 同一个地址, validator 看着正常, 而 httpx2 却拒绝, 差异发生在启动期.
 
     httpx2 的 ``Proxy`` 与 ``AsyncClient(proxy=...)`` 用同一套 URL 校验, 因此这里直接构造
     ``Proxy`` 即等价.
+
+    注意它**也管协议**: httpx2 不认 socks4 / socks4a. 因此只用它判**全局代理** (那边两个栈
+    都用), 站点代理只用它挑控制字符 —— 见 ``proxy_has_control_char``.
     """
     try:
         httpx.Proxy(proxy)
     except httpx.InvalidURL, ValueError:
         return False
     return True
+
+
+def proxy_has_control_char(proxy: str) -> bool:
+    """代理地址里是否含控制字符 (NUL / 换行 / 制表 / CR 等).
+
+    libcurl 对 host 里的这类字符是**静默截断** (``ho\\x00st`` 实际连 ``ho``) 而不是报错 ——
+    那会让流量走错出口, 比"抓取失败"更坏. httpx2 对它们是拒绝的, 但它同时管协议
+    (不认 socks4), 故不能整体照搬; 这里只取它的**字符**这一面.
+
+    按 URL 的字面形态判定, 不经 ``urlsplit`` —— 它会剥掉这些字符, 正是问题所在.
+    """
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in proxy)
 
 
 def proxy_accepted_by_curl(proxy: str) -> bool:
@@ -116,8 +131,11 @@ def proxy_accepted_by_curl(proxy: str) -> bool:
     libcurl 则直接拒收 (``curl: (5) Unsupported proxy syntax``). 只问 httpx2 会放过一批
     **保存成功但抓取必然失败**的地址.
 
-    同样**不手写字符清单** —— 直接问 libcurl 自己: 设置 ``CURLOPT_PROXY`` 后触发一次
-    ``perform()``, 语法错误在 DNS 解析之前就被拒, 因此不产生网络流量.
+    同样**不手写字符清单** —— 直接问 libcurl 自己: 设置 ``CURLOPT.PROXY`` 后触发一次
+    ``perform()``, 语法错误在 DNS 解析之前就被拒, 因此**语法错**的判定不产生对外流量.
+
+    但地址**合法**时判定会走一次代理握手 (SOCKS 握手 / HTTP CONNECT) —— 那是一次真实的对外
+    连接, 故给 ``_CURL_PROXY_CHECK_TIMEOUT_MS`` 超时上限, 使代理不可达时判定不至于变慢.
 
     只把**语法错**算作不可用: DNS 解析失败 (``Could not resolve proxy``) 与连不上
     (``Failed to connect``) 说明地址本身合法, 只是这台代理现在不可达 —— 那是运行期状态,
@@ -127,7 +145,7 @@ def proxy_accepted_by_curl(proxy: str) -> bool:
     try:
         curl.setopt(CurlOpt.PROXY, proxy)
         curl.setopt(CurlOpt.URL, "http://localhost/")
-        # CONNECT_ONLY: 只建连不收发, 目标固定为 localhost, 不产生对外流量.
+        # CONNECT_ONLY: 只建连不收发, 目标固定为 localhost.
         curl.setopt(CurlOpt.CONNECT_ONLY, 1)
         curl.setopt(CurlOpt.TIMEOUT_MS, _CURL_PROXY_CHECK_TIMEOUT_MS)
         curl.setopt(CurlOpt.NOSIGNAL, 1)

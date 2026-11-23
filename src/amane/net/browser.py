@@ -20,6 +20,7 @@ from ..enums import BrowserBackendName
 from .bsk import BskBackend
 from .errors import FailureKind, FailureReason, RequestError, RequestFailure, classify_block
 from .recording import skip_body_recording
+from .redact import redact_proxy
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -155,7 +156,7 @@ class BrowserPool:
                 return CamoufoxBackend(proxy=self._proxy, default_timeout=self._timeout_ms)
             case BrowserBackendName.BSK:
                 if self._proxy:
-                    logger.warning("bsk backend ignores global proxy", proxy=self._proxy)
+                    logger.warning("bsk backend ignores global proxy", proxy=redact_proxy(self._proxy))
                 return BskBackend(bsk_path=self._bsk_path, default_timeout=self._timeout_ms)
             case BrowserBackendName.SOLVER:
                 return SolverBackend(
@@ -165,7 +166,7 @@ class BrowserPool:
                 )
             case BrowserBackendName.CDP:
                 if self._proxy:
-                    logger.warning("cdp backend ignores global proxy", proxy=self._proxy)
+                    logger.warning("cdp backend ignores global proxy", proxy=redact_proxy(self._proxy))
                 if not self._cdp_endpoint:
                     raise ValueError("cdp backend requires an endpoint")
                 return CdpBackend(endpoint=self._cdp_endpoint, default_timeout=self._timeout_ms)

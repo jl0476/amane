@@ -1463,3 +1463,35 @@ class TestGlobalProxySchemeSetIsExplicit:
 
         assert frozenset({"http", "https", "socks5", "socks5h"}) == _PROXY_SCHEMES
         assert _PROXY_SCHEMES < _CURL_PROXY_SCHEMES
+
+
+class TestSiteProxyControlCharacter:
+    """站点代理也必须拒 host 里的控制字符.
+
+    libcurl 对 host 里的 NUL 是**静默截断** (``ho\\x00st`` 实际连 ``ho``) 而不是报错 ——
+    那会让流量走错出口, 比"抓取失败"更坏. httpx2 对这类字符是拒绝的, 用它当兜底.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://ho\x00st:1080",
+            "http://ho\nst:1080",
+            "http://ho\tst:1080",
+            "http://ho\rst:1080",
+        ],
+    )
+    def test_site_proxy_rejected(self, proxy: str):
+        with pytest.raises(ValidationError):
+            SiteConfig.model_validate({"proxy": proxy})
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "http://ho\x00st:1080",
+            "http://ho\nst:1080",
+        ],
+    )
+    def test_global_proxy_dropped(self, proxy: str):
+        """全局代理本就靠 httpx 那道, 这里只作对照."""
+        assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None

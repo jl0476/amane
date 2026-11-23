@@ -904,3 +904,72 @@ def test_pool_rejects_cdp_backend_without_endpoint() -> None:
 
     with pytest.raises(ValueError, match="endpoint"):
         pool._create(BrowserBackendName.CDP)
+
+
+class TestProxyCredentialNotLeaked:
+    """打印代理串的地方一律脱敏.
+
+    代理的 userinfo 里常是口令, 而代理串**本身**就是凭据 —— 不只是 libcurl 的报错会回显它,
+    浏览器池的 "backend ignores global proxy" 警告也会直接打印全局代理原串. 那个代理
+    **完全合法**, 不需要用户犯错.
+    """
+
+    _SECRET_PROXY = "http://user:SECRET-PASSWORD-XYZ@proxy.corp.example.com:8080"
+
+    @pytest.mark.parametrize("backend", [BrowserBackendName.CDP, BrowserBackendName.BSK])
+    def test_backend_warning_drops_proxy_credentials(self, backend: BrowserBackendName, tmp_path):
+        """真走 ``BrowserPool._create`` 并检查**真实 app.log 文件**的内容.
+
+        不 mock structlog —— 那样挡不住"接上了但没真跑"的缺陷.
+        """
+        import logging
+
+        import structlog
+
+        from amane.observability.logging import setup_logging
+
+        log_dir = tmp_path / "logs"
+        log_dir.mkdir()
+        root = logging.getLogger("amane")
+        # 必须连 structlog 的配置一起存回: setup_logging 会改它, 而别的用例靠它把日志打到
+        # stdout (capsys 断言). 只复原 root logger 的话, 同 worker 里的后续用例会静默失收.
+        saved_handlers = list(root.handlers)
+        saved_level = root.level
+        saved_structlog = structlog.get_config()
+        root.handlers.clear()
+        try:
+            setup_logging(level="INFO", log_dir=log_dir)
+            pool = BrowserPool(
+                default_backend=backend,
+                solver_url="http://solver.test:8191",
+                proxy=self._SECRET_PROXY,
+                web_client=_FakeWeb([]),  # type: ignore[arg-type]
+                timeout_ms=1000,
+                cdp_endpoint="http://127.0.0.1:9222",
+            )
+            pool._create(backend)
+        finally:
+            for handler in list(root.handlers):
+                handler.flush()
+                handler.close()
+            root.handlers.clear()
+            root.handlers.extend(saved_handlers)
+            root.setLevel(saved_level)
+            structlog.configure(**saved_structlog)
+
+        log_text = (log_dir / "app.log").read_text(encoding="utf-8")
+        assert "SECRET-PASSWORD-XYZ" not in log_text
+        # 主机与端口保留, 排障仍看得出走了哪个代理.
+        assert "proxy.corp.example.com:8080" in log_text
+
+    def test_redact_proxy_drops_userinfo(self):
+        from amane.net.redact import redact_proxy
+
+        assert redact_proxy(self._SECRET_PROXY) == "http://proxy.corp.example.com:8080"
+
+    def test_redact_proxy_handles_missing_host(self):
+        """hostname 为空时**不能**原样返回 —— 那条分支的输入仍可能带 userinfo."""
+        from amane.net.redact import REDACTION_PLACEHOLDER, redact_proxy
+
+        assert redact_proxy("http://user:pass@") == REDACTION_PLACEHOLDER
+        assert redact_proxy("not a url") == REDACTION_PLACEHOLDER

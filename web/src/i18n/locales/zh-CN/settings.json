@@ -311,7 +311,7 @@
           },
           "proxy": {
             "label": "站点代理",
-            "description": "该站点专用的代理地址, 留空使用全局代理; 关闭「使用代理」时该站点直连; 支持 http / https / socks4 / socks4a / socks5 / socks5h"
+            "description": "该站点专用的代理地址, 留空使用全局代理; 关闭「使用代理」时该站点直连; 支持 http / https / socks4 / socks4a / socks5 / socks5h. 地址不被接受时保存会被拒绝并给出提示"
           },
           "use_browser": {
             "label": "浏览器策略",
@@ -504,7 +504,7 @@
     "network": {
       "proxy": {
         "label": "代理",
-        "description": "HTTP/SOCKS5 代理地址 (如 socks5://127.0.0.1:1080); 支持 http / https / socks5 / socks5h"
+        "description": "HTTP/SOCKS5 代理地址 (如 socks5://127.0.0.1:1080); 支持 http / https / socks5 / socks5h. 地址不被接受时会被静默丢弃存成空值, 请确认字段仍有值"
       },
       "timeout": {
         "label": "请求超时",

@@ -20,6 +20,7 @@ from curl_cffi.requests import AsyncSession, BrowserTypeLiteral, Response
 from .egress import EgressPolicy, ensure_http_scheme
 from .errors import FailureKind, RequestError, RequestFailure
 from .recording import NOTIFICATION_SITE_TAG, get_bound_http_recorder, skip_body_recording
+from .redact import redact_proxy_in_message
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -292,29 +293,6 @@ def _log_safe_url(url: str) -> str:
     return f"{parts.scheme}://{netloc}***"
 
 
-def _redact_proxy_in_message(message: str, proxy: str | None) -> str:
-    """把错误原文里的代理地址换成脱敏形态.
-
-    libcurl 的报错会**原样回显**代理串 (``Unsupported proxy syntax in '<代理>'``), 而代理的
-    userinfo 里常是口令 —— 直接落进日志即等于把凭据写盘. 本函数只做字符串替换, 不解析代理,
-    因此对任何形态 (含 libcurl 自己判为非法的) 都不会抛错.
-    """
-    if not proxy or proxy not in message:
-        return message
-    try:
-        parts = urlsplit(proxy)
-        host = parts.hostname
-        port = parts.port
-    except ValueError:
-        # urlsplit 拒绝的 netloc: 整个代理串不可解析, 无法只留 host —— 整段替掉.
-        return message.replace(proxy, "***")
-    if host is None:
-        return message.replace(proxy, "***")
-    netloc = host if port is None else f"{host}:{port}"
-    safe = f"{parts.scheme}://{netloc}"
-    return message.replace(proxy, safe)
-
-
 # 失败响应正文保留上限 (防大响应驻留内存)
 _FAILURE_BODY_LIMIT = 64 * 1024
 
@@ -559,7 +537,7 @@ class WebClient:
                 # libcurl 的报错会原样回显代理串 (含 userinfo 里的口令), 落日志前脱敏.
                 failure = RequestFailure(
                     kind=FailureKind.CURL,
-                    message=f"curl error: {_redact_proxy_in_message(str(e), request_proxy)}",
+                    message=f"curl error: {redact_proxy_in_message(str(e), request_proxy)}",
                 )
                 should_retry = True
             except TimeoutError:

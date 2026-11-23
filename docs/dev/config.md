@@ -62,7 +62,11 @@ Worker 替换不取消运行中任务: `_rebuild()` 构建新 worker 后旧 work
 
 libcurl 判定只把**语法错**算作不可用: DNS 解析失败与连不上说明地址本身合法, 只是这台代理此刻不可达, 拒绝它会让"代理暂时离线"的实例连配置都保存不了.
 
-libcurl 的报错会**原样回显代理串** (含 userinfo 里的口令), 落日志前须经 `net/http.py::_redact_proxy_in_message` 脱敏 —— 否则任何畸形代理都能把口令写进 `app.log`.
+**代理串本身**就是凭据 (userinfo 里常是口令), 凡打印它的地方一律脱敏 —— 实现只有一份, 在 `net/redact.py` (`redact_proxy` / `redact_proxy_in_message`), `observability/redact.py::redact_proxy` 由此转出. 触发面不止 libcurl 的报错: 浏览器池也会打印全局代理 (`net/browser.py` 的 "backend ignores global proxy" 警告), 而那个代理**完全合法**、不需要用户犯错. 新增打印代理串的地方一律走 `net/redact.py`, 不要就地写一份.
+
+站点代理还要过一道 httpx2 判定: libcurl 对 host 里的 NUL 之类控制字符是**静默截断** (``ho\x00st`` 实际连 ``ho``) 而不是报错, 那会让流量走错出口 —— 比"抓取失败"更坏. httpx2 对这类字符是拒绝的, 用它当兜底即可堵住.
+
+**两处的反馈方式不同**: 站点代理保存时**拒绝并提示** (422); 全局代理**静默丢弃存成空值** (不落盘、无提示) —— 它写在配置文件里, 拒绝它等于让服务启动失败. 用户文档与前端字段描述都要写明这个差别 (见 `docs/user/network.md`).
 
 ## TOML 持久化
 

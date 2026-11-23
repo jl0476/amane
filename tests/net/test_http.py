@@ -1228,19 +1228,19 @@ class TestProxyCredentialNotLeaked:
         assert "proxy host:8080" in message
 
     def test_redaction_helper_keeps_host_drops_userinfo(self):
-        from amane.net.http import _redact_proxy_in_message
+        from amane.net.redact import redact_proxy_in_message
 
         raw = f"curl: (5) Unsupported proxy syntax in '{self._SECRET_PROXY}': Bad hostname."
-        safe = _redact_proxy_in_message(raw, self._SECRET_PROXY)
+        safe = redact_proxy_in_message(raw, self._SECRET_PROXY)
 
         assert "SECRET-PASSWORD-XYZ" not in safe
         assert "proxy host:8080" in safe
 
     def test_redaction_helper_tolerates_unparsable_proxy(self):
         """urlsplit 拒绝的 netloc: 整段替掉, 不抛错."""
-        from amane.net.http import _redact_proxy_in_message
+        from amane.net.redact import redact_proxy_in_message
 
         raw = "curl error: bad proxy 'http://u:p@host：8080'"
-        safe = _redact_proxy_in_message(raw, "http://u:p@host：8080")
+        safe = redact_proxy_in_message(raw, "http://u:p@host：8080")
 
         assert "u:p" not in safe
