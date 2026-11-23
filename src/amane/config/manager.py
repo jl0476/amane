@@ -288,19 +288,37 @@ _PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks5", "soc
 """curl 接受的代理协议; 地址必须带协议, 否则无法区分 http 与 socks."""
 
 
+_PROXY_HINT = (
+    f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(_PROXY_SCHEMES))}"
+)
+
+
 def _validate_proxy_url(value: str | None) -> str | None:
-    """校验代理地址; 空白归一为未配置. `urlsplit` 拒绝的字符串同样视为非法."""
+    """严格校验站点代理地址; 空白归一为未配置.
+
+    `urlsplit` 拒绝的字符串 (全角冒号 / 未闭合 IPv6) 与非法端口同样视为非法.
+    """
     if value is None or not value.strip():
         return None
-    hint = f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(_PROXY_SCHEMES))}"
     try:
         parsed = urlsplit(value)
         hostname = parsed.hostname
         _ = parsed.port  # 非法端口在此抛错
     except ValueError as exc:
-        raise ValueError(f"{hint} (当前值无法解析: {exc})") from None
+        raise ValueError(f"{_PROXY_HINT} (当前值无法解析: {exc})") from None
     if parsed.scheme not in _PROXY_SCHEMES or not hostname:
-        raise ValueError(hint)
+        raise ValueError(_PROXY_HINT)
+    return value
+
+
+def _normalize_global_proxy(value: str | None) -> str | None:
+    """全局代理地址只归一化空白, **不**拒绝格式.
+
+    全局代理写在配置文件里, 拒绝它等于让服务启动失败 —— 一次手误不该让整个实例起不来.
+    格式错误在真正使用时才暴露 (出站层报连接错误), 脱敏层另有容错, 不会连带丢任务记录.
+    """
+    if value is None or not value.strip():
+        return None
     return value
 
 
@@ -719,7 +737,11 @@ class BrowserConfig(BaseModel):
 
 class NetworkConfig(BaseModel):
     proxy: str | None = None
-    """全局代理; 与 ``SiteConfig.proxy`` 同一校验 (必须带协议)."""
+    """全局代理; 建议带协议 (如 ``http://127.0.0.1:7890``).
+
+    与 ``SiteConfig.proxy`` 不同: 这里**不**因格式问题拒绝保存 —— 配置文件里的一个手误
+    不该让服务起不来. 格式错误在真正出站时才暴露.
+    """
     timeout: float = Field(default=10.0, ge=5.0, le=300.0)
     max_retries: int = Field(default=2, ge=0, le=10)
     """首次请求之外的重试次数 (``2`` → 最多发 3 次请求); 0 表示不重试. 名字为兼容既有配置保留."""
@@ -742,8 +764,8 @@ class NetworkConfig(BaseModel):
 
     @field_validator("proxy")
     @classmethod
-    def _validate_proxy(cls, v: str | None) -> str | None:
-        return _validate_proxy_url(v)
+    def _normalize_proxy(cls, v: str | None) -> str | None:
+        return _normalize_global_proxy(v)
 
 
 class WorkerConfig(BaseModel):

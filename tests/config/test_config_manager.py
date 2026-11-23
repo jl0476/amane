@@ -555,17 +555,20 @@ class TestSiteProxy:
             SiteConfig(proxy=value)
 
     @pytest.mark.parametrize(
-        ("value", "match"),
+        "value",
         [
-            pytest.param("http://u:p@host：8080", "无法解析", id="全角冒号"),
-            pytest.param("http://u:p@host:99999", "无法解析", id="端口越界"),
-            pytest.param("127.0.0.1:1080", "必须带协议", id="无协议"),
+            "http://u:p@host：8080",
+            "http://u:p@host:99999",
+            "127.0.0.1:1080",
         ],
     )
-    def test_network_config_rejects_malformed(self, value: str, match: str):
-        """O-15: 全局代理的保存期校验 —— 畸形值必须在配置加载阶段被拒."""
-        with pytest.raises(ValidationError, match=match):
-            HotSettings.model_validate({"network": {"proxy": value}})
+    def test_network_config_accepts_malformed(self, value: str):
+        """全局代理**不**因格式问题拒绝保存: 配置里的手误不该让服务起不来.
+
+        严格校验只用于站点代理; 全局代理的格式错误在真正出站时才暴露.
+        """
+        settings = HotSettings.model_validate({"network": {"proxy": value}})
+        assert settings.network.proxy == value
 
     def test_defaults(self):
         cfg = SiteConfig()

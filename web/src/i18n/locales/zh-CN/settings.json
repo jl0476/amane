@@ -16,7 +16,10 @@
     "common": "整理通用",
     "naming": "命名模板",
     "nfo": "NFO 写入",
-    "metadata": "图片策略"
+    "metadata": "图片策略",
+    "notifications": "出站通知",
+    "r18": "R18 处理",
+    "plugins": "插件"
   },
   "config": {
     "loadError": "加载配置失败"

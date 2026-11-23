@@ -16,7 +16,10 @@
     "common": "Organize",
     "naming": "Naming",
     "nfo": "NFO",
-    "metadata": "Images"
+    "metadata": "Images",
+    "notifications": "Outbound notifications",
+    "r18": "R18 handling",
+    "plugins": "Plugins"
   },
   "config": {
     "loadError": "Failed to load configuration"
