@@ -197,8 +197,30 @@ async def test_backend_endpoint_probe(
     body = resp.json()
     assert body["backend"] == backend
     assert body["available"] is True
-    assert body["detail"] == expected_detail
     assert seen["url"] == "http://10.0.0.9:1234"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_backend_endpoint_probe_does_not_echo_peer_payload(
+    client: HttpxClient, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-01: 对端应答原文不得回显到响应体 —— 本端点可被编程调用, 回显等于批量读取通道."""
+
+    async def fake_probe(url: str) -> BackendProbe:
+        return BackendProbe(
+            backend=BrowserBackendName.SOLVER,
+            available=False,
+            detail="INTERNAL-SECRET-DATA-12345",
+        )
+
+    monkeypatch.setattr("amane.api.routes.network.probe_solver", fake_probe)
+
+    resp = await client.post("network/backend/probe", json={"backend": "solver", "url": "http://10.0.0.9:1234"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["available"] is False
+    assert "INTERNAL-SECRET-DATA-12345" not in resp.text
 
 
 @pytest.mark.asyncio(loop_scope="function")

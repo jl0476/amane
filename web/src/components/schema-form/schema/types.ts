@@ -8,6 +8,9 @@
 /** Widget types supported by the schema form system */
 export type AmaneWidget = "PathPicker" | "LibraryPicker" | string;
 
+/** 浏览器后端名 (与 API 的 BrowserBackendName 同一取值集). */
+export type BrowserBackendName = "off" | "patchright" | "camoufox" | "bsk" | "solver" | "cdp";
+
 export interface AmaneBaseExtensions {
   "x-widget"?: AmaneWidget;
   "x-hidden"?: boolean;
@@ -29,7 +32,7 @@ export interface AmaneTextExtensions extends AmaneBaseExtensions {
    * 该字段的地址可先试再存: 字段旁出现「测试」按钮, 按当前输入值调用
    * `POST /api/network/backend/probe` 并就地显示结论. 值是后端枚举名 (solver / cdp).
    */
-  "x-probe-backend"?: string;
+  "x-probe-backend"?: BrowserBackendName;
 }
 
 /** 仅用于 x-widget: "PathPicker" 的 string 字段 */

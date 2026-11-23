@@ -562,13 +562,13 @@ class TestSiteProxy:
             "127.0.0.1:1080",
         ],
     )
-    def test_network_config_accepts_malformed(self, value: str):
-        """全局代理**不**因格式问题拒绝保存: 配置里的手误不该让服务起不来.
+    def test_network_config_drops_malformed(self, value: str):
+        """全局代理的畸形值降为未配置 —— 不抛错, 也不留一个起不来的配置.
 
-        严格校验只用于站点代理; 全局代理的格式错误在真正出站时才暴露.
+        严格校验只用于站点代理; 全局代理降级处理, 见 TestMalformedProxySurvivability.
         """
         settings = HotSettings.model_validate({"network": {"proxy": value}})
-        assert settings.network.proxy == value
+        assert settings.network.proxy is None
 
     def test_defaults(self):
         cfg = SiteConfig()
@@ -1165,3 +1165,61 @@ def test_changed_site_config_keys_ignores_other_sections() -> None:
 
     assert manager.changed_site_config_keys({"network": {"timeout": 20.0}}) == ()
     assert manager.changed_site_config_keys({"scraping": {"crop_poster": False}}) == ()
+
+
+# ---------------------------------------------------------------------------
+# 畸形代理不得让服务起不来 (P1-01)
+# ---------------------------------------------------------------------------
+
+
+class TestMalformedProxySurvivability:
+    """畸形全局代理: 服务必须仍能启动, 且实例不会因它进入不可自愈状态.
+
+    背景: `httpx.AsyncClient(proxy=...)` 在构造时校验代理地址, 畸形值会让网络栈构建失败.
+    若配置加载期不丢弃它, 一份手误的配置文件就能让实例 BOOT FAILED.
+    """
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
+            "192.168.50.68:6789",  # 无协议
+            "http://u:p@host：8080",  # 全角冒号
+            "http://u:p@host:99999",  # 端口越界
+        ],
+    )
+    def test_malformed_proxy_dropped_at_load(self, tmp_path: Path, proxy: str):
+        """加载期把畸形代理降为未配置, 而不是抛错."""
+        config_path = tmp_path / "config.toml"
+        config_path.write_text(f'[network]\nproxy = "{proxy}"\n', encoding="utf-8")
+        with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+            cold = ColdSettings()
+
+        mgr = ConfigManager.with_cold(cold)
+
+        assert mgr.hot.network.proxy is None
+
+    def test_malformed_proxy_in_file_does_not_block_startup(self, tmp_path: Path):
+        """含畸形代理的 config.toml 必须能加载完 —— 加载期就是启动期的配置解析."""
+        config_path = tmp_path / "config.toml"
+        config_path.write_text('[network]\nproxy = "192.168.50.68:6789"\n', encoding="utf-8")
+        with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+            cold = ColdSettings()
+
+        mgr = ConfigManager.with_cold(cold)
+
+        # 网络栈用这个值构建 httpx 客户端; 畸形值已被丢弃, 因此构造不会抛
+        from amane.net.http import RateLimiters, WebClient
+
+        client = WebClient(proxy=mgr.hot.network.proxy, limiters=RateLimiters())
+        assert client is not None
+
+    def test_valid_proxy_kept(self, tmp_path: Path):
+        """合法代理不受影响 —— 丢弃不能误伤."""
+        config_path = tmp_path / "config.toml"
+        config_path.write_text('[network]\nproxy = "http://192.168.50.68:6789"\n', encoding="utf-8")
+        with patch.dict(os.environ, {"AMANE_DATA_DIR": str(tmp_path)}, clear=False):
+            cold = ColdSettings()
+
+        mgr = ConfigManager.with_cold(cold)
+
+        assert mgr.hot.network.proxy == "http://192.168.50.68:6789"

@@ -1,6 +1,7 @@
 """配置 API 端点的集成测试"""
 
 import asyncio
+import tomllib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -174,6 +175,42 @@ class TestConfigRebuild:
         assert resp.status_code == 200
         assert runtime.browser is rebuilt
         assert rebuilt._closed is False
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_rebuild_failure_does_not_persist_config(self, client: AsyncClient, app, monkeypatch):
+        """P1-01: 重建失败时磁盘上必须还是旧配置 —— 否则下次启动 BOOT FAILED 且无法自愈."""
+        config = app.state.runtime.config
+        config_path = config.cold.config_path
+        before = config_path.read_bytes() if config_path.exists() else b""
+        previous = config.hot.model_copy(deep=True)
+
+        async def boom() -> None:
+            raise RuntimeError("rebuild exploded")
+
+        monkeypatch.setattr(app.state.runtime, "apply_rebuild", boom)
+
+        resp = await client.patch("config", json={"worker": {"concurrency": 7}})
+
+        assert resp.status_code == 500
+        # 内存已回滚到改动前
+        assert config.hot.worker.concurrency == previous.worker.concurrency
+        # 磁盘也还是旧值 —— 这是"下次能起来"的关键
+        after = config_path.read_bytes() if config_path.exists() else b""
+        assert after == before
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_successful_update_persists_config(self, client: AsyncClient, app):
+        """对照组: 重建成功后配置确实落盘 (否则上一条的"没落盘"是假阳性)."""
+        config = app.state.runtime.config
+        config_path = config.cold.config_path
+
+        resp = await client.patch("config", json={"worker": {"concurrency": 9}})
+
+        assert resp.status_code == 200
+        assert config.hot.worker.concurrency == 9
+        assert config_path.exists()
+        data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        assert data["worker"]["concurrency"] == 9
 
 
 class TestSyntaxSwitchValidatesLibraries:

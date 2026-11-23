@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import structlog
 from fastapi import APIRouter, HTTPException
 
 from ...crawlers.connectivity import ConnectivityChecker, SourceCheck
@@ -20,6 +21,7 @@ from ..models import (
 )
 
 router = APIRouter(prefix="/network", tags=["network"])
+logger = structlog.get_logger(__name__)
 
 
 def _item(check: SourceCheck) -> ConnectivityItemResponse:
@@ -91,10 +93,13 @@ async def probe_backend_endpoint(req: BackendEndpointProbeRequest) -> BackendEnd
             status_code=400,
             detail="该后端不是地址型, 请用「网络 → 浏览器渲染」面板的可用性列表查看.",
         )
+    # 对端应答原文只进服务端日志, 不回显到响应体: 本端点可被编程调用, 回显等于
+    # 提供一条批量读取"任意地址回了什么"的通道 (含对端注入的任意文本).
+    logger.info("backend endpoint probed", backend=str(probe.backend), available=probe.available, detail=probe.detail)
     return BackendEndpointProbeResponse(
         backend=probe.backend,
         available=probe.available,
-        detail=probe.detail,
+        detail=None if probe.available else "不可用, 详见服务日志",
         version=probe.version,
     )
 

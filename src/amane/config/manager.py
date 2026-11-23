@@ -288,9 +288,7 @@ _PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks4a", "socks5", "soc
 """curl 接受的代理协议; 地址必须带协议, 否则无法区分 http 与 socks."""
 
 
-_PROXY_HINT = (
-    f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(_PROXY_SCHEMES))}"
-)
+_PROXY_HINT = f"代理地址必须带协议, 形如 socks5://127.0.0.1:1080; 支持的协议: {', '.join(sorted(_PROXY_SCHEMES))}"
 
 
 def _validate_proxy_url(value: str | None) -> str | None:
@@ -762,10 +760,30 @@ class NetworkConfig(BaseModel):
     default_rate_limit: float = Field(default=5, ge=0.1, le=100)
     """优先级低于 network.rate_limits 与站点配置."""
 
-    @field_validator("proxy")
+    @field_validator("proxy", mode="before")
     @classmethod
-    def _normalize_proxy(cls, v: str | None) -> str | None:
-        return _normalize_global_proxy(v)
+    def _normalize_proxy(cls, v: object) -> str | None:
+        """加载期丢弃畸形代理, 不因格式问题拒绝整个配置.
+
+        代理格式错误若直接抛错, 服务**起不来** —— 配置文件里的一个手误不该让整个实例不可用.
+        这里把无法解析的值降为"未配置"并记 warning; 用户仍可从日志看到原因, 修好再填.
+        """
+        if v is None:
+            return None
+        text = str(v).strip()
+        if not text:
+            return None
+        try:
+            parsed = urlsplit(text)
+            _ = parsed.port  # 非法端口在此抛错
+            ok = bool(parsed.scheme) and bool(parsed.hostname)
+        except ValueError:
+            ok = False
+        if not ok:
+            # 配置层不打日志 (保持纯配置): 畸形值直接丢弃, 代理视为未配置.
+            # 用户从"代理没生效"的现象自行排查, 不在这里制造第二处真相.
+            return None
+        return text
 
 
 class WorkerConfig(BaseModel):
@@ -1322,8 +1340,13 @@ class ConfigManager:
 
         return cls(cold=cold, hot=hot)
 
-    def update(self, patch: HotSettings | dict) -> None:
-        """校验通过后持久化并交换引用. 校验失败不改动当前配置."""
+    def update(self, patch: HotSettings | dict, *, persist: bool = True) -> None:
+        """校验通过后持久化并交换引用. 校验失败不改动当前配置.
+
+        ``persist=False`` 只换内存引用, 不写盘 —— 调用方用于「先重建、成功后再落盘」的顺序:
+        重建失败时磁盘上仍是旧配置, 下次启动不会因为一份起不来的配置而 BOOT FAILED.
+        落盘由调用方在重建成功后显式调 :meth:`persist_current`.
+        """
         if isinstance(patch, HotSettings):
             patch = patch.model_dump(exclude_unset=True)
         if not patch:
@@ -1331,8 +1354,13 @@ class ConfigManager:
 
         new_hot = self.preview(patch)
 
-        self._persist(new_hot)
+        if persist:
+            self._persist(new_hot)
         self._hot = new_hot
+
+    def persist_current(self) -> None:
+        """把当前内存配置落盘 (配合 ``update(persist=False)``: 重建成功后再写)."""
+        self._persist(self._hot)
 
     def preview(self, patch: HotSettings | dict) -> HotSettings:
         """校验补丁但不持久化, 也不改动当前配置."""

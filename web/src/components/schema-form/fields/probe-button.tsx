@@ -3,10 +3,11 @@ import { IconPlayerPlay } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { probeBackendEndpoint } from "@/client";
+import type { BrowserBackendName } from "../schema/types";
 
 interface ProbeButtonProps {
   /** 后端枚举名 (solver / cdp), 与后端 schema 的 `x-probe-backend` 一致. */
-  backend: string;
+  backend: BrowserBackendName;
   /** 当前输入框里的地址; 空串时不发请求. */
   url: string;
 }
@@ -22,7 +23,7 @@ export function ProbeButton({ backend, url }: ProbeButtonProps) {
   const mutation = useMutation({
     mutationFn: async () => {
       const resp = await probeBackendEndpoint({
-        body: { backend: backend as never, url },
+        body: { backend, url },
       });
       return resp.data;
     },

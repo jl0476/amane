@@ -76,6 +76,7 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
     """先用当前会话的插件目录校验新路由和插件配置, 再持久化."""
     changed_sections = list(req.keys())
     logger.info("config update requested", sections=changed_sections)
+    previous_hot = config.hot.model_copy(deep=True)
 
     try:
         preview = config.preview(req)
@@ -90,12 +91,21 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
                 strict_reference_checks=True,
                 written_site_config_keys=config.changed_site_config_keys(req),
             )
-        config.update(req)
+        # 两阶段落盘: 先只换内存引用, 重建成功后才写盘.
+        # 否则重建失败时磁盘上已是新配置 —— 界面报 500, 但下次启动会带着这份起不来的配置 BOOT FAILED.
+        config.update(req, persist=False)
     except (KeyError, ValidationError, ValueError) as e:
         logger.warning("config update rejected", error=str(e), sections=changed_sections)
         raise HTTPException(status_code=422, detail=str(e)) from e
 
-    await runtime.apply_rebuild()
+    try:
+        await runtime.apply_rebuild()
+    except Exception:
+        # 重建失败: 回滚内存配置 (persist=False —— 磁盘上本来就还是旧值, 不能再写一次).
+        config.update(previous_hot, persist=False)
+        logger.exception("runtime rebuild failed after config update", sections=changed_sections)
+        raise HTTPException(status_code=500, detail="配置生效失败, 已回滚到改动前的配置.") from None
+    config.persist_current()
     logger.info("runtime rebuilt after config update", sections=changed_sections)
 
     await runtime.event_bus.broadcast(Event(type=EventType.LOG, data={"type": "config.updated"}))
