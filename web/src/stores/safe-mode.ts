@@ -40,20 +40,6 @@ function writeStoredSafeMode(safeMode: boolean): void {
   }
 }
 
-export const useSafeModeStore = create<SafeModeState>((set) => ({
-  safeMode: readStoredSafeMode(),
-  setSafeMode: (safeMode) => {
-    writeStoredSafeMode(safeMode);
-    set({ safeMode });
-  },
-  toggleSafeMode: () =>
-    set((s) => {
-      const next = !s.safeMode;
-      writeStoredSafeMode(next);
-      return { safeMode: next };
-    }),
-}));
-
 /**
  * 把安全模式状态写到根元素上, 由 `global.css` 据此模糊页面上的图片.
  *
@@ -62,12 +48,28 @@ export const useSafeModeStore = create<SafeModeState>((set) => ({
  *
  * 模块加载时即写一次: 本模块被壳组件导入, 早于首次渲染, 页面打开的第一帧就是模糊的.
  */
-export function applySafeModeAttribute(safeMode: boolean): void {
+function applySafeModeAttribute(safeMode: boolean): void {
   if (safeMode) {
     document.documentElement.dataset.amaneSafeMode = "";
   } else {
     delete document.documentElement.dataset.amaneSafeMode;
   }
 }
+
+export const useSafeModeStore = create<SafeModeState>((set) => ({
+  safeMode: readStoredSafeMode(),
+  setSafeMode: (safeMode) => {
+    writeStoredSafeMode(safeMode);
+    applySafeModeAttribute(safeMode);
+    set({ safeMode });
+  },
+  toggleSafeMode: () =>
+    set((s) => {
+      const next = !s.safeMode;
+      writeStoredSafeMode(next);
+      applySafeModeAttribute(next);
+      return { safeMode: next };
+    }),
+}));
 
 applySafeModeAttribute(useSafeModeStore.getState().safeMode);

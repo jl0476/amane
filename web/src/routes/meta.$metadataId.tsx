@@ -197,6 +197,17 @@ function TitleDetailPage() {
     setPosterBroken(false);
   }
 
+  // 安全模式开启时收起正在播放的预告片: 播放器随安全模式卸载, 但"正在播放"的状态不会自己复位,
+  // 关闭安全模式后它会立刻又出现 —— 用户看到的是自己关掉安全模式的一瞬间, 预告片自己播了起来.
+  // 与上面的条目切换同形: 在渲染期调整, 不放进 effect.
+  const [prevSafeMode, setPrevSafeMode] = useState(safeMode);
+  if (safeMode !== prevSafeMode) {
+    setPrevSafeMode(safeMode);
+    if (safeMode) {
+      setPlayingTrailer(false);
+    }
+  }
+
   const { data, isLoading, isError } = useQuery({
     ...getMetadataOptions({ path: { metadata_id: id } }),
     enabled: validId,
@@ -513,7 +524,7 @@ function TitleDetailPage() {
             )}
             {!playingTrailer && <FilePhaseOverlay phase={item.file_phase} />}
 
-            {playingTrailer && trailerUrl != null ? (
+            {playingTrailer && trailerUrl != null && !safeMode ? (
               <>
                 {/* 绝对定位铺满封面所在的盒子: 盒子的高度由封面撑住, 播放器不能改写它.
                     失败提示与点播面板同形: 播放器不渲染, 黑底给出说明. */}
