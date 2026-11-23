@@ -77,6 +77,7 @@ import { CommentSection } from "@/components/media/comment-section";
 import { PlaybackPanel } from "@/components/media/playback-panel";
 import { LazyPlaybackPlayer } from "@/components/media/playback-player-lazy";
 import type { SeekRequest } from "@/components/media/playback-player";
+import { useSafeModeStore } from "@/stores/safe-mode";
 
 /**
  * `t` 是评论时间戳跳转的目标秒数: 写进地址栏以便分享与刷新后定位, 因此可以非整数以外的任何值
@@ -139,6 +140,8 @@ function TitleDetailPage() {
   const { t } = useTranslation(["metadata", "library", "common"]);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // 安全模式禁止播放: 预告片按钮不出现, 点播面板给出说明 (见 `playback-panel.tsx`).
+  const safeMode = useSafeModeStore((s) => s.safeMode);
   const [editOpen, setEditOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [cropOpen, setCropOpen] = useState(false);
@@ -451,8 +454,9 @@ function TitleDetailPage() {
     setPlayingTrailer(true);
   }
 
+  // 安全模式禁止播放: 预告片按钮不出现. 面板里的点播同此 (见 `components/media/playback-panel.tsx`).
   const trailerPlayButton =
-    trailerUrl != null ? (
+    trailerUrl != null && !safeMode ? (
       <ActionIcon
         variant="filled"
         color="dark"
@@ -597,7 +601,7 @@ function TitleDetailPage() {
                     {t("detail.coverUnavailable")}
                   </Text>
                 )}
-                {trailerUrl != null && (
+                {trailerUrl != null && !safeMode && (
                   <ActionIcon
                     variant="filled"
                     color="dark"

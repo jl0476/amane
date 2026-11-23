@@ -34,6 +34,7 @@ import { LazyPlaybackPlayer } from "@/components/media/playback-player-lazy";
 import { extractErrorMessage } from "@/lib/api-error";
 import { apiFetch } from "@/lib/api-token";
 import { orderPlaybackSources } from "@/lib/media/source-order";
+import { useSafeModeStore } from "@/stores/safe-mode";
 import { useUIStore } from "@/stores/ui";
 
 const EMPTY_SOURCES: PlaybackSourceOption[] = [];
@@ -308,6 +309,9 @@ export function PlaybackPanel({
   onCanSeekChange: (canSeek: boolean) => void;
 }) {
   const { t } = useTranslation("metadata");
+  // 安全模式禁止播放: 来源列表仍可取 (它不调用插件, 不发任何上游请求), 但流探测会真的取流,
+  // 因此连探测请求都不发 —— 播放源本身也是隐私的一部分.
+  const safeMode = useSafeModeStore((s) => s.safeMode);
   // 来源列表不调用插件, 因此打开面板即可渲染; 探测推迟到用户切换到某个来源时执行.
   const sourcesQuery = useQuery({
     ...listPlaybackSourcesOptions(),
@@ -329,11 +333,12 @@ export function PlaybackPanel({
   // 来源列表变化后原选择可能不存在 (来源被停用或卸载), 此时回退到第一个来源.
   const source = sources.find((item) => item.source_id === pickedSourceId) ?? sources[0];
   // 当前来源的流在挂载时与切换来源时加载; 没有来源时查询不启用, 不发出请求.
+  // 安全模式下不探测: 探测会真的取流, 那条请求本身就会拉回内容.
   const streamsQuery = useQuery({
     ...listPlaybackStreamsOptions({
       path: { source_id: source?.source_id ?? "", metadata_id: metadataId },
     }),
-    enabled: metadataId > 0 && source != null,
+    enabled: metadataId > 0 && source != null && !safeMode,
   });
   const streams = streamsQuery.data?.items ?? EMPTY_STREAMS;
   // 流的选择连同所属来源一并记录: 切换来源后 key 不属于新来源, 选择回到该来源的默认值,
@@ -351,13 +356,14 @@ export function PlaybackPanel({
   const kind = selected == null ? "other" : mediaKind(selected.content_type);
   const shownError = selected != null && error?.href === selected.href ? error.message : null;
   // 不可用项不渲染播放器, 其 href 上的失败记录来自该来源此前仍可用的状态, 因此探测原因优先.
-  const notice =
-    streamError ??
-    (selected == null
-      ? null
-      : selected.available
-        ? shownError
-        : (failureReason(selected) ?? t("detail.playbackUnavailable")));
+  const notice = safeMode
+    ? t("detail.playbackSafeMode")
+    : (streamError ??
+      (selected == null
+        ? null
+        : selected.available
+          ? shownError
+          : (failureReason(selected) ?? t("detail.playbackUnavailable"))));
 
   /**
    * 失败重试: 探测与列表失败重新探测该来源, 播放失败只重新挂载播放器.
@@ -476,7 +482,10 @@ export function PlaybackPanel({
         </Group>
         {/* 播放窗口常驻: 探测中、出错与类型不支持均在同一外框内呈现, 页面高度不随状态突变. */}
         <PlayerFrame frameRef={playerFrameRef}>
-          {streamsQuery.isPending ? (
+          {safeMode ? (
+            // 安全模式: 不重试. 重试没有意义 —— 挡住播放的是开关本身, 不是探测失败.
+            <PlayerMessage tone="neutral">{t("detail.playbackSafeMode")}</PlayerMessage>
+          ) : streamsQuery.isPending ? (
             <Skeleton height="100%" />
           ) : notice != null ? (
             <PlayerMessage

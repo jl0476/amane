@@ -15,3 +15,16 @@
     color-scheme: dark;
   }
 }
+
+/*
+  安全模式: 统一模糊页面上的图片.
+
+  作用域取根元素上的标记, 而不是逐个组件加类 —— 图片散落在海报、演员头像、剧照大图、
+  评论正文与模型输出的 Markdown 里 (见 docs/dev/frontend.md 的「图片」一节), 逐处加类必然漏.
+  `!important` 是必要的: 这些图片各自带 inline style 与 CSS module 规则, 优先级高于本表.
+
+  只模糊图片本身: 封面占位、图标与文字不受影响, 否则界面不可用.
+*/
+html[data-amane-safe-mode] img {
+  filter: blur(18px) !important;
+}
