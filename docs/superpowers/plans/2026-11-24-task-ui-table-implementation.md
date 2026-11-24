@@ -14,7 +14,7 @@
 
 - 标题是 `<Link to="/tasks/$taskId" params={{ taskId: String(task.id) }}>` —— **只有标题列可点**, 行本身不绑定导航 (其余列点击无意义, 且会与行内菜单抢事件)。
 - 子任务计数徽章: 非零才渲染 (done=teal / failed=red / running=blue / queued=gray)。
-- 操作菜单项 (重试 / 取消 / 删除) 的 `onClick` 必须 `e.stopPropagation()` —— 防御性: 菜单在行内, 冒泡不应触发行上的任何处理器.
+- 菜单**触发钮** (`Menu.Target` 的 `ActionIcon`) 的 `onClick` 调 `e.stopPropagation()` —— 防御性: 该钮在行内, 冒泡不应触发行上任何处理器. 下拉经 Mantine 默认 portal 渲染到 `body`, 三个菜单项不在行的 DOM 子树内, 无需该调用.
 - **各菜单项的可用态按后端的可执行状态集判定** (`lib/task/display.ts` 的 `TASK_ACTION_STATUSES`, 与后端 `api/support/task_batch.py` 的 `_ACTION_STATUSES` 一致): 状态不在集内的动作不亮 —— 亮着而后端静默跳过只会得到计数为 0 的提示。
 
 **依赖**: 无。
