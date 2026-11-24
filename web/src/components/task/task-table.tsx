@@ -116,8 +116,11 @@ function TaskRowActions({ task, actions }: { task: TaskListItem; actions: TaskTa
 /**
  * 任务列表 (表格).
  *
- * 每行是一个任务; 整行点击进详情页 (`/tasks/$taskId`). 父任务 (一次批量刮削) 的
- * 子任务不在这里展开 —— 它们在详情页里以表格列出, 各自也能点进自己的详情页.
+ * 每行是一个任务; **标题列**是链接, 点进该任务的详情页 (`/tasks/$taskId`).
+ * 行本身不可点 —— 其余列是状态与计数, 点击无意义, 整行可点会与行内菜单抢事件.
+ *
+ * 父任务 (一次批量刮削) 的子任务不在这里展开 —— 它们在详情页里以表格列出,
+ * 各自也能点进自己的详情页.
  */
 export function TaskTable({ tasks, progressByTask, actions }: TaskTableProps) {
   const { t } = useTranslation("tasks");

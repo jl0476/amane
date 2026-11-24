@@ -87,11 +87,12 @@ const RETRYABLE_STATUSES: TaskStatus[] = [...TASK_ACTION_STATUSES.retry];
 /**
  * 「清除已完成」与「清除失败」是删除动作的两个分区.
  *
- * 某个状态不在后端可删除集合内时, 对应的按钮不提供 —— 否则点了只得到
- * `affected=0` 的提示.
+ * 某个状态不在后端可删除集合内时, 对应的分区不提供 —— 返回 `null` 而非空集:
+ * 空集会让 `filterBatchBody` 返回 `{status: []}` (非 `null`), 按钮仍渲染, 点了
+ * 只得到 `affected=0` 的提示.
  */
-function deletableSubset(status: TaskStatus): TaskStatus[] {
-  return (TASK_ACTION_STATUSES.delete as readonly TaskStatus[]).includes(status) ? [status] : [];
+function deletableSubset(status: TaskStatus): TaskStatus[] | null {
+  return (TASK_ACTION_STATUSES.delete as readonly TaskStatus[]).includes(status) ? [status] : null;
 }
 
 function intersectStatuses(
@@ -105,10 +106,20 @@ function intersectStatuses(
   return next.length === 0 ? null : next;
 }
 
+/**
+ * 批量动作的请求体: 筛选与允许的状态集求交, 空交则不提供该动作 (`null`).
+ *
+ * `allowed` 为 `null` 表示该动作在本状态下不可执行 —— 与「求交为空」同样处理,
+ * 区别在于前者是**能力缺失** (动作不存在), 后者是**筛选不匹配** (动作存在但当前
+ * 筛选下无事可做). 两者都不渲染按钮.
+ */
 function filterBatchBody(
   search: { status?: TaskStatus[]; type?: TaskType[] },
-  allowed: TaskStatus[],
+  allowed: TaskStatus[] | null,
 ): { status: TaskStatus[]; type?: TaskType[] } | null {
+  if (allowed == null) {
+    return null;
+  }
   const status = intersectStatuses(search.status, allowed);
   if (status == null) {
     return null;
