@@ -345,3 +345,122 @@ async def test_check_auto_switches_on_challenge_and_stays(mock_web, mock_browser
 
     assert second.status is ConnectivityStatus.OK
     mock_web.request.assert_not_awaited()
+
+
+# auto: 直连在**传输层**失败 (超时 / SSL 断连) 时也升级到浏览器.
+#
+# 浏览器走的是另一条传输路径 (真实浏览器进程, 自己的 TLS 栈与连接池), 直连的 curl 超时或
+# SSL 握手中断不必然在渲染路径复现 —— 例如 curl 与目标站 TLS 指纹不兼容时直连必失败而
+# 渲染可能成功. 实测这类失败占绝大多数 (curl 28 超时、curl 35 SSL 断连), 不升级等于放弃
+# 唯一可能成功的路径.
+
+
+def _transport_error(kind: FailureKind, message: str) -> RequestError:
+    return RequestError(_URL, RequestFailure(kind=kind, message=message))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "message"),
+    [
+        (FailureKind.TIMEOUT, "timeout"),
+        (FailureKind.CURL, "curl error: curl: (28) Connection timed out"),
+        (FailureKind.CURL, "curl error: curl: (35) BoringSSL SSL_connect error"),
+    ],
+)
+async def test_auto_escalates_to_browser_on_transport_failure(mock_web, mock_browser, kind, message):
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig())
+    mock_web.get_text.side_effect = _transport_error(kind, message)
+    mock_browser.get_page.return_value = ("<html>rendered</html>", None)
+
+    assert await view.get_html(_URL) == "<html>rendered</html>"
+
+    mock_browser.get_page.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_transport_escalation_sticks_for_later_requests(mock_web, mock_browser):
+    """升级后该来源改用浏览器并保持 —— 与挑战页升级同一条语义."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig())
+    mock_web.get_text.side_effect = _transport_error(FailureKind.TIMEOUT, "timeout")
+    mock_browser.get_page.return_value = ("<html>rendered</html>", None)
+
+    first = await view.get_html(_URL)
+    second = await view.get_html("https://javdb.com/other")
+
+    assert (first, second) == ("<html>rendered</html>", "<html>rendered</html>")
+    mock_web.get_text.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_transport_escalation_shared_across_views_of_same_source(mock_web, mock_browser):
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    first = client.for_source("javdb", SiteConfig())
+    other = client.for_source("javdb", SiteConfig())
+    mock_web.get_text.side_effect = _transport_error(FailureKind.CURL, "curl error: curl: (35) SSL")
+    mock_browser.get_page.return_value = ("<html>rendered</html>", None)
+
+    await first.get_html(_URL)
+    mock_web.get_text.reset_mock()
+
+    assert await other.get_html(_URL) == "<html>rendered</html>"
+    mock_web.get_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_non_transport_failure_does_not_escalate(mock_web, mock_browser):
+    """非传输层的失败 (HTTP 5xx / 地域限制) 不升级: 换条路径也是同样的结果."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig())
+    mock_web.get_text.side_effect = RequestError(
+        _URL, RequestFailure(kind=FailureKind.HTTP_STATUS, status=500, message="HTTP 500")
+    )
+
+    with pytest.raises(RequestError) as exc:
+        await view.get_html(_URL)
+
+    assert exc.value.reason is FailureReason.SERVER_ERROR
+    mock_browser.get_page.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transport_failure_without_browser_reports_original_error(mock_web):
+    """没有浏览器可用时, 保留原始的传输层错误 (不吞掉也不改判)."""
+    client = HttpClient(web=mock_web, browser=None)
+    view = client.for_source("javdb", SiteConfig())
+    mock_web.get_text.side_effect = _transport_error(FailureKind.TIMEOUT, "timeout")
+
+    with pytest.raises(RequestError) as exc:
+        await view.get_html(_URL)
+
+    assert exc.value.reason is FailureReason.TIMEOUT
+
+
+@pytest.mark.asyncio
+async def test_transport_failure_with_off_mode_does_not_escalate(mock_web, mock_browser):
+    """``use_browser=off`` 的来源不升级 —— 策略显式关闭了浏览器."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig(use_browser=BrowserMode.OFF))
+    mock_web.get_text.side_effect = _transport_error(FailureKind.TIMEOUT, "timeout")
+
+    with pytest.raises(RequestError) as exc:
+        await view.get_html(_URL)
+
+    assert exc.value.reason is FailureReason.TIMEOUT
+    mock_browser.get_page.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_check_escalates_to_browser_on_transport_failure(mock_web, mock_browser):
+    """网络检测同样升级 —— 否则检测页与实际刮削给出相反的结论."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig())
+    mock_web.request.side_effect = _transport_error(FailureKind.TIMEOUT, "timeout")
+    mock_browser.get_page.return_value = ("<html>ok</html>", None)
+
+    outcome = await view.check(_URL)
+
+    assert outcome.status is ConnectivityStatus.OK
+    mock_browser.get_page.assert_awaited_once()

@@ -32,6 +32,21 @@ logger = structlog.get_logger()
 # 渲染路径收尾前的网络静默上限: 挑战页与长轮询页面永远不会 idle, 到点就按当前正文继续.
 _NETWORK_IDLE_TIMEOUT_MS = 3000.0
 
+#: 可升级到浏览器的**传输层**失败.
+#:
+#: 浏览器走的是**另一条传输路径** (真实浏览器进程, 自己的 TLS 栈与连接池), 直连的 curl
+#: 超时或 SSL 握手中断**不必然**在渲染路径复现 —— 例如 curl 与目标站的 TLS 指纹不兼容时,
+#: 直连必失败而渲染可能成功. 实测这类失败占绝大多数 (curl 28 超时、curl 35 SSL 断连),
+#: 不升级就等于放弃了唯一可能成功的路径.
+#:
+#: HTTP 4xx/5xx、地域限制、未找到等**非传输层**失败不升级: 换条路径也是同样的结果.
+_ESCALATABLE_TRANSPORT_FAILURES = frozenset(
+    {
+        FailureReason.TIMEOUT,
+        FailureReason.NETWORK,
+    }
+)
+
 
 @dataclass
 class RenderPolicy:
@@ -47,8 +62,14 @@ class RenderPolicy:
         return self.mode is BrowserMode.AUTO and scope in self.switched
 
     def escalate(self, scope: str, reason: FailureReason | None) -> bool:
-        """直连结果命中 Cloudflare 挑战且策略允许时, 记下该 scope 并返回 True."""
-        if reason is not FailureReason.CLOUDFLARE_CHALLENGE:
+        """直连结果命中可升级的失败且策略允许时, 记下该 scope 并返回 True.
+
+        两类可升级的失败: Cloudflare 挑战页 (正文可判) 与传输层失败 (超时 / SSL 断连 /
+        连接错误, 见 ``_ESCALATABLE_TRANSPORT_FAILURES``).
+        """
+        if reason is None:
+            return False
+        if reason is not FailureReason.CLOUDFLARE_CHALLENGE and reason not in _ESCALATABLE_TRANSPORT_FAILURES:
             return False
         if self.mode is not BrowserMode.AUTO or not self.available():
             return False
@@ -123,7 +144,20 @@ class HttpClient:
         scope = self._scope(url)
         if self._policy.should_render(scope):
             return await self._render(url, headers=headers, cookies=cookies, wait_for=wait_for)
-        text = await self.get_text(url, headers=headers, cookies=cookies, encoding=encoding)
+        try:
+            text = await self.get_text(url, headers=headers, cookies=cookies, encoding=encoding)
+        except RequestError as exc:
+            # 直连在**传输层**就失败了 (超时 / SSL 断连): 浏览器走另一条传输路径, 可能成功.
+            if not self._policy.escalate(scope, exc.reason):
+                raise
+            logger.info(
+                "escalate to browser after transport failure",
+                url=url,
+                scope=scope,
+                reason=exc.reason,
+                detail=exc.message,
+            )
+            return await self._render(url, headers=headers, cookies=cookies, wait_for=wait_for)
         reason = classify_block(text)
         if reason is None:
             if wait_for is not None:
