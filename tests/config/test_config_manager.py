@@ -1498,6 +1498,25 @@ class TestSiteProxyControlCharacter:
         with pytest.raises(ValidationError):
             SiteConfig.model_validate({"proxy": proxy})
 
+    def test_rejection_message_explains_the_consequence(self):
+        """拒绝文案要说清**为什么**被拒.
+
+        "主机名形态不被接受" 只说"写法不对", 用户会以为自己填错了格式; 实际后果是抓取时
+        主机名被静默删掉 —— 连到另一台机器. 文案要说得出这一点.
+        """
+        with pytest.raises(ValidationError, match="静默改写"):
+            SiteConfig.model_validate({"proxy": "http://local\u200bhost:1080"})
+
+    def test_curl_rejection_message_names_the_cause(self):
+        """被抓取栈拒时, 文案要指出具体原因 (特殊字符 / 口令含空格或 @)."""
+        with pytest.raises(ValidationError, match="特殊字符"):
+            SiteConfig.model_validate({"proxy": "http://ho|st:8080"})
+
+    def test_password_with_space_is_reported_by_the_curl_gate(self):
+        """口令含空格: 主机名形态是好的, 拦它的是 libcurl 那一道."""
+        with pytest.raises(ValidationError, match="口令含空格"):
+            SiteConfig.model_validate({"proxy": "http://user:pa ss@1.2.3.4:8080"})
+
     @pytest.mark.parametrize(
         "proxy",
         [

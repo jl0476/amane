@@ -335,9 +335,13 @@ def _validate_proxy_url(value: str | None) -> str | None:
     if parsed.scheme not in _CURL_PROXY_SCHEMES or not hostname:
         raise ValueError(_CURL_PROXY_HINT)
     if not proxy_host_accepted(text):
-        raise ValueError(f"{_CURL_PROXY_HINT} (当前值的主机名形态不被接受)")
+        # 文案要说清**为什么**: 用户看到"形态不被接受"会以为写法不对, 而这些字符的后果是
+        # 抓取时被静默删掉 (或压根连不上) —— 不是他以为的"格式没写对".
+        raise ValueError(
+            f"{_CURL_PROXY_HINT} (当前值的主机名含抓取时会静默改写或直接拒绝的字符: 控制字符、零宽字符、空格或百分号编码)"
+        )
     if not proxy_accepted_by_curl(text):
-        raise ValueError(f"{_CURL_PROXY_HINT} (当前值不被抓取栈接受)")
+        raise ValueError(f"{_CURL_PROXY_HINT} (当前值不被抓取栈接受: 主机名含特殊字符, 或口令含空格或 @)")
     return text
 
 

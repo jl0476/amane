@@ -40,6 +40,19 @@ class TestRedactProxyInMessage:
         assert "p@ss" not in safe
         assert "SECRET" not in safe
 
+    def test_userinfo_stripped_to_the_last_at_sign(self):
+        """userinfo 段到**最后一个** ``@`` 为止 (RFC 3986).
+
+        口令里带 ``@`` 时, 分隔 userinfo 与 host 的是最后一个 ``@`` —— 只剥到第一个会留下
+        口令的尾巴 (如 ``user:p@ss@host`` 被剥成 ``ss@host``, 口令仍在).
+        """
+        raw = "curl: (7) Failed to connect to x over proxy http://user:p@ss@host:1080"
+
+        safe = redact_proxy_in_message(raw, None)
+
+        assert safe == "curl: (7) Failed to connect to x over proxy http://host:1080"
+        assert "@" not in safe
+
     def test_at_sign_outside_authority_untouched(self):
         """裸 ``@`` (邮箱、时间戳) 不是凭据, 不能被误伤."""
         raw = "curl: (7) Failed to connect to x; contact admin@example.com for help"
