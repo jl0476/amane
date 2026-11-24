@@ -4,6 +4,7 @@ import pytest
 
 from amane.net.egress import (
     EgressPolicy,
+    _is_ipv6_literal,
     is_internal_address,
     proxy_accepted_by_curl,
     proxy_accepted_by_httpx,
@@ -434,3 +435,21 @@ class TestProxyHostPercentEncoding:
         """
         assert proxy_host_accepted("http://[::1%2eattacker]:1080") is True
         assert proxy_accepted_by_curl("http://[::1%2eattacker]:1080") is False
+
+    @pytest.mark.parametrize(
+        "host,expected",
+        [
+            ("::1", True),
+            ("[::1]", True),
+            ("fe80::1%25eth0", True),
+            ("::ffff:127.0.0.1", True),
+            ("host", False),
+            ("host:1080", False),
+        ],
+    )
+    def test_ipv6_literal_is_detected_explicitly(self, host: str, expected: bool):
+        """IPv6 特判要**显式**判"是不是 IPv6", 而不是"host 里有没有冒号".
+
+        后者的写法在 httpx2 将来把冒号带进别的形态的 ``raw_host`` 时会**静默放行**.
+        """
+        assert _is_ipv6_literal(host) is expected

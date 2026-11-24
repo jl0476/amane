@@ -165,10 +165,22 @@ def proxy_host_accepted(proxy: str) -> bool:
     host = raw.decode("ascii", "replace") if isinstance(raw, bytes) else str(raw)
     if "%" not in host:
         return True
-    if ":" in host:
+    if _is_ipv6_literal(host):
         # IPv6 字面量: zone id 不影响主机身份.
         return True
     return unquote(host) == host
+
+
+def _is_ipv6_literal(host: str) -> bool:
+    """主机名是否是 IPv6 字面量 (含方括号形态).
+
+    显式判"是不是 IPv6", 而不是"host 里有没有冒号" —— 后者的写法会在 httpx2 将来把冒号
+    带进别的形态的 ``raw_host`` 时**静默放行**. httpx2 的 ``raw_host`` 只在确实是 IPv6
+    字面量时才含冒号 (``http://host:1080`` 的 ``raw_host`` 是 ``host``, 端口段不在其中),
+    但依赖这个巧合不是好判据.
+    """
+    stripped = host.strip("[]")
+    return stripped.count(":") >= 2
 
 
 def proxy_accepted_by_curl(proxy: str) -> bool:
