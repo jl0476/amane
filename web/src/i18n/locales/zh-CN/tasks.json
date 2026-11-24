@@ -458,6 +458,7 @@
     "prev": "上一条",
     "next": "下一条",
     "childTasks": "影片与子任务",
+    "childTasksColumn": "影片",
     "childTasksEmpty": "该任务没有子任务",
     "scrapeDetail": "刮削明细",
     "scrapeDetailEmpty": "没有刮削明细",

@@ -37,6 +37,7 @@ import { Route as MetaIndexRouteImport } from './routes/meta.index'
 import { Route as MetaMetadataIdRouteImport } from './routes/meta.$metadataId'
 import { Route as SavedQueriesIndexRouteImport } from './routes/saved-queries.index'
 import { Route as SavedQueriesQueryIdRouteImport } from './routes/saved-queries.$queryId'
+import { Route as TasksIndexRouteImport } from './routes/tasks.index'
 import { Route as TasksTaskIdRouteImport } from './routes/tasks.$taskId'
 import { Route as CatalogKindFacetIdRouteImport } from './routes/catalog.$kind_.$facetId'
 
@@ -180,6 +181,11 @@ const SavedQueriesQueryIdRoute = SavedQueriesQueryIdRouteImport.update({
   path: '/$queryId',
   getParentRoute: () => SavedQueriesRoute,
 } as any)
+const TasksIndexRoute = TasksIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => TasksRoute,
+} as any)
 const TasksTaskIdRoute = TasksTaskIdRouteImport.update({
   id: '/$taskId',
   path: '/$taskId',
@@ -221,6 +227,7 @@ export interface FileRoutesByFullPath {
   '/libraries/': typeof LibrariesIndexRoute
   '/meta/': typeof MetaIndexRoute
   '/saved-queries/': typeof SavedQueriesIndexRoute
+  '/tasks/': typeof TasksIndexRoute
   '/catalog/$kind/$facetId': typeof CatalogKindFacetIdRoute
 }
 export interface FileRoutesByTo {
@@ -233,7 +240,6 @@ export interface FileRoutesByTo {
   '/plugins': typeof PluginsRoute
   '/schedules': typeof SchedulesRoute
   '/settings': typeof SettingsRoute
-  '/tasks': typeof TasksRouteWithChildren
   '/actors/$actorId': typeof ActorsActorIdRoute
   '/catalog/$kind': typeof CatalogKindRoute
   '/feeds/sources': typeof FeedsSourcesRoute
@@ -247,6 +253,7 @@ export interface FileRoutesByTo {
   '/libraries': typeof LibrariesIndexRoute
   '/meta': typeof MetaIndexRoute
   '/saved-queries': typeof SavedQueriesIndexRoute
+  '/tasks': typeof TasksIndexRoute
   '/catalog/$kind/$facetId': typeof CatalogKindFacetIdRoute
 }
 export interface FileRoutesById {
@@ -280,6 +287,7 @@ export interface FileRoutesById {
   '/libraries/': typeof LibrariesIndexRoute
   '/meta/': typeof MetaIndexRoute
   '/saved-queries/': typeof SavedQueriesIndexRoute
+  '/tasks/': typeof TasksIndexRoute
   '/catalog/$kind_/$facetId': typeof CatalogKindFacetIdRoute
 }
 export interface FileRouteTypes {
@@ -314,6 +322,7 @@ export interface FileRouteTypes {
     | '/libraries/'
     | '/meta/'
     | '/saved-queries/'
+    | '/tasks/'
     | '/catalog/$kind/$facetId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -326,7 +335,6 @@ export interface FileRouteTypes {
     | '/plugins'
     | '/schedules'
     | '/settings'
-    | '/tasks'
     | '/actors/$actorId'
     | '/catalog/$kind'
     | '/feeds/sources'
@@ -340,6 +348,7 @@ export interface FileRouteTypes {
     | '/libraries'
     | '/meta'
     | '/saved-queries'
+    | '/tasks'
     | '/catalog/$kind/$facetId'
   id:
     | '__root__'
@@ -372,6 +381,7 @@ export interface FileRouteTypes {
     | '/libraries/'
     | '/meta/'
     | '/saved-queries/'
+    | '/tasks/'
     | '/catalog/$kind_/$facetId'
   fileRoutesById: FileRoutesById
 }
@@ -592,6 +602,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SavedQueriesQueryIdRouteImport
       parentRoute: typeof SavedQueriesRoute
     }
+    '/tasks/': {
+      id: '/tasks/'
+      path: '/'
+      fullPath: '/tasks/'
+      preLoaderRoute: typeof TasksIndexRouteImport
+      parentRoute: typeof TasksRoute
+    }
     '/tasks/$taskId': {
       id: '/tasks/$taskId'
       path: '/$taskId'
@@ -691,10 +708,12 @@ const SavedQueriesRouteWithChildren = SavedQueriesRoute._addFileChildren(
 
 interface TasksRouteChildren {
   TasksTaskIdRoute: typeof TasksTaskIdRoute
+  TasksIndexRoute: typeof TasksIndexRoute
 }
 
 const TasksRouteChildren: TasksRouteChildren = {
   TasksTaskIdRoute: TasksTaskIdRoute,
+  TasksIndexRoute: TasksIndexRoute,
 }
 
 const TasksRouteWithChildren = TasksRoute._addFileChildren(TasksRouteChildren)

@@ -66,7 +66,7 @@ function ChildTaskTable({ items }: { items: readonly TaskChildItem[] }) {
       <Table verticalSpacing="xs" highlightOnHover>
         <Table.Thead>
           <Table.Tr>
-            <Table.Th>{t("detailPage.childTasks")}</Table.Th>
+            <Table.Th>{t("detailPage.childTasksColumn")}</Table.Th>
             <Table.Th w={100}>{t("table.status")}</Table.Th>
             <Table.Th w={90}>{t("table.duration")}</Table.Th>
           </Table.Tr>

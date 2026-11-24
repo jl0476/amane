@@ -487,6 +487,7 @@
     "prev": "Previous",
     "next": "Next",
     "childTasks": "Films and subtasks",
+    "childTasksColumn": "Film",
     "childTasksEmpty": "This task has no subtasks",
     "scrapeDetail": "Scrape detail",
     "scrapeDetailEmpty": "No scrape detail",

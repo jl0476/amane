@@ -21,7 +21,7 @@
 | **Manage** | `/libraries/$libraryId` | `routes/libraries.$libraryId.tsx` | `components/library/` (文件表与扫描 / 整理入口) |
 | **Manage** | `/plugins` | `routes/plugins.tsx` | `components/plugins/`, `components/path-picker/` |
 | **Manage** | `/feeds/sources` | `routes/feeds.sources.tsx` | `components/feeds/feed-sources-table.tsx`, `lib/feeds/opml.ts` |
-| **Ops** | `/tasks` | `routes/tasks.tsx` | `components/task/task-table.tsx`, `lib/task/` |
+| **Ops** | `/tasks` | `routes/tasks.tsx` + `tasks.index.tsx` | `components/task/task-table.tsx`, `lib/task/` |
 | **Ops** | `/tasks/$taskId` | `routes/tasks.$taskId.tsx` | `components/task/task-result-panel.tsx`, `components/log/task-log-view.tsx` |
 | **Ops** | `/schedules` | `routes/schedules.tsx` | `components/cron-picker/`, `lib/cron.ts` |
 | **Ops** | `/logs` | `routes/logs.tsx` | `components/log/`, `stores/logs.ts` |
@@ -55,6 +55,8 @@
 **列表页 `/tasks` 是表格** (`components/task/task-table.tsx`), 一行一个任务, 父任务 (一次批量刮削) 的子任务**不在列表里展开** —— 层级展开在表格里不直观, 子任务各自独立成行.
 
 **详情页 `/tasks/$taskId` 是独立路由** (`routes/tasks.$taskId.tsx`), 两栏 (`SimpleGrid cols={{ base: 1, lg: 2 }}`): 左栏是影片详情 + 子任务表格 + 刮削明细, 右栏是**这个任务自己的**日志 (`GET /tasks/{id}/log`).
+
+**列表与详情是兄弟路由, 不是嵌套**: `routes/tasks.tsx` 只是布局层 (只渲染 `<Outlet />`), 列表在 `routes/tasks.index.tsx`, 详情在 `routes/tasks.$taskId.tsx`. 布局层**必须**有 `<Outlet />` —— 少了它, 子路由不挂载, 地址栏已变而页面内容不动 (点击"跳转不到子任务"的成因).
 
 **两处日志分开**: 任务级日志是该任务自己的 `task.log`; 某部影片的刮削日志是**那个子任务自己的** `task.log` —— 每个任务各有独立日志目录 (`logs/tasks/task-{id}/task.log`), 因此"影片的刮削日志"不需要新接口, 进它的详情页即是. 各来源的命中明细由 `ScrapeResult.outcomes` 给出, 复用 `components/task/task-result-panel.tsx` 渲染, 不另写一份.
 
