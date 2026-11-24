@@ -32,10 +32,16 @@ _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
-_CURL_PROXY_SYNTAX_ERROR = "Unsupported proxy"
+_CURL_PROXY_SYNTAX_ERRORS = ("Unsupported proxy", "URL using bad/illegal format")
 """libcurl 判定代理地址**语法**非法时的错误文案片段.
 
-``Could not resolve proxy`` (DNS 失败) 与 ``Failed to connect`` (连不上) 不含此片段 ——
+两类都算语法错, 都由**地址本身的字符**引起, 与代理可达性无关:
+``Unsupported proxy`` (host 含空格 / 特殊字符, 口令含 ``@`` 等) 与
+``URL using bad/illegal format`` (host 含 libcurl 不接受的 Unicode 码点, 如格鲁吉亚
+Asomtavruli 大写、阿拉伯 PEPET —— 实测八种运行期状态下均不出现 (3), 判定结果不随
+代理可达性变化).
+
+``Could not resolve proxy`` (DNS 失败) 与 ``Failed to connect`` (连不上) 不含这些片段 ——
 它们说明地址本身合法, 只是这台代理此刻不可达.
 """
 
@@ -212,7 +218,8 @@ def proxy_accepted_by_curl(proxy: str) -> bool:
         curl.perform()
         return True
     except CurlError as exc:
-        return _CURL_PROXY_SYNTAX_ERROR not in str(exc)
+        text = str(exc)
+        return not any(marker in text for marker in _CURL_PROXY_SYNTAX_ERRORS)
     finally:
         curl.close()
 

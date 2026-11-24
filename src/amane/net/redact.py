@@ -16,8 +16,9 @@ REDACTION_PLACEHOLDER = "***"
 _USERINFO_RE = re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)(?P<userinfo>[^/?#\s]*@)")
 """URL 里的 userinfo 形态 (``scheme://user:pass@``) —— 那部分是凭据.
 
-userinfo 段到第一个 ``@`` 为止, 且不含路径 / 查询串 / 片段的分隔符与空白 —— 否则消息里的
-裸 ``@`` (邮箱、时间戳) 会被误伤.
+userinfo 段到**最后一个** ``@`` 为止 (RFC 3986: authority 里分隔 userinfo 与 host 的是最后一个
+``@``), 且不含路径 / 查询串 / 片段的分隔符与空白 —— 否则消息里的裸 ``@`` (邮箱、时间戳) 会被误伤.
+只剥到第一个会留下口令的尾巴 (口令含 ``@`` 时), 故必须是贪婪匹配.
 """
 
 

@@ -273,6 +273,26 @@ class TestProxyAcceptanceByCurl:
     @pytest.mark.parametrize(
         "proxy",
         [
+            # libcurl 的另一种语法类错误: (3) URL using bad/illegal format.
+            # host 含 libcurl 不接受的 Unicode 码点 (格鲁吉亚 Asomtavruli 大写 / 阿拉伯 PEPET /
+            # 西里尔 PALOCHKA) —— 这类码点通过主机名形态判定, 但抓取时 libcurl 必然拒绝.
+            "http://local\u10a0host.example:1080",
+            "http://local\u04c0host.example:1080",
+            "http://local\u0897host.example:1080",
+        ],
+    )
+    def test_rejects_urls_with_bad_illegal_format(self, proxy: str):
+        """另一类语法错也要算不可用.
+
+        该错误只由**地址本身的字符**引起, 与代理可达性无关 —— 实测八种运行期状态
+        (DNS 失败 / 连不上 / 超时 / IPv6 / IPv6+zone / 带口令 / socks5 / socks4) 都不会
+        出现它, 故判定结果不随运行期状态变化.
+        """
+        assert proxy_accepted_by_curl(proxy) is False
+
+    @pytest.mark.parametrize(
+        "proxy",
+        [
             "http://127.0.0.1:1080",
             "socks5://127.0.0.1:1080",
             "socks4://127.0.0.1:1080",

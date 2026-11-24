@@ -69,6 +69,30 @@ class TestRedactProxyInMessage:
 
         assert "http://host:1080/p@q" in safe
 
+    def test_fragment_at_sign_not_treated_as_userinfo(self):
+        """片段里的 ``@`` 不是 userinfo —— 剥它会把整条消息改坏.
+
+        userinfo 段排除 ``#`` (片段分隔符), 故 ``http://host:1080#a@b`` 必须原样保留;
+        若字符类漏了 ``#``, 匹配会一路吃到末尾, 把消息截成 ``http://b``.
+        """
+        raw = "curl: (7) Failed to connect to x over proxy http://host:1080#a@b"
+
+        safe = redact_proxy_in_message(raw, None)
+
+        assert safe == raw
+
+    def test_userinfo_stripped_even_when_password_contains_hash(self):
+        """口令含 ``#`` 时也要剥掉 userinfo.
+
+        正则的 userinfo 字符类排除了 ``#`` (它是片段分隔符), 故这一形态要靠**原串精确替换**
+        那道兜住 —— 断言输出里不得残留口令.
+        """
+        raw = "curl: (5) Unsupported proxy syntax in 'http://user:pa#ss@host:1080': Bad hostname."
+
+        safe = redact_proxy_in_message(raw, "http://user:pa#ss@host:1080")
+
+        assert "pa#ss" not in safe
+
     @pytest.mark.parametrize("scheme", ["http", "https", "socks5", "socks5h", "socks4"])
     def test_userinfo_stripped_for_every_proxy_scheme(self, scheme: str):
         """各代理协议的 userinfo 都要剥掉 —— 不能只覆盖 http."""
