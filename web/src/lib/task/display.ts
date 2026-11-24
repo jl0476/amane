@@ -15,6 +15,7 @@ import {
   IconZoomExclamation,
 } from "@tabler/icons-react";
 import type {
+  TaskBatchAction,
   TaskChildStatusCounts,
   TaskListItem,
   TaskResponse,
@@ -63,6 +64,27 @@ export function statusColor(status: TaskStatus): string {
     default:
       return assertNever(status, "TaskStatus");
   }
+}
+
+/**
+ * 批量动作可执行的状态集, 与后端 `api/support/task_batch.py` 的 `_ACTION_STATUSES` 一致.
+ *
+ * 前端据此决定行操作菜单的可用态: 状态不在集内的动作**不亮** —— 亮着而后端
+ * 静默跳过 (`affected=0, skipped=1`) 只会得到一个计数为 0 的提示, 用户无从判断
+ * 是否生效.
+ *
+ * 键类型是 `TaskBatchAction` (后端动作的联合): 后端新增动作时前端这里**编译报错**,
+ * 而不是静默少一个键. 后端改动时此处须同步.
+ */
+export const TASK_ACTION_STATUSES = {
+  cancel: ["queued", "running"],
+  retry: ["failed"],
+  delete: ["done", "failed"],
+} as const satisfies Record<TaskBatchAction, readonly TaskStatus[]>;
+
+/** 某动作在某状态下是否可执行. */
+export function taskActionEnabled(action: TaskBatchAction, status: TaskStatus): boolean {
+  return (TASK_ACTION_STATUSES[action] as readonly TaskStatus[]).includes(status);
 }
 
 export function childCountOf(task: TaskListItem): number {

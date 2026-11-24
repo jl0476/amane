@@ -17,7 +17,6 @@
     "submit": "提交 {{count}} 个任务",
     "templateDescription": "用 Liquid 语法写番号; 支持循环与过滤器"
   },
-  "childrenCount": "{{count}} 个子任务",
   "confirm": {
     "deleteTitle": "删除任务",
     "deleteMessage": "确定删除此任务记录？",
@@ -73,7 +72,6 @@
     "semantic_benchmark": "性能测试",
     "actor_push": "推送演员"
   },
-  "loadMoreChildren": "加载更多 ({{count}})",
   "logView": {
     "empty": "暂无日志",
     "loading": "日志加载中",
@@ -437,19 +435,38 @@
     "cancel": "取消",
     "retryFailed": "重试失败",
     "clearDone": "清除已完成",
-    "clearFailed": "清除失败",
-    "collapseAll": "全部收起",
-    "expandAll": "全部展开"
+    "clearFailed": "清除失败"
   },
   "total": "{{count}} 条记录",
-  "tree": {
-    "loading": "加载子任务…",
-    "loadError": "无法加载子任务",
-    "retry": "重试",
-    "linkKey": "子任务"
-  },
   "worker": {
     "pause": "暂停",
     "resume": "恢复"
+  },
+  "table": {
+    "task": "任务",
+    "type": "类型",
+    "status": "状态",
+    "children": "子任务",
+    "duration": "耗时",
+    "createdAt": "创建时间",
+    "more": "更多"
+  },
+  "childStatus": {
+    "done": "成功",
+    "failed": "失败",
+    "running": "运行",
+    "queued": "排队"
+  },
+  "detailPage": {
+    "back": "返回列表",
+    "childTasks": "影片与子任务",
+    "childTasksColumn": "影片",
+    "childTasksEmpty": "该任务没有子任务",
+    "scrapeDetail": "刮削明细",
+    "fieldSources": "字段来源",
+    "metadata": "影片详情",
+    "notFound": "任务不存在",
+    "tabDetail": "详情",
+    "tabLogs": "日志"
   }
 }

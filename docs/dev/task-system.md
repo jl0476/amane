@@ -38,6 +38,7 @@ ORGANIZE 只读取范围内的 `MediaFile` 行: 缺省为该库全部索引, 显
 - **删除保护**: 待删集合里存在**不在该集合内的后裔**的节点跳过; 「清除已完成」遇到父 DONE、子有成有败时保留父节点作为链根.
 - **重试为独立再次运行**: `retry_tasks` 克隆为**无根裸任务**, 不继承原任务链归属, 完成后自成新链.
 - **树视图 API**: `GET /tasks/{id}/children` 返回直接子任务 (含出边 `link_key`); `GET /tasks?root_task_id=` 取整链. 批量操作须同时失效列表与 children (见 [frontend.md](frontend.md)).
+- **批量动作的可执行状态集前后端各持一份**: 后端 `api/support/task_batch.py` 的 `_ACTION_STATUSES` (cancel→queued/running, retry→failed, delete→done/failed) 决定哪些任务会被真的处理, 其余静默跳过 (`affected=0, skipped=1`). 前端 `web/src/lib/task/display.ts` 的 `TASK_ACTION_STATUSES` 必须与之逐格一致 —— 前端据此决定行操作菜单的可用态, 不一致会让用户点了只得到计数为 0 的提示. 两处改动须同步; 前端那处的键类型取 `TaskBatchAction`, 后端新增动作时前端编译报错.
 - 静态 continuation / on_failure / 多父 join 尚未实现, 见 `docs/roadmap.md`.
 
 ## REFRESH 组合开关
