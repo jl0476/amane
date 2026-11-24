@@ -54,7 +54,7 @@
 
 **列表页 `/tasks` 是表格** (`components/task/task-table.tsx`), 一行一个任务, 父任务 (一次批量刮削) 的子任务**不在列表里展开** —— 层级展开在表格里不直观, 子任务各自独立成行.
 
-**详情页 `/tasks/$taskId` 是独立路由** (`routes/tasks.$taskId.tsx`), 两栏 (`SimpleGrid cols={{ base: 1, lg: 2 }}`): 左栏是影片详情 + 子任务表格 + 刮削明细, 右栏是**这个任务自己的**日志 (`GET /tasks/{id}/log`).
+**详情页 `/tasks/$taskId` 是独立路由** (`routes/tasks.$taskId.tsx`), 两个 tab 切换: 「详情」是影片详情 + 子任务表格 + 刮削明细, 「日志」是**这个任务自己的**日志 (`GET /tasks/{id}/log`). tab 状态存 URL (`?tab=detail|logs`), 缺省是「详情」.
 
 **列表与详情是兄弟路由, 不是嵌套**: `routes/tasks.tsx` 只是布局层 (只渲染 `<Outlet />`), 列表在 `routes/tasks.index.tsx`, 详情在 `routes/tasks.$taskId.tsx`. 布局层**必须**有 `<Outlet />` —— 少了它, 子路由不挂载, 地址栏已变而页面内容不动 (点击"跳转不到子任务"的成因).
 

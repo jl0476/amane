@@ -5,9 +5,9 @@ import {
   Code,
   Group,
   Paper,
-  SimpleGrid,
   Stack,
   Table,
+  Tabs,
   Text,
   Title,
 } from "@mantine/core";
@@ -15,6 +15,7 @@ import { IconArrowLeft, IconArrowRight } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
+import { z } from "zod";
 import {
   getMetadataOptions,
   getTaskChildrenOptions,
@@ -26,7 +27,12 @@ import { TaskResultPanel } from "@/components/task/task-result-panel";
 import { formatDuration } from "@/lib/format-duration";
 import { statusColor } from "@/lib/task/display";
 
+const taskDetailSearchSchema = z.object({
+  tab: z.enum(["detail", "logs"]).catch("detail").default("detail"),
+});
+
 export const Route = createFileRoute("/tasks/$taskId")({
+  validateSearch: taskDetailSearchSchema,
   component: TaskDetailPage,
 });
 
@@ -112,6 +118,8 @@ function ChildTaskTable({ items }: { items: readonly TaskChildItem[] }) {
 function TaskDetailPage() {
   const { t } = useTranslation(["tasks", "common"]);
   const { taskId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   const id = Number(taskId);
 
   const detailQuery = useQuery({
@@ -206,63 +214,70 @@ function TaskDetailPage() {
         </Text>
       </Group>
 
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg" style={{ alignItems: "start" }}>
-        {/* 左栏: 影片详情 + 子任务表格 */}
-        <Stack gap="md">
-          {metadata != null ? (
-            <Paper withBorder radius="md" p="md">
-              <Text size="sm" fw={600} mb={4}>
-                {t("detailPage.metadata")}
-              </Text>
-              <Stack gap={2}>
-                <Text size="sm" ff="monospace">
-                  {metadata.number ?? "-"}
+      <Tabs
+        value={search.tab}
+        onChange={(value) => {
+          const next = value === "logs" ? "logs" : "detail";
+          void navigate({ search: (prev) => ({ ...prev, tab: next }) });
+        }}
+        keepMounted={false}
+      >
+        <Tabs.List mb="sm">
+          <Tabs.Tab value="detail">{t("detailPage.tabDetail")}</Tabs.Tab>
+          <Tabs.Tab value="logs">{t("detailPage.tabLogs")}</Tabs.Tab>
+        </Tabs.List>
+
+        <Tabs.Panel value="detail">
+          <Stack gap="md">
+            {metadata != null ? (
+              <Paper withBorder radius="md" p="md">
+                <Text size="sm" fw={600} mb={4}>
+                  {t("detailPage.metadata")}
                 </Text>
-                <Text size="sm">{metadata.title ?? "-"}</Text>
-                {metadata.actors != null && metadata.actors.length > 0 ? (
-                  <Text size="xs" c="dimmed">
-                    {metadata.actors.join(", ")}
+                <Stack gap={2}>
+                  <Text size="sm" ff="monospace">
+                    {metadata.number ?? "-"}
                   </Text>
-                ) : null}
-                <Text size="xs" c="dimmed">
-                  {metadata.release ?? "-"} · {metadata.studio ?? "-"}
-                </Text>
-              </Stack>
-            </Paper>
-          ) : null}
+                  <Text size="sm">{metadata.title ?? "-"}</Text>
+                  {metadata.actors != null && metadata.actors.length > 0 ? (
+                    <Text size="xs" c="dimmed">
+                      {metadata.actors.join(", ")}
+                    </Text>
+                  ) : null}
+                  <Text size="xs" c="dimmed">
+                    {metadata.release ?? "-"} · {metadata.studio ?? "-"}
+                  </Text>
+                </Stack>
+              </Paper>
+            ) : null}
 
-          <Box>
-            <Text size="sm" fw={600} mb={4}>
-              {t("detailPage.childTasks")}
-            </Text>
-            <ChildTaskTable items={children} />
-          </Box>
-
-          <Box>
-            <Text size="sm" fw={600} mb={4}>
-              {t("detailPage.scrapeDetail")}
-            </Text>
-            <TaskResultPanel
-              result={result}
-              headline={detail?.error}
-              failed={detail?.status === "failed"}
-            />
-            <Box mt="sm">
-              <FieldSources sources={fieldSources} />
+            <Box>
+              <Text size="sm" fw={600} mb={4}>
+                {t("detailPage.childTasks")}
+              </Text>
+              <ChildTaskTable items={children} />
             </Box>
-          </Box>
-        </Stack>
 
-        {/* 右栏: 任务日志 */}
-        <Stack gap="md">
-          <Box>
-            <Text size="sm" fw={600} mb={4}>
-              {t("detail.logs")}
-            </Text>
-            <TaskLogView taskId={id} height={480} />
-          </Box>
-        </Stack>
-      </SimpleGrid>
+            <Box>
+              <Text size="sm" fw={600} mb={4}>
+                {t("detailPage.scrapeDetail")}
+              </Text>
+              <TaskResultPanel
+                result={result}
+                headline={detail?.error}
+                failed={detail?.status === "failed"}
+              />
+              <Box mt="sm">
+                <FieldSources sources={fieldSources} />
+              </Box>
+            </Box>
+          </Stack>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="logs">
+          <TaskLogView taskId={id} height={480} />
+        </Tabs.Panel>
+      </Tabs>
     </Stack>
   );
 }

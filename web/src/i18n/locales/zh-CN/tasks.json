@@ -469,6 +469,8 @@
     "fieldSources": "字段来源",
     "metadata": "影片详情",
     "metadataMissing": "该任务没有关联影片",
-    "notFound": "任务不存在"
+    "notFound": "任务不存在",
+    "tabDetail": "详情",
+    "tabLogs": "日志"
   }
 }

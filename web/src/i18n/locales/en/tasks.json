@@ -498,6 +498,8 @@
     "fieldSources": "Field sources",
     "metadata": "Film detail",
     "metadataMissing": "This task has no linked film",
-    "notFound": "Task not found"
+    "notFound": "Task not found",
+    "tabDetail": "Detail",
+    "tabLogs": "Logs"
   }
 }
