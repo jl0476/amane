@@ -142,6 +142,7 @@
     "playbackFailedHls": "This stream could not be played (player error {{details}}): {{url}}",
     "playbackFailedHlsWithStatus": "This stream could not be played (player error {{details}}, HTTP {{status}}): {{url}}",
     "playbackUnsupported": "This source's media type cannot play on this page",
+    "playbackSafeMode": "Playback is disabled in safe mode; turn safe mode off to continue",
     "playbackUnavailable": "This source is currently unavailable",
     "playbackUnavailableOption": "{{name}} (currently unavailable)",
     "playbackSourcesFailed": "Could not load playback sources",

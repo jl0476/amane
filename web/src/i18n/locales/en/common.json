@@ -173,5 +173,9 @@
     "description": "Rendering this page threw an uncaught exception; details below",
     "retry": "Retry",
     "switchServer": "Switch server"
+  },
+  "safeMode": {
+    "on": "Turn off safe mode",
+    "off": "Turn on safe mode"
   }
 }
