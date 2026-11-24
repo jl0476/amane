@@ -18,8 +18,6 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
-  IconChevronDown,
-  IconChevronUp,
   IconDots,
   IconFilter,
   IconListDetails,
@@ -51,14 +49,12 @@ import { ListToolbar } from "@/components/common/list-toolbar";
 import { PageSizeSelect } from "@/components/common/page-size-select";
 import { APP_SHELL_MAIN_HEIGHT } from "@/components/layout/app-shell-metrics";
 import { TaskSubmitModal } from "@/components/task/task-submit-modal";
-import { TaskTree } from "@/components/task/task-tree";
+import { TaskTable } from "@/components/task/task-table";
 import { useNarrowViewport } from "@/hooks/use-narrow-viewport";
-import { useResettingState } from "@/hooks/use-resetting-state";
 import { extractErrorMessage } from "@/lib/api-error";
 import { confirm } from "@/lib/confirm";
 import { invalidateTaskQueries } from "@/lib/connection";
 import { TASK_STATUSES, TASK_TYPES } from "@/lib/exhaustive-maps";
-import { childCountOf } from "@/lib/task/display";
 import { useProgressStore } from "@/stores/progress";
 import { useUIStore } from "@/stores/ui";
 
@@ -262,11 +258,6 @@ function TasksPage() {
   const limit = useUIStore((s) => s.pageSizes.tasks);
 
   const [submitOpen, setSubmitOpen] = useState(false);
-  const statusKey = (search.status ?? []).join(",");
-  const typeKey = (search.type ?? []).join(",");
-  const listKey = `${search.page}:${statusKey}:${typeKey}`;
-  const [opened, setOpened] = useResettingState(() => new Set<number>(), listKey);
-  const [focusId, setFocusId] = useResettingState<number | null>(() => null, listKey);
   const [batchOpen, setBatchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [template, setTemplate] = useState("");
@@ -368,16 +359,6 @@ function TasksPage() {
     void navigate({
       search: (prev) => ({ ...prev, type: next.length ? next : undefined, page: 1 }),
     });
-  }
-
-  function handleExpandAll(ids: readonly number[]) {
-    setFocusId(null);
-    setOpened(new Set(ids));
-  }
-
-  function handleCollapseAll() {
-    setFocusId(null);
-    setOpened(new Set());
   }
 
   function runCancelFilter() {
@@ -484,8 +465,6 @@ function TasksPage() {
   const items = data?.items ?? [];
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / limit));
-  const expandableIds = items.filter((task) => childCountOf(task) > 0).map((task) => task.id);
-  const canExpand = expandableIds.some((id) => !opened.has(id));
   const hasBatchActions =
     cancelFilter != null ||
     retryFilter != null ||
@@ -548,28 +527,7 @@ function TasksPage() {
     </Group>
   );
 
-  const treeActionButtons = (
-    <Group gap="xs">
-      <Button
-        size="xs"
-        variant="light"
-        leftSection={<IconChevronDown size={14} />}
-        disabled={!canExpand}
-        onClick={() => handleExpandAll(expandableIds)}
-      >
-        {t("toolbar.expandAll")}
-      </Button>
-      <Button
-        size="xs"
-        variant="light"
-        leftSection={<IconChevronUp size={14} />}
-        disabled={opened.size === 0}
-        onClick={handleCollapseAll}
-      >
-        {t("toolbar.collapseAll")}
-      </Button>
-    </Group>
-  );
+  const treeActionButtons = null;
 
   const renderBatchPanel = (framed: boolean) => (
     <BatchScrapePanel
@@ -619,21 +577,6 @@ function TasksPage() {
                 </ActionIcon>
               </Menu.Target>
               <Menu.Dropdown>
-                <Menu.Item
-                  leftSection={<IconChevronDown size={14} />}
-                  disabled={!canExpand}
-                  onClick={() => handleExpandAll(expandableIds)}
-                >
-                  {t("toolbar.expandAll")}
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<IconChevronUp size={14} />}
-                  disabled={opened.size === 0}
-                  onClick={handleCollapseAll}
-                >
-                  {t("toolbar.collapseAll")}
-                </Menu.Item>
-                <Menu.Divider />
                 <Menu.Item
                   leftSection={<IconListDetails size={14} />}
                   onClick={() => setBatchOpen(true)}
@@ -752,21 +695,9 @@ function TasksPage() {
         trailing={narrow ? undefined : treeActionButtons}
         header={narrow || !hasBatchActions ? undefined : batchActionButtons}
       >
-        <TaskTree
+        <TaskTable
           tasks={items}
           progressByTask={progressByTask}
-          opened={opened}
-          focusId={focusId}
-          onToggle={(id) => {
-            const closing = opened.has(id);
-            setOpened((prev) => {
-              const next = new Set(prev);
-              if (closing) next.delete(id);
-              else next.add(id);
-              return next;
-            });
-            setFocusId(closing ? null : id);
-          }}
           actions={{
             onCancel: (taskId) =>
               batchMutation.mutate({ body: { action: "cancel", task_ids: [taskId] } }),

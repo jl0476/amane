@@ -21,7 +21,8 @@
 | **Manage** | `/libraries/$libraryId` | `routes/libraries.$libraryId.tsx` | `components/library/` (文件表与扫描 / 整理入口) |
 | **Manage** | `/plugins` | `routes/plugins.tsx` | `components/plugins/`, `components/path-picker/` |
 | **Manage** | `/feeds/sources` | `routes/feeds.sources.tsx` | `components/feeds/feed-sources-table.tsx`, `lib/feeds/opml.ts` |
-| **Ops** | `/tasks` | `routes/tasks.tsx` | `components/task/task-tree.tsx`, `lib/task/` |
+| **Ops** | `/tasks` | `routes/tasks.tsx` | `components/task/task-table.tsx`, `lib/task/` |
+| **Ops** | `/tasks/$taskId` | `routes/tasks.$taskId.tsx` | `components/task/task-result-panel.tsx`, `components/log/task-log-view.tsx` |
 | **Ops** | `/schedules` | `routes/schedules.tsx` | `components/cron-picker/`, `lib/cron.ts` |
 | **Ops** | `/logs` | `routes/logs.tsx` | `components/log/`, `stores/logs.ts` |
 | **Ops** | `/network` | `routes/network.tsx` | `components/network-check/`, `hooks/use-network-check.ts` |
@@ -48,6 +49,14 @@
 窄屏 (md 以下) 的 `BrowsePageShell` 只剩一行: 标题 + 视图切换 + 筛选入口, 摘要 / 搜索 / 高级筛选面板 / 附属控件 / 右侧动作全进底部面板; 带高级筛选的列表页必须把面板经 `filterPanel` 槽传入, 不允许把 `<Collapse>` 放进 children — 否则开关与面板会分处两地. 同一批控件只渲染一处: 两个断点各一份会让搜索框在 DOM 里存在两个. `SelectionBar` 无选中时在窄屏整条不渲染; 订阅浏览页的 `FeedReader` 用同一形态.
 
 图标按钮的悬浮说明必须经 `HintedActionIcon` (Mantine Tooltip), 不允许 HTML `title`; disabled 控件须再包一层可接收指针事件的元素.
+
+## 任务页
+
+**列表页 `/tasks` 是表格** (`components/task/task-table.tsx`), 一行一个任务, 父任务 (一次批量刮削) 的子任务**不在列表里展开** —— 层级展开在表格里不直观, 子任务各自独立成行.
+
+**详情页 `/tasks/$taskId` 是独立路由** (`routes/tasks.$taskId.tsx`), 两栏 (`SimpleGrid cols={{ base: 1, lg: 2 }}`): 左栏是影片详情 + 子任务表格 + 刮削明细, 右栏是**这个任务自己的**日志 (`GET /tasks/{id}/log`).
+
+**两处日志分开**: 任务级日志是该任务自己的 `task.log`; 某部影片的刮削日志是**那个子任务自己的** `task.log` —— 每个任务各有独立日志目录 (`logs/tasks/task-{id}/task.log`), 因此"影片的刮削日志"不需要新接口, 进它的详情页即是. 各来源的命中明细由 `ScrapeResult.outcomes` 给出, 复用 `components/task/task-result-panel.tsx` 渲染, 不另写一份.
 
 ## 海报栅格
 
@@ -84,7 +93,7 @@ Settings、任务提交、定时创建、metadata 编辑共用 `components/schem
 | 数据 | 存储位置 |
 |------|--------|
 | 列表 / 详情 | TanStack Query (invalidate) |
-| 高频流 (进度 / 日志) | Zustand; 任务日志历史在展开详情时经 `GET /tasks/{id}/log` 取, 与实时条目按记录去重合并 (`lib/task/log.ts`) |
+| 高频流 (进度 / 日志) | Zustand; 任务日志历史在进入任务详情页时经 `GET /tasks/{id}/log` 取, 与实时条目按记录去重合并 (`lib/task/log.ts`) |
 | 对话增量 | AG-UI 事件流 (与 WS 正交) |
 | 导航态 (筛选 / 排序 / page / view) | URL search |
 | 列表密度 / 列宽 / 主题 / 播放源顺序 / 列表默认参数 | Zustand (`amane-web`) |

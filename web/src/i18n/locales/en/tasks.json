@@ -25,9 +25,6 @@
     "submit_other": "Submit {{count}} tasks",
     "templateDescription": "Write numbers in Liquid syntax; loops and filters are supported"
   },
-  "childrenCount": "{{count}} subtasks",
-  "childrenCount_one": "{{count}} subtask",
-  "childrenCount_other": "{{count}} subtasks",
   "confirm": {
     "deleteTitle": "Delete task",
     "deleteMessage": "Delete this task record?",
@@ -85,9 +82,6 @@
     "semantic_benchmark": "Benchmark",
     "actor_push": "Push actors"
   },
-  "loadMoreChildren": "Load more ({{count}})",
-  "loadMoreChildren_one": "Load more ({{count}})",
-  "loadMoreChildren_other": "Load more ({{count}})",
   "logView": {
     "empty": "No logs",
     "loading": "Loading logs",
@@ -464,21 +458,45 @@
     "cancel": "Cancel",
     "retryFailed": "Retry failed",
     "clearDone": "Clear done",
-    "clearFailed": "Clear failed",
-    "collapseAll": "Collapse All",
-    "expandAll": "Expand All"
+    "clearFailed": "Clear failed"
   },
   "total": "{{count}} total",
   "total_one": "{{count}} total",
   "total_other": "{{count}} total",
-  "tree": {
-    "loading": "Loading subtasks…",
-    "loadError": "Could not load subtasks",
-    "retry": "Retry",
-    "linkKey": "Subtask"
-  },
   "worker": {
     "pause": "Pause",
     "resume": "Resume"
+  },
+  "table": {
+    "task": "Task",
+    "type": "Type",
+    "status": "Status",
+    "children": "Subtasks",
+    "duration": "Duration",
+    "createdAt": "Created",
+    "more": "More"
+  },
+  "childStatus": {
+    "done": "Done",
+    "failed": "Failed",
+    "running": "Running",
+    "queued": "Queued"
+  },
+  "detailPage": {
+    "back": "Back to list",
+    "prev": "Previous",
+    "next": "Next",
+    "childTasks": "Films and subtasks",
+    "childTasksEmpty": "This task has no subtasks",
+    "scrapeDetail": "Scrape detail",
+    "scrapeDetailEmpty": "No scrape detail",
+    "site": "Source",
+    "outcome": "Outcome",
+    "reason": "Reason",
+    "detail": "Detail",
+    "fieldSources": "Field sources",
+    "metadata": "Film detail",
+    "metadataMissing": "This task has no linked film",
+    "notFound": "Task not found"
   }
 }
