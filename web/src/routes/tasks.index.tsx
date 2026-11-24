@@ -55,6 +55,7 @@ import { extractErrorMessage } from "@/lib/api-error";
 import { confirm } from "@/lib/confirm";
 import { invalidateTaskQueries } from "@/lib/connection";
 import { TASK_STATUSES, TASK_TYPES } from "@/lib/exhaustive-maps";
+import { TASK_ACTION_STATUSES } from "@/lib/task/display";
 import { useProgressStore } from "@/stores/progress";
 import { useUIStore } from "@/stores/ui";
 
@@ -79,9 +80,19 @@ export const Route = createFileRoute("/tasks/")({
   component: TasksPage,
 });
 
-const CANCELABLE_STATUSES: TaskStatus[] = ["queued", "running"];
-const FAILED_STATUS: TaskStatus[] = ["failed"];
-const DONE_STATUS: TaskStatus[] = ["done"];
+/** 批量动作的可执行状态集, 与后端 `_ACTION_STATUSES` 一致 (定义见 `lib/task/display.ts`). */
+const CANCELABLE_STATUSES: TaskStatus[] = [...TASK_ACTION_STATUSES.cancel];
+const RETRYABLE_STATUSES: TaskStatus[] = [...TASK_ACTION_STATUSES.retry];
+
+/**
+ * 「清除已完成」与「清除失败」是删除动作的两个分区.
+ *
+ * 某个状态不在后端可删除集合内时, 对应的按钮不提供 —— 否则点了只得到
+ * `affected=0` 的提示.
+ */
+function deletableSubset(status: TaskStatus): TaskStatus[] {
+  return (TASK_ACTION_STATUSES.delete as readonly TaskStatus[]).includes(status) ? [status] : [];
+}
 
 function intersectStatuses(
   current: TaskStatus[] | undefined,
@@ -317,9 +328,9 @@ function TasksPage() {
   });
 
   const cancelFilter = filterBatchBody(search, CANCELABLE_STATUSES);
-  const retryFilter = filterBatchBody(search, FAILED_STATUS);
-  const deleteDoneFilter = filterBatchBody(search, DONE_STATUS);
-  const deleteFailedFilter = filterBatchBody(search, FAILED_STATUS);
+  const retryFilter = filterBatchBody(search, RETRYABLE_STATUSES);
+  const deleteDoneFilter = filterBatchBody(search, deletableSubset("done"));
+  const deleteFailedFilter = filterBatchBody(search, deletableSubset("failed"));
 
   async function handleDeleteTask(taskId: number) {
     const ok = await confirm({

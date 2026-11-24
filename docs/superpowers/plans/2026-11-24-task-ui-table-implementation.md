@@ -10,11 +10,12 @@
 
 **产物**: `web/src/components/task/task-table.tsx` (新建)
 
-一行一个任务。列: 任务 (标题链接 + 番号) / 类型 / 状态 / 子任务 (计数徽章) / 耗时 / 创建时间 / 操作。
+一行一个任务。列: 任务 (标题链接) / 类型 / 状态 / 子任务 (计数徽章) / 耗时 / 创建时间 / 操作。
 
 - 标题是 `<Link to="/tasks/$taskId" params={{ taskId: String(task.id) }}>`。
 - 子任务计数徽章: 非零才渲染 (done=teal / failed=red / running=blue / queued=gray)。
 - 操作菜单项 (重试 / 取消 / 删除) 的 `onClick` 必须 `e.stopPropagation()`, 否则触发行导航。
+- **各菜单项的可用态按后端的可执行状态集判定** (`lib/task/display.ts` 的 `TASK_ACTION_STATUSES`, 与后端 `api/support/task_batch.py` 的 `_ACTION_STATUSES` 一致): 状态不在集内的动作不亮 —— 亮着而后端静默跳过只会得到计数为 0 的提示。
 
 **依赖**: 无。
 
@@ -28,6 +29,7 @@
 - 子任务经 `useInfiniteQuery` 分页取 (`limit` 200, 后端上限), 表格末尾挂 `InfiniteScrollSentinel` 续取 —— 一次批量刮削的父任务可有数百个子任务, 截断而不提示等于丢数据。
 - 刮削明细复用 `TaskResultPanel`; 字段来源用 `FieldSources` 渲染 `result.field_sources`。
 - 影片详情经 `result.metadata_id` 取 `GET /api/metadata/{id}`。
+- **不做「上一条 / 下一条」** —— 详情页没有列表上下文 (入口不止列表一处), 恒灰按钮比不做更差。
 
 **依赖**: T1 (共用列样式与 i18n 键)。
 

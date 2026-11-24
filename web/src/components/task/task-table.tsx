@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import { Link } from "@tanstack/react-router";
 import type { TaskListItem } from "@/client/types.gen";
 import { formatDuration } from "@/lib/format-duration";
-import { childCountOf, childStatusOf, statusColor, TASK_ICONS } from "@/lib/task/display";
+import {
+  childCountOf,
+  childStatusOf,
+  statusColor,
+  TASK_ICONS,
+  taskActionEnabled,
+} from "@/lib/task/display";
 import type { TaskProgress } from "@/stores/progress";
 
 export interface TaskTableActions {
@@ -65,7 +71,6 @@ function StatusCell({ task }: { task: TaskListItem }) {
 
 function TaskRowActions({ task, actions }: { task: TaskListItem; actions: TaskTableActions }) {
   const { t } = useTranslation(["tasks", "common"]);
-  const active = task.status === "queued" || task.status === "running";
   return (
     <Menu position="bottom-end" width={160} shadow="md">
       <Menu.Target>
@@ -82,7 +87,7 @@ function TaskRowActions({ task, actions }: { task: TaskListItem; actions: TaskTa
       <Menu.Dropdown>
         <Menu.Item
           leftSection={<IconRefresh size={14} />}
-          disabled={active || actions.pending}
+          disabled={!taskActionEnabled("retry", task.status) || actions.pending}
           onClick={() => actions.onRetry(task.id)}
         >
           {t("common:actions.retry")}
@@ -90,7 +95,7 @@ function TaskRowActions({ task, actions }: { task: TaskListItem; actions: TaskTa
         <Menu.Item
           color="orange"
           leftSection={<IconPlayerStop size={14} />}
-          disabled={!active || actions.pending}
+          disabled={!taskActionEnabled("cancel", task.status) || actions.pending}
           onClick={() => actions.onCancel(task.id)}
         >
           {t("actions.cancelTask")}
@@ -98,7 +103,7 @@ function TaskRowActions({ task, actions }: { task: TaskListItem; actions: TaskTa
         <Menu.Item
           color="red"
           leftSection={<IconTrash size={14} />}
-          disabled={actions.pending}
+          disabled={!taskActionEnabled("delete", task.status) || actions.pending}
           onClick={() => actions.onDelete(task.id)}
         >
           {t("common:actions.delete")}

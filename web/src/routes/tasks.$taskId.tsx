@@ -11,7 +11,7 @@ import {
   Text,
   Title,
 } from "@mantine/core";
-import { IconArrowLeft, IconArrowRight } from "@tabler/icons-react";
+import { IconArrowLeft } from "@tabler/icons-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
@@ -179,7 +179,9 @@ function TaskDetailPage() {
   }
 
   return (
-    <Stack gap="md" p="md" style={{ overflow: "hidden" }}>
+    // 不用 `overflow: hidden`: 本页没有钉高容器 (内容随内容自然增高, 滚动交给 AppShell.Main),
+    // 限制溢出反而会在布局变化时裁掉内容.
+    <Stack gap="md" p="md">
       <Group justify="space-between" wrap="wrap" gap="xs">
         <Group gap="xs">
           <Link to="/tasks">
@@ -193,26 +195,6 @@ function TaskDetailPage() {
               {t(`status.${detail.status}`)}
             </Badge>
           ) : null}
-        </Group>
-        <Group gap="xs">
-          <Button
-            variant="subtle"
-            size="xs"
-            leftSection={<IconArrowLeft size={14} />}
-            disabled
-            aria-label={t("detailPage.prev")}
-          >
-            {t("detailPage.prev")}
-          </Button>
-          <Button
-            variant="subtle"
-            size="xs"
-            rightSection={<IconArrowRight size={14} />}
-            disabled
-            aria-label={t("detailPage.next")}
-          >
-            {t("detailPage.next")}
-          </Button>
         </Group>
       </Group>
 
