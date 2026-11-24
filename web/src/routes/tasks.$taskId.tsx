@@ -12,20 +12,26 @@ import {
   Title,
 } from "@mantine/core";
 import { IconArrowLeft, IconArrowRight } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 import {
   getMetadataOptions,
-  getTaskChildrenOptions,
+  getTaskChildrenInfiniteOptions,
   getTaskOptions,
 } from "@/client/@tanstack/react-query.gen";
 import type { TaskChildItem } from "@/client/types.gen";
+import { InfiniteScrollSentinel } from "@/components/common/infinite-scroll-sentinel";
 import { TaskLogView } from "@/components/log/task-log-view";
 import { TaskResultPanel } from "@/components/task/task-result-panel";
 import { formatDuration } from "@/lib/format-duration";
+import { nextOffsetPageParam } from "@/lib/infinite-list";
 import { statusColor } from "@/lib/task/display";
+
+/** 子任务表格每页条数. 后端 `/children` 的 limit 上限是 200. */
+const CHILD_PAGE_SIZE = 200;
 
 const taskDetailSearchSchema = z.object({
   tab: z.enum(["detail", "logs"]).catch("detail").default("detail"),
@@ -126,13 +132,22 @@ function TaskDetailPage() {
     ...getTaskOptions({ path: { task_id: id } }),
     enabled: Number.isFinite(id),
   });
-  const childrenQuery = useQuery({
-    ...getTaskChildrenOptions({ path: { task_id: id }, query: { limit: 200 } }),
+  const childrenQuery = useInfiniteQuery({
+    ...getTaskChildrenInfiniteOptions({
+      path: { task_id: id },
+      query: { limit: CHILD_PAGE_SIZE },
+    }),
     enabled: Number.isFinite(id),
+    initialPageParam: 0,
+    getNextPageParam: nextOffsetPageParam,
   });
 
   const detail = detailQuery.data;
-  const children = childrenQuery.data?.items ?? [];
+  const children = useMemo(
+    () => childrenQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [childrenQuery.data],
+  );
+  const childrenTotal = childrenQuery.data?.pages[0]?.total ?? 0;
   const duration = formatDuration(detail?.started_at, detail?.finished_at);
   const result = detail?.result ?? null;
   const fieldSources =
@@ -256,6 +271,17 @@ function TaskDetailPage() {
                 {t("detailPage.childTasks")}
               </Text>
               <ChildTaskTable items={children} />
+              {children.length > 0 && (
+                <InfiniteScrollSentinel
+                  hasNextPage={Boolean(childrenQuery.hasNextPage)}
+                  isFetchingNextPage={childrenQuery.isFetchingNextPage}
+                  fetchNextPage={() => void childrenQuery.fetchNextPage()}
+                  loadedLabel={t("common:pagination.loadedOfTotal", {
+                    loaded: children.length,
+                    total: childrenTotal,
+                  })}
+                />
+              )}
             </Box>
 
             <Box>

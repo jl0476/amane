@@ -80,6 +80,7 @@
 - **两个独立 tab**: 「详情」与「日志」。一次只显示其一。
 - tab 状态存 URL (`?tab=detail|logs`), 缺省「详情」。非法值按 zod 的 `.catch("detail")` 回落并改写地址。
 - **「详情」tab**: 影片详情卡片 (番号 / 标题 / 演员 / 发行 / 制作, 经 `result.metadata_id` 取) + 子任务表格 + 刮削明细。
+- **子任务表格分页续取**: 一次批量刮削的父任务可有数百个子任务 (实测 task 87 有 418 个), 后端 `/children` 的 `limit` 上限是 200。表格经 `useInfiniteQuery` 取, 末尾挂 `InfiniteScrollSentinel` 续取并显示「已加载 N / 总数」—— **截断而不提示等于丢数据**。
 - **「日志」tab**: 本任务自己的 `task.log` (`TaskLogView`)。
 - 顶部是返回列表、任务标题、状态徽章、ID / 耗时 / 创建时间, 以及上一条 / 下一条。
 
@@ -124,3 +125,4 @@
 | 索引路由路径写法不一致导致生成路由树异常 | 沿用既有 index 路由写法; 构建后核对 `routeTree.gen.ts` 的父子关系 |
 | tab 非法值使界面空白 | zod `.catch()` 回落; 实机验证 `?tab=bogus` |
 | 子任务表格列头与段落标题重复 | 列头另用独立 i18n 键 |
+| 子任务超 200 条被静默截断 | 无限分页 + `InfiniteScrollSentinel` 显示已加载数与总数 |

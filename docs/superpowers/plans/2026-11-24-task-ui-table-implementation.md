@@ -25,6 +25,7 @@
 初始为两栏 (`SimpleGrid cols={{ base: 1, lg: 2 }}`): 左栏影片详情 + 子任务表格 + 刮削明细, 右栏任务日志。
 
 - 子任务表格 `ChildTaskTable`: 每行一个影片, 标题链接到 `/tasks/$taskId` (子任务自己的 id), 附 `link_key` 徽章。
+- 子任务经 `useInfiniteQuery` 分页取 (`limit` 200, 后端上限), 表格末尾挂 `InfiniteScrollSentinel` 续取 —— 一次批量刮削的父任务可有数百个子任务, 截断而不提示等于丢数据。
 - 刮削明细复用 `TaskResultPanel`; 字段来源用 `FieldSources` 渲染 `result.field_sources`。
 - 影片详情经 `result.metadata_id` 取 `GET /api/metadata/{id}`。
 
