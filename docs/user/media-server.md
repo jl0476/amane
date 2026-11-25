@@ -95,6 +95,8 @@ NFO 为 Kodi 格式, 根元素为 `<movie>`. 写出哪些元素由 NFO 字段开
 | `<series>` `<set>` | 系列 |
 | `<tag>` `<genre>` | 标签, 两个元素同时写出 |
 | `<director>` | 导演 |
+| `<poster>` `<cover>` `<fanart>` | 海报 / 封面 / 背景图, 写库内实际文件名 (相对 NFO 同目录), 如 `MIDV-123-C-poster.jpg`; `<fanart>` 是封面的副本, 未复制封面时不写 |
+| `<trailer>` | 预告片地址, 外链形式; 未配置或为内部引用时不写 |
 | `<rating>` `<criticrating>` | 评分, 后者为前者的 10 倍 |
 | `<runtime>` | 时长 |
 | `<mpaa>` | 默认 `JP-18+` |
