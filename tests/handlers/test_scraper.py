@@ -429,8 +429,9 @@ class TestScrapeHandler:
         if expect_internal:
             assert metadata.poster_urls[0].startswith(RESOURCE_URL_PREFIX)  # 内部派生 (裁剪)
         else:
-            assert metadata.poster_urls == ["https://s/p.jpg"]  # 外部候选原样
-        assert metadata.thumb_urls == ["https://s/t.jpg"]  # 外部原样
+            # 未裁剪: 候选落盘后仍是内部地址 (本地文件), 与是否裁剪无关.
+            assert metadata.poster_urls[0].startswith(RESOURCE_URL_PREFIX)
+        assert metadata.thumb_urls[0].startswith(RESOURCE_URL_PREFIX)  # 落盘后为内部地址
 
 
 # --- content_routes 资格真值 + 有序路由 ---
@@ -643,7 +644,9 @@ class TestPosterSource:
         assert result.success is True
         metadata = await repo.get_metadata_by_number("POSTER-100")
         assert metadata is not None
-        assert metadata.poster_urls == ["https://poster.example/p.jpg"]
+        # 海报源 URL 与其它来源同池物化: 落盘后引用改为内部地址, 源 URL 由 Resource 记录反查.
+        assert len(metadata.poster_urls) == 1
+        assert metadata.poster_urls[0].startswith("/api/resources/")
         assert client.downloaded == ["https://poster.example/p.jpg"]
         stored = await resource_store.get_by_url("https://poster.example/p.jpg")
         assert stored is not None

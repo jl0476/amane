@@ -245,7 +245,9 @@ async def test_face_strategy_scrape_materializes_face_product(
 
     meta = await repo.get_metadata_by_number("MIDV-123")
     assert meta is not None
-    assert meta.thumb_urls == [_FACE_THUMB_URL]
+    # thumb 落盘后引用改为内部地址; 源 URL 仍可由 Resource 记录反查.
+    assert len(meta.thumb_urls) == 1
+    assert meta.thumb_urls[0].startswith("/api/resources/")
     poster_url = meta.poster_urls[0]
     assert poster_url.startswith("/api/resources/")  # 持久化 URL 来自裁剪派生
     url_hash = internal_url_hash(poster_url)

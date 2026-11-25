@@ -91,6 +91,29 @@ def _select_candidate(
     return candidate_height / thumb_height >= skip_ratio
 
 
+def pick_crop_source(
+    poster_size: tuple[int, int] | None,
+    thumb_size: tuple[int, int] | None,
+) -> Literal["poster", "thumb"] | None:
+    """按**实测尺寸**选裁剪源, 不按字段名.
+
+    ``poster`` / ``thumb`` 只是来源侧的分类, 与图片实际大小无关: 实测 dmm 的 ``ps``
+    是 147x200 的小图而 ``pl`` 是 800x537 的大图, 二者分别落在 poster / thumb 字段里.
+    裁剪取右侧竖向区域, 源越高产物越清楚 —— 因此取更高的那张. 等高时优先 poster
+    (候选本来就是海报, 语义更贴); 尺寸缺失的一方不参与比较, 双方都缺时无源可裁.
+
+    判据仍由 :func:`resolve_crop_plan` 决定 (源比"原样入选的候选"高出足够多才裁);
+    本函数只定角色, 不改阈值.
+    """
+    if poster_size is None and thumb_size is None:
+        return None
+    if poster_size is None:
+        return "thumb"
+    if thumb_size is None:
+        return "poster"
+    return "poster" if poster_size[1] >= thumb_size[1] else "thumb"
+
+
 def resolve_crop_plan(
     content_type: ContentType,
     *,

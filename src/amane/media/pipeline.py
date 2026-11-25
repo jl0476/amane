@@ -13,7 +13,14 @@ from ..config import DownloadableResource
 from ..enums import CropStrategy
 from ..parsing import ContentType
 from ..sr import get_preset_meta, run_SR
-from .crop import CropPlan, DetectorBuilder, acquire_face_crop, format_crop_args, resolve_crop_plan
+from .crop import (
+    CropPlan,
+    DetectorBuilder,
+    acquire_face_crop,
+    format_crop_args,
+    pick_crop_source,
+    resolve_crop_plan,
+)
 from .images import (
     CropRotation,
     crop_box,
@@ -47,6 +54,20 @@ class MaterializedImages:
 
 def _internal_url(store: ResourceStore, locator_url: str) -> str:
     return f"{RESOURCE_URL_PREFIX}/{store.url_hash(locator_url)}"
+
+
+def _localize_succeeded(urls: list[str], succeeded: set[str], store: ResourceStore) -> list[str]:
+    """把**已落盘**的候选 URL 换成内部地址; 未成功的保持外链.
+
+    落库的图片引用统一指向 Resource (``/api/resources/<hash>``), 与是否执行像素裁剪无关:
+    外链写进 NFO 会让 Emby / Kodi 每次重新下载, 而文件其实已在本地; 更要紧的是内部地址
+    才能反解出派生 args (见 ``handlers/file.py::_resolve_locator_args``), 候选重选靠它区分
+    手动裁剪产物.
+
+    失败候选必须保留原 URL —— 它们是"来源恢复后重试"的线索, 换成内部地址就查不到是谁了.
+    非幂等: 已转换过的 URL 不在 ``succeeded`` 集合里 (集合里存的是外链), 重复调用保持原样.
+    """
+    return [_internal_url(store, u) if u in succeeded else u for u in urls]
 
 
 def _success_first(urls: list[str], succeeded: set[str]) -> list[str]:
@@ -180,7 +201,16 @@ async def materialize_images(
 
         cand_size = probe_size(poster_candidate_local) if poster_candidate_local else None
 
-        def crop_plan(thumb_size: tuple[int, int] | None) -> CropPlan:
+        def crop_plan(
+            source_size: tuple[int, int] | None,
+            other_size: tuple[int, int] | None,
+        ) -> CropPlan:
+            """按「裁剪源 / 另一张」判定是否值得裁.
+
+            ``resolve_crop_plan`` 的 ``thumb_size`` 是**裁剪源**、``candidate_size`` 是"原样入选的
+            候选" —— 判据问的是「源比候选高出足够多吗」. 源按实测尺寸选, 因此两者的角色也按
+            实测尺寸传 (见下方源选择), 与字段名无关.
+            """
             return resolve_crop_plan(
                 content_type,
                 strategy_map=metadata_cfg.crop_type,
@@ -188,13 +218,18 @@ async def materialize_images(
                 low_res_height=metadata_cfg.crop_low_res_height,
                 poster_ratio=config.scraping.poster_ratio,
                 skip_ratio=config.scraping.poster_crop_skip_ratio,
-                thumb_size=thumb_size,
-                candidate_size=cand_size,
+                thumb_size=source_size,
+                candidate_size=other_size,
             )
 
-        # 裁剪需要 thumb 本地文件; 若未选 thumb 下载, 为裁切临时获取 thumb (quality 下同样先择优).
-        # 策略矩阵未请求像素裁剪的类型 (requested=none) 不临时下载.
-        if thumb_local is None and thumb_urls and crop_enabled and crop_plan(None).requested is not CropStrategy.NONE:
+        # 裁剪源按**实测尺寸**选, 不按字段名: `poster` / `thumb` 只是来源侧的分类,
+        # 与图片实际大小无关 —— dmm 的 `ps` 是 147x200 的小图而 `pl` 是 800x537 的大图,
+        # 两者分别落在 poster / thumb 字段里. 裁剪是取右侧竖向区域, 源越高产物越清楚,
+        # 因此取"更高的那张"; 等高时优先 poster (候选本来就是海报, 语义更贴).
+        #
+        # 未选 thumb 下载时, 裁剪需要临时获取 (quality 下同样先择优). 策略矩阵未请求
+        # 像素裁剪的类型 (requested=none) 不临时下载.
+        if thumb_local is None and thumb_urls and crop_enabled and crop_plan(None, None).requested is not CropStrategy.NONE:
             if quality:
                 best = await store.acquire_best(thumb_urls, client, task_token="materialize")
                 if best.success and best.path is not None and best.used_url is not None:
@@ -207,16 +242,33 @@ async def materialize_images(
                         break
 
         thumb_size = probe_size(thumb_local) if thumb_local else None
-        plan = crop_plan(thumb_size)
 
-        if crop_enabled and plan.executed is not CropStrategy.NONE and thumb_local:
+        # 源按实测尺寸选 (见 `pick_crop_source`): poster / thumb 中取更高者. 字段名只是来源侧
+        # 分类, 与图片实际大小无关 —— 实测 dmm 的 `ps` 是 147x200 的小图而 `pl` 是 800x537 的
+        # 大图, 两者分别落在两个字段里. 另一张充当"原样入选的候选"参与"够不够高"的判定.
+        #
+        # poster 也能作源: 下载好的 poster 已经够大时不必为裁剪额外取 thumb (少一次下载),
+        # 只有 poster 时它就是唯一可用的源.
+        src_local: Path | None = None
+        src_url: str | None = None
+        source = pick_crop_source(cand_size, thumb_size)
+        if source == "poster":
+            src_local, src_url = poster_candidate_local, poster_winner
+            plan = crop_plan(cand_size, thumb_size)
+        elif source == "thumb":
+            src_local, src_url = thumb_local, thumb_src
+            plan = crop_plan(thumb_size, cand_size)
+        else:
+            plan = crop_plan(None, None)
+
+        if crop_enabled and plan.executed is not CropStrategy.NONE and src_local is not None:
             if plan.executed is CropStrategy.FACE:
                 # Face 请求走检测先于键构造流程 (`media/crop.py::acquire_face_crop`): 无人脸或后端
                 # 不可用降级 right, 键编码与像素执行恒一致.
                 crop_res = await acquire_face_crop(
                     store,
-                    thumb_src or "",
-                    thumb_local,
+                    src_url or "",
+                    src_local,
                     plan=plan,
                     aspect=metadata_cfg.crop_aspect,
                     jpeg_quality=config.scraping.jpeg_quality,
@@ -226,15 +278,18 @@ async def materialize_images(
             else:
                 ratio = plan.ratio
                 args = format_crop_args(plan.executed, metadata_cfg.crop_aspect, ratio)
-                local_thumb = thumb_local
+                local_src = src_local
 
                 async def crop_producer(dest: Path) -> bool:
-                    return crop_poster(local_thumb, dest, poster_ratio=ratio, jpeg_quality=config.scraping.jpeg_quality)
+                    return crop_poster(local_src, dest, poster_ratio=ratio, jpeg_quality=config.scraping.jpeg_quality)
 
-                crop_res = await store.acquire_derived(thumb_src or "", "crop", args, crop_producer)
+                crop_res = await store.acquire_derived(src_url or "", "crop", args, crop_producer)
             if crop_res:
                 await _maybe_upscale(store, crop_res, config, data_dir)
-                result_poster_urls = [_internal_url(store, crop_res.url)]
+                # 裁剪产物置首, 失败候选保留在尾部: 死 URL 是"来源恢复后重试"的线索,
+                # 只留裁剪产物会把它们一并丢掉.
+                failed = [u for u in poster_urls if u not in poster_ok]
+                result_poster_urls = [_internal_url(store, crop_res.url), *failed]
             else:
                 result_poster_urls = _winner_first(poster_urls, poster_ok, poster_winner)
         else:
@@ -268,8 +323,9 @@ async def materialize_images(
         await store.acquire_extrafanart({"behind_scenes": behind_scenes}, ["behind_scenes"], client)
 
     out = MaterializedImages(
-        poster_urls=result_poster_urls,
-        thumb_urls=_winner_first(thumb_urls, thumb_ok, thumb_winner),
+        # 裁剪产物已是内部地址 (不在 poster_ok 集合内), 转换对它是恒等的.
+        poster_urls=_localize_succeeded(result_poster_urls, poster_ok, store),
+        thumb_urls=_localize_succeeded(_winner_first(thumb_urls, thumb_ok, thumb_winner), thumb_ok, store),
         trailer_urls=_success_first(trailer_urls, trailer_ok),
     )
     logger.debug(

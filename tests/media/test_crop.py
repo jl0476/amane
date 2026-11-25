@@ -28,6 +28,7 @@ from amane.media.crop import (
     FaceDetector,
     acquire_face_crop,
     format_crop_args,
+    pick_crop_source,
     pick_face_box,
     resolve_crop_plan,
     resolve_face_execution,
@@ -181,6 +182,43 @@ def test_optional_cv2_accessor_two_states(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(optional_cv2, "cv2", None)
     assert optional_cv2.available() is False
     assert optional_cv2.module() is None
+
+
+@pytest.mark.parametrize(
+    ("poster_size", "thumb_size", "expected"),
+    [
+        # 实测: dmm 的 ps 是 147x200 的小图, pl 是 800x537 的大图 —— 字段名与尺寸无关.
+        pytest.param((147, 200), (800, 537), "thumb", id="poster-is-small"),
+        pytest.param((800, 537), (147, 200), "poster", id="poster-is-large"),
+        # 等高优先 poster (候选本来就是海报, 语义更贴).
+        pytest.param((400, 600), (400, 600), "poster", id="equal-height-prefers-poster"),
+        pytest.param((400, 601), (400, 600), "poster", id="poster-one-pixel-taller"),
+        pytest.param((400, 600), (400, 601), "thumb", id="thumb-one-pixel-taller"),
+        # 只有一方可得: 用它, 不与缺失方比较.
+        pytest.param((800, 1200), None, "poster", id="poster-only"),
+        pytest.param(None, (800, 537), "thumb", id="thumb-only"),
+        # 双方都缺: 无源可裁.
+        pytest.param(None, None, None, id="no-source"),
+    ],
+)
+def test_pick_crop_source(
+    poster_size: tuple[int, int] | None,
+    thumb_size: tuple[int, int] | None,
+    expected: str | None,
+) -> None:
+    """裁剪源按实测高度选, 不看字段名; 等高优先 poster; 缺失方不参与比较."""
+    assert pick_crop_source(poster_size, thumb_size) == expected
+
+
+def test_pick_crop_source_ignores_zero_and_negative_heights() -> None:
+    """非法高度 (0 / 负数) 只影响比较, 不改变"有源即选"的结论.
+
+    真实图片高度不可能为 0, 但探针失败时可能给出 0 —— 此时仍须选出一方,
+    否则整条裁剪路径被一个坏尺寸静默掐断.
+    """
+    assert pick_crop_source((800, 0), None) == "poster"
+    assert pick_crop_source(None, (800, -1)) == "thumb"
+    assert pick_crop_source((800, 0), (800, 0)) == "poster"  # 等高, 优先 poster
 
 
 def test_resolve_crop_plan_defaults() -> None:

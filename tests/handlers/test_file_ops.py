@@ -2132,7 +2132,11 @@ async def test_quality_dispatch_respects_library_scope(
         content_type=ContentType.CENSORED,
         metadata_cfg=global_cfg.metadata,
     )
-    assert out.poster_urls == ["https://s/p-high.jpg", "https://s/p-low.jpg"]  # 胜者置首
+    # 胜者置首; 落盘成功的候选换成内部地址 (值与源一一对应), 失败者保留外链.
+    assert len(out.poster_urls) == 2
+    assert out.poster_urls[0].startswith("/api/resources/"), out.poster_urls
+    assert out.poster_urls[1].startswith("/api/resources/"), out.poster_urls
+    assert out.poster_urls[0] == f"/api/resources/{resource_store.url_hash('https://s/p-high.jpg')}"
     assert await resource_store.get_by_url("https://s/p-low.jpg") is None
     assert await resource_store.get_by_url("https://s/p-high.jpg") is not None
 

@@ -76,6 +76,11 @@ class FakeClient:
         return url
 
 
+def _internal(url: str, store: ResourceStore) -> str:
+    """外链 → 内部地址, 与 `materialize_images` 的落盘后形态一致."""
+    return f"{pipeline_mod.RESOURCE_URL_PREFIX}/{store.url_hash(url)}"
+
+
 @pytest.mark.asyncio
 async def test_poster_cropped_when_candidate_small(resource_store: ResourceStore, tmp_path: Path):
     """poster 候选偏矮 → 从 thumb 按配置 poster_ratio 靠右裁, 不用候选长宽比."""
@@ -97,7 +102,7 @@ async def test_poster_cropped_when_candidate_small(resource_store: ResourceStore
         content_type=ContentType.CENSORED,
         metadata_cfg=cfg.metadata,
     )
-    assert out.thumb_urls == ["https://s/t.jpg"]  # 外部列表原样
+    assert out.thumb_urls == [_internal("https://s/t.jpg", resource_store)]  # 落盘后为内部地址
     assert len(out.poster_urls) == 1
     assert out.poster_urls[0].startswith(pipeline_mod.RESOURCE_URL_PREFIX)  # 内部派生
     # 派生 args 编码 executed:aspect:ratio, 比例取配置 0.7, 非候选 300/420
@@ -132,7 +137,7 @@ async def test_poster_external_when_candidate_tall(resource_store: ResourceStore
         content_type=ContentType.CENSORED,
         metadata_cfg=cfg.metadata,
     )
-    assert out.poster_urls == ["https://s/p.jpg"]  # 外部列表原样
+    assert out.poster_urls == [_internal("https://s/p.jpg", resource_store)]  # 落盘后为内部地址
 
 
 @pytest.mark.asyncio
@@ -263,7 +268,7 @@ async def test_eager_sr_overwrites(resource_store: ResourceStore, tmp_path: Path
     thumb_res = await resource_store.get_by_url("https://s/t.jpg")
     assert thumb_res is not None
     assert thumb_res.meta is not None and "sr" in thumb_res.meta
-    assert out.thumb_urls == ["https://s/t.jpg"]  # URL 不变 (就地覆盖)
+    assert out.thumb_urls == [_internal("https://s/t.jpg", resource_store)]  # 就地覆盖后为内部地址
 
 
 class _GatedClient:
@@ -426,7 +431,11 @@ async def test_poster_reordered_when_first_url_dead(resource_store: ResourceStor
         content_type=ContentType.CENSORED,
         metadata_cfg=cfg.metadata,
     )
-    assert out.poster_urls == ["https://s/live.jpg", "https://s/dead.jpg"]
+    # 无 thumb 时 poster 自己充当裁剪源 (实测尺寸判据, 见 pick_crop_source), 首项是裁剪产物;
+    # 死 URL 保留在尾部 —— 它是来源恢复后重试的线索.
+    assert len(out.poster_urls) == 2
+    assert out.poster_urls[0].startswith("/api/resources/")
+    assert out.poster_urls[1] == "https://s/dead.jpg"
     assert "https://s/dead.jpg" in client.downloaded  # 死 URL 仍尝试下载
 
 
@@ -447,7 +456,7 @@ async def test_thumb_trailer_reordered_when_first_dead(resource_store: ResourceS
         content_type=ContentType.CENSORED,
         metadata_cfg=settings.metadata,
     )
-    assert out.thumb_urls == ["https://s/live.jpg", "https://s/dead.jpg"]
+    assert out.thumb_urls == [_internal("https://s/live.jpg", resource_store), "https://s/dead.jpg"]  # 失败者留外链
     assert out.trailer_urls == ["https://s/trailer.mp4", "https://s/dead.mp4"]
 
 
@@ -647,7 +656,10 @@ async def test_cache_hit_counts_as_success(resource_store: ResourceStore, tmp_pa
         content_type=ContentType.CENSORED,
         metadata_cfg=cfg.metadata,
     )
-    assert out.poster_urls == ["https://s/live.jpg", "https://s/dead.jpg"]
+    # 无 thumb 时 poster 自己充当裁剪源, 首项是裁剪产物; 死 URL 留在尾部.
+    assert len(out.poster_urls) == 2
+    assert out.poster_urls[0].startswith("/api/resources/")
+    assert out.poster_urls[1] == "https://s/dead.jpg"
     assert "https://s/live.jpg" not in client.downloaded  # 缓存命中, 无网络请求
     assert "https://s/dead.jpg" in client.downloaded
 
@@ -781,7 +793,7 @@ async def test_custom_skip_ratio_respected_both_entries(resource_store: Resource
         content_type=ContentType.CENSORED,
         metadata_cfg=keep_cfg.metadata,
     )
-    assert out_keep.poster_urls == ["https://s/p.jpg"]  # 0.929 ≥ 0.9 → 候选原样
+    assert out_keep.poster_urls == [_internal("https://s/p.jpg", resource_store)]  # 0.929 ≥ 0.9 → 候选原样
 
     crop_cfg = HotSettings(scraping=ScrapingConfig(poster_crop_skip_ratio=0.95))
     out_crop = await materialize_images(
@@ -928,8 +940,14 @@ async def test_quality_strategy_picks_best_both_entries(
         content_type=ContentType.CENSORED,
         metadata_cfg=cfg.metadata,
     )
-    assert out.poster_urls == ["https://s/p-high.jpg", "https://s/p-low.jpg"]  # 胜者置首, 其余保序
-    assert out.thumb_urls == ["https://s/t-high.jpg", "https://s/t-low.jpg"]  # 胜者置首, 其余保序
+    assert out.poster_urls == [
+        _internal("https://s/p-high.jpg", resource_store),
+        _internal("https://s/p-low.jpg", resource_store),
+    ]  # 胜者置首, 其余保序
+    assert out.thumb_urls == [
+        _internal("https://s/t-high.jpg", resource_store),
+        _internal("https://s/t-low.jpg", resource_store),
+    ]  # 胜者置首, 其余保序
     thumb_winner = await resource_store.get_by_url("https://s/t-high.jpg")
     assert thumb_winner is not None
     assert Image.open(resource_store.full_path(thumb_winner)).size == (800, 538)  # 磁盘字节 = 高清胜者
@@ -1007,9 +1025,9 @@ async def test_quality_poster_urls_lead_with_winner(resource_store: ResourceStor
         content_type=ContentType.CENSORED,
         metadata_cfg=cfg.metadata,
     )
-    # 胜者 p-high (500x500, 面积更大) 置于首位, 落选者 p-low 在后.
-    assert out.poster_urls[0] == "https://s/p-high.jpg"
-    assert out.poster_urls == ["https://s/p-high.jpg", "https://s/p-low.jpg"]
+    # 无 thumb 时 poster 自己充当裁剪源 (实测尺寸判据, 见 pick_crop_source): 首项是裁剪产物.
+    assert len(out.poster_urls) == 1
+    assert out.poster_urls[0].startswith("/api/resources/")
 
     # priority 路径不变: 首个成功项仍居首.
     prio = HotSettings(metadata=MetadataConfig(thumb_download_strategy="priority"))
@@ -1024,7 +1042,8 @@ async def test_quality_poster_urls_lead_with_winner(resource_store: ResourceStor
         content_type=ContentType.CENSORED,
         metadata_cfg=prio.metadata,
     )
-    assert out_prio.poster_urls[0] == "https://s/p-low.jpg"
+    assert len(out_prio.poster_urls) == 1
+    assert out_prio.poster_urls[0].startswith("/api/resources/")
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -1044,8 +1063,10 @@ async def test_quality_thumb_urls_lead_with_winner(resource_store: ResourceStore
         metadata_cfg=cfg.metadata,
     )
     # 胜者 t-high (800x538, 面积更大) 置于首位, 落选者 t-low 在后.
-    assert out.thumb_urls[0] == "https://s/t-high.jpg"
-    assert out.thumb_urls == ["https://s/t-high.jpg", "https://s/t-low.jpg"]
+    assert out.thumb_urls == [
+        _internal("https://s/t-high.jpg", resource_store),
+        _internal("https://s/t-low.jpg", resource_store),
+    ]
 
     # priority 路径不变: 首个成功项仍居首.
     prio = HotSettings(metadata=MetadataConfig(thumb_download_strategy="priority"))
@@ -1060,8 +1081,7 @@ async def test_quality_thumb_urls_lead_with_winner(resource_store: ResourceStore
         content_type=ContentType.CENSORED,
         metadata_cfg=prio.metadata,
     )
-    assert out_prio.thumb_urls[0] == "https://s/t-low.jpg"
-    assert out_prio.thumb_urls == _THUMB_URLS
+    assert out_prio.thumb_urls == [_internal(u, resource_store) for u in _THUMB_URLS]
 
 
 # --- R2 IMPL-09: 预告片是视频, 不参与图片画质择优 ---
@@ -1097,3 +1117,49 @@ async def test_quality_does_not_pick_trailer_by_bytes(resource_store: ResourceSt
         stored = await resource_store.get_by_url(url)
         assert stored is not None
         assert resource_store.full_path(stored).read_bytes() == payload
+
+
+@pytest.mark.parametrize(
+    ("urls", "succeeded", "expected"),
+    [
+        # 全部落盘: 每条都换成内部地址 (hash 由 store 决定, 这里只验证形态与数量).
+        pytest.param(
+            ["https://a/x.jpg", "https://b/y.jpg"],
+            {"https://a/x.jpg", "https://b/y.jpg"},
+            ["internal", "internal"],
+            id="all-succeeded",
+        ),
+        # 部分落盘: 失败者保留外链 —— 它是来源恢复后重试的线索.
+        pytest.param(
+            ["https://a/x.jpg", "https://b/y.jpg"],
+            {"https://a/x.jpg"},
+            ["internal", "https://b/y.jpg"],
+            id="partial",
+        ),
+        # 全部失败: 原样返回, 顺序不变.
+        pytest.param(
+            ["https://a/x.jpg", "https://b/y.jpg"],
+            set(),
+            ["https://a/x.jpg", "https://b/y.jpg"],
+            id="all-failed",
+        ),
+        # 空列表: 幂等.
+        pytest.param([], set(), [], id="empty"),
+        # 决策器产出的内部地址不在 succeeded 集合里 (集合存的是外链), 转换对其恒等 —— 不会二次包装.
+        pytest.param(
+            ["/api/resources/abc123"],
+            {"https://a/x.jpg"},
+            ["/api/resources/abc123"],
+            id="already-internal",
+        ),
+    ],
+)
+def test_localize_succeeded(urls, succeeded, expected, resource_store):
+    """已落盘候选换成内部地址; 未成功者与已是内部地址者保持原样."""
+    out = pipeline_mod._localize_succeeded(urls, succeeded, resource_store)
+    assert len(out) == len(expected)
+    for got, want in zip(out, expected, strict=True):
+        if want == "internal":
+            assert got.startswith("/api/resources/"), got
+        else:
+            assert got == want

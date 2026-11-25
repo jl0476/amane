@@ -236,4 +236,7 @@ async def test_dead_poster_url_reordered_before_persist(repo: Repository, fake_f
 
     meta = await repo.get_metadata_by_number("MIDV-123")
     assert meta is not None
-    assert meta.poster_urls == ["https://img.example.com/p2.jpg", "https://img.example.com/p1.jpg"]
+    # 成功项落盘后为内部地址并置首; 死 URL 保留外链沉底.
+    assert len(meta.poster_urls) == 2
+    assert meta.poster_urls[0].startswith("/api/resources/")
+    assert meta.poster_urls[1] == "https://img.example.com/p1.jpg"
