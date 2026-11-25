@@ -16,7 +16,7 @@ from .images import (
     stamp_cover,
     validate_crop_box,
 )
-from .nfo import NfoOptions, write_nfo
+from .nfo import NfoImagePaths, NfoOptions, write_nfo
 from .pipeline import MaterializedImages, manual_crop_image, materialize_images
 from .resource_store import AcquireResult, ResourceStore, UpscaleOutcome, derived_locator
 from .watermarks import StyleStampBuilder, StyleStampSource
@@ -25,6 +25,7 @@ __all__ = [
     "AcquireResult",
     "CropRotation",
     "MaterializedImages",
+    "NfoImagePaths",
     "NfoOptions",
     "ResourceStore",
     "StampOutcome",

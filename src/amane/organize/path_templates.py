@@ -58,9 +58,10 @@ class ResolvedSidecars:
 
 VIDEO_TEMPLATE_DEFAULT = NATIVE_VIDEO_TEMPLATE_DEFAULT
 """自研语法默认视频模板: 单源在 backend.py (规格 3.2.1 分派落点), 此处只为既有导入面保留名字."""
-THUMB_TEMPLATE_DEFAULT = "{link_dir}/thumb.jpg"
-POSTER_TEMPLATE_DEFAULT = "{link_dir}/poster.jpg"
-FANART_TEMPLATE_DEFAULT = "{link_dir}/fanart.jpg"
+# 图片文件名带 {video_name} 前缀: 同目录多片时不再互相覆盖, NFO 里的引用也据此写成同名相对路径.
+THUMB_TEMPLATE_DEFAULT = "{link_dir}/{video_name}-thumb.jpg"
+POSTER_TEMPLATE_DEFAULT = "{link_dir}/{video_name}-poster.jpg"
+FANART_TEMPLATE_DEFAULT = "{link_dir}/{video_name}-fanart.jpg"
 EXTRAFANART_TEMPLATE_DEFAULT = "{link_dir}/extrafanart"
 EXTRAFANART_NAME_TEMPLATE_DEFAULT = "{index}.jpg"
 """剧照文件名, 写盘时逐张渲染. 补零宽度取数量位数, 见 `render_extrafanart_names`."""

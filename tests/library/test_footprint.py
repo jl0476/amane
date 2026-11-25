@@ -238,7 +238,7 @@ class TestFootprint:
         video = video_dir / "NSFS-039.mp4"
         video.write_bytes(b"v" * 100)
         (video_dir / "NSFS-039.nfo").write_text("nfo")
-        (video_dir / "thumb.jpg").write_bytes(b"thumb")
+        (video_dir / "NSFS-039-thumb.jpg").write_bytes(b"thumb")
         lib = await repo.create_library(name="t", path=str(root), move_mode=MoveMode.INPLACE, video_template="")
         assert lib.id is not None
         meta = await repo.upsert_metadata(number="NSFS-039", studio="Studio")
@@ -250,7 +250,7 @@ class TestFootprint:
         )
 
         names = sorted(entry.path.name for entry in outcome.inventory.entries)
-        assert names == ["NSFS-039.mp4", "NSFS-039.nfo", "thumb.jpg"]
+        assert names == ["NSFS-039-thumb.jpg", "NSFS-039.mp4", "NSFS-039.nfo"]
         assert outcome.notices == []
 
     @pytest.mark.asyncio(loop_scope="function")

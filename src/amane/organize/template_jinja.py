@@ -53,9 +53,9 @@ JINJA_VIDEO_TEMPLATE_DEFAULT = (
 """Jinja 语法的默认视频模板 (规格 3.2.3 的字面量)."""
 
 JINJA_TEMPLATE_DEFAULTS: Mapping[str, str] = {
-    "thumb_template": "{{ link_dir }}/thumb.jpg",
-    "poster_template": "{{ link_dir }}/poster.jpg",
-    "fanart_template": "{{ link_dir }}/fanart.jpg",
+    "thumb_template": "{{ link_dir }}/{{ video_name }}-thumb.jpg",
+    "poster_template": "{{ link_dir }}/{{ video_name }}-poster.jpg",
+    "fanart_template": "{{ link_dir }}/{{ video_name }}-fanart.jpg",
     "extrafanart_template": "{{ link_dir }}/extrafanart",
     "extrafanart_name_template": "{{ index }}.jpg",
     "nfo_template": "{{ link_dir }}/{{ video_name }}.nfo",

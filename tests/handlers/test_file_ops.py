@@ -73,9 +73,9 @@ def _pixel(path: Path) -> tuple[int, int, int]:
 def _paths(base: Path) -> ResolvedPaths:
     return ResolvedPaths(
         video=base / "MIDV-123" / "MIDV-123.mp4",
-        thumb=base / "MIDV-123" / "thumb.jpg",
-        poster=base / "MIDV-123" / "poster.jpg",
-        fanart=base / "MIDV-123" / "fanart.jpg",
+        thumb=base / "MIDV-123" / "MIDV-123-thumb.jpg",
+        poster=base / "MIDV-123" / "MIDV-123-poster.jpg",
+        fanart=base / "MIDV-123" / "MIDV-123-fanart.jpg",
         extrafanart_dir=base / "MIDV-123" / "extrafanart",
         nfo=base / "MIDV-123" / "MIDV-123.nfo",
         trailer=base / "MIDV-123" / "trailer.mp4",
@@ -1608,8 +1608,8 @@ async def test_reselect_none_uses_uncropped_candidate(
     assert result_a.result is not None and result_a.result.failed == 0
     assert result_b.result is not None and result_b.result.failed == 0
 
-    poster_a = root_a / "MIDV-123" / "poster.jpg"
-    poster_b = root_b / "MIDV-123" / "poster.jpg"
+    poster_a = root_a / "MIDV-123" / "MIDV-123-poster.jpg"
+    poster_b = root_b / "MIDV-123" / "MIDV-123-poster.jpg"
     # A: none 也是重选结果, 产物 = 未裁剪原始候选 (600x300 绿), 不是旧自动裁剪产物 (376x538 红).
     with Image.open(poster_a) as img:
         assert img.size == (600, 300)
@@ -1674,8 +1674,8 @@ async def test_user_manual_product_survives_reorganize(
     assert result_b.result is not None and result_b.result.failed == 0
 
     # 两库产物都是手动裁剪字节: 不是候选原图 (绿), 也不是按库策略的裁剪 (蓝).
-    assert (root_a / "MIDV-123" / "poster.jpg").read_bytes() == manual_bytes
-    assert (root_b / "MIDV-123" / "poster.jpg").read_bytes() == manual_bytes
+    assert (root_a / "MIDV-123" / "MIDV-123-poster.jpg").read_bytes() == manual_bytes
+    assert (root_b / "MIDV-123" / "MIDV-123-poster.jpg").read_bytes() == manual_bytes
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -1720,7 +1720,7 @@ async def test_patched_external_poster_survives(
     assert result.result is not None and result.result.failed == 0
 
     # 产物 = PATCH 的外部图 B (300x400 紫), 不是 raw 来源 A (绿), 也不是按库策略的裁剪.
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     with Image.open(poster) as img:
         assert img.size == (300, 400)
     assert _pixel_close(poster, (128, 0, 128))
@@ -1755,7 +1755,7 @@ async def test_overwrite_image_false_still_skips(
     lib, root = await _seed_library(repo, tmp_path, name="a", metadata_id=meta.id, number="MIDV-123")
     assert lib.id is not None
     await repo.upsert_config_override(lib.id, "common", {"overwrite_image": False})
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     poster.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (300, 400), (1, 2, 3)).save(poster)
 
@@ -1815,7 +1815,7 @@ async def test_switch_off_falls_back_to_materialized_copy(
     assert result.result is not None and result.result.failed == 0
 
     # 现状物化图复制: 旧自动裁剪产物 (376x538 红) 原样复制, 候选原图 (绿) 不参与.
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     with Image.open(poster) as img:
         assert img.size == (376, 538)
     assert _pixel_close(poster, (255, 0, 0))
@@ -1847,7 +1847,7 @@ async def test_empty_rebuild_falls_back(repo: Repository, resource_store: Resour
     assert result.result is not None and result.result.failed == 0
 
     # 回退现状: 旧自动裁剪产物 (376x538 红) 原样复制.
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     with Image.open(poster) as img:
         assert img.size == (376, 538)
     assert _pixel_close(poster, (255, 0, 0))
@@ -1880,7 +1880,7 @@ async def test_locked_empty_poster_urls_falls_back(
     assert result.result is not None and result.result.failed == 0
 
     # 无可用用户产物 → 回退现状: poster 从已落盘 thumb 裁剪兜底 (有码 → right, 376x538 蓝).
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     with Image.open(poster) as img:
         assert img.size == (376, 538)
     assert _pixel_close(poster, (0, 0, 255))
@@ -1938,7 +1938,7 @@ async def test_user_product_survives_crop_disabled(
     assert result.result is not None and result.result.failed == 0
 
     # 产物 = 锁定的首项 (300x400 紫), 不是质量更大但用户没选的备用图 (900x1200 绿).
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     with Image.open(poster) as img:
         assert img.size == (300, 400)
     assert _pixel_close(poster, (128, 0, 128))
@@ -2063,7 +2063,7 @@ async def test_fallback_crop_respects_face_strategy(
     assert result.success
     assert result.result is not None and result.result.failed == 0
 
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     assert poster.exists()
     reference = tmp_path / "reference_thumb.jpg"
     reference.write_bytes(thumb_bytes)
@@ -2166,11 +2166,11 @@ async def test_quality_dispatch_respects_library_scope(
     assert result_b.result is not None and result_b.result.failed == 0
 
     # 库 A (priority 覆盖): 首个候选偏矮 → 从首个 thumb 裁剪 (420x600 蓝).
-    poster_a = root_a / "MIDV-123" / "poster.jpg"
+    poster_a = root_a / "MIDV-123" / "MIDV-123-poster.jpg"
     assert Image.open(poster_a).size == (420, 600)
     assert _pixel_close(poster_a, (0, 0, 255))
     # 库 B (继承全局 quality): 胜者 p-high 免裁原样 (500x500 橙).
-    poster_b = root_b / "MIDV-123" / "poster.jpg"
+    poster_b = root_b / "MIDV-123" / "MIDV-123-poster.jpg"
     assert Image.open(poster_b).size == (500, 500)
     assert _pixel_close(poster_b, (255, 165, 0))
     assert sorted(resource_store._base_dir.rglob(f"*{TMP_MARK}*")) == []
@@ -2478,10 +2478,10 @@ async def test_organize_thumb_dispatch_by_library_strategy(
     assert result_p.result is not None and result_p.result.failed == 0
 
     # quality 库: thumb 与 fanart 取高分辨率候选.
-    thumb_q = root_q / "MIDV-123" / "thumb.jpg"
+    thumb_q = root_q / "MIDV-123" / "MIDV-123-thumb.jpg"
     assert Image.open(thumb_q).size == (800, 538)
     assert _pixel_close(thumb_q, (0, 128, 0))
-    fanart_q = root_q / "MIDV-123" / "fanart.jpg"
+    fanart_q = root_q / "MIDV-123" / "MIDV-123-fanart.jpg"
     assert Image.open(fanart_q).size == (800, 538)
     assert _pixel_close(fanart_q, (0, 128, 0))
     # 剧照是集合: quality 不改变张数, 该站全部候选都落盘.
@@ -2493,10 +2493,10 @@ async def test_organize_thumb_dispatch_by_library_strategy(
     assert _pixel_close(extrafanart_q[1], (255, 165, 0))
 
     # priority 库: thumb / fanart 均取首个候选.
-    thumb_p = root_p / "MIDV-123" / "thumb.jpg"
+    thumb_p = root_p / "MIDV-123" / "MIDV-123-thumb.jpg"
     assert Image.open(thumb_p).size == (600, 600)
     assert _pixel_close(thumb_p, (0, 0, 255))
-    fanart_p = root_p / "MIDV-123" / "fanart.jpg"
+    fanart_p = root_p / "MIDV-123" / "MIDV-123-fanart.jpg"
     assert Image.open(fanart_p).size == (600, 600)
     assert _pixel_close(fanart_p, (0, 0, 255))
     extrafanart_p = sorted((root_p / "MIDV-123" / "extrafanart").iterdir())
@@ -2584,7 +2584,7 @@ async def test_organize_trailer_takes_first_candidate_under_quality(
     assert result.result is not None and result.result.failed == 0
 
     # 封面仍是图片: quality 照常择优 (高清候选胜出).
-    thumb = root / "MIDV-123" / "thumb.jpg"
+    thumb = root / "MIDV-123" / "MIDV-123-thumb.jpg"
     assert Image.open(thumb).size == (800, 538)
     assert _pixel_close(thumb, (0, 128, 0))
 

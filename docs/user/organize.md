@@ -71,9 +71,9 @@
 | 视频路径模板 | `{studio}/{number}/{number}[-CD{cd?}][-{sub?}].{ext}` | 相对路径相对库根; 绝对路径须在库根或 `AMANE_SAFE_DIRS` 范围内 |
 | 链接路径模板 | 空 (不创建链接) | 必须是库外的绝对路径, 见 [链接与 STRM](#links) |
 | STRM 内容模板 | 空 (写入视频绝对路径) | 仅链接方式为 STRM 时有效 |
-| 封面模板 | `{link_dir}/thumb.jpg` | |
-| 海报模板 | `{link_dir}/poster.jpg` | |
-| 背景图模板 | `{link_dir}/fanart.jpg` | 内容与封面相同 |
+| 封面模板 | `{link_dir}/{video_name}-thumb.jpg` | |
+| 海报模板 | `{link_dir}/{video_name}-poster.jpg` | |
+| 背景图模板 | `{link_dir}/{video_name}-fanart.jpg` | 内容与封面相同 |
 | 剧照模板 | `{link_dir}/extrafanart` | 目录 |
 | 剧照文件名模板 | `{index}.jpg` | 单段文件名, 必须含 `{index}` 或 `{index_padded}` |
 | NFO 模板 | `{link_dir}/{video_name}.nfo` | |

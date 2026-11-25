@@ -240,9 +240,9 @@ async def test_effective_config_beats_pinned_library_row(client: AsyncClient, sa
 
 _JINJA_DEFAULTS: dict[str, Any] = {
     "video_template": "{{ studio }}/{{ number }}/{{ number }}{% if cd %}-CD{{ cd }}{% endif %}{% if sub %}-{{ sub }}{% endif %}.{{ ext }}",
-    "thumb_template": "{{ link_dir }}/thumb.jpg",
-    "poster_template": "{{ link_dir }}/poster.jpg",
-    "fanart_template": "{{ link_dir }}/fanart.jpg",
+    "thumb_template": "{{ link_dir }}/{{ video_name }}-thumb.jpg",
+    "poster_template": "{{ link_dir }}/{{ video_name }}-poster.jpg",
+    "fanart_template": "{{ link_dir }}/{{ video_name }}-fanart.jpg",
     "extrafanart_template": "{{ link_dir }}/extrafanart",
     "extrafanart_name_template": "{{ index }}.jpg",
     "nfo_template": "{{ link_dir }}/{{ video_name }}.nfo",
@@ -428,9 +428,9 @@ async def test_schema_endpoint_lists_syntaxes(client: AsyncClient) -> None:
     assert "dir" in {p["name"] for p in body["placeholders"]}
     # 附属模板按语法各自下发内建默认 (裁决 R27), 与渲染回退同源
     assert syntaxes["native"]["default_optional_templates"] == {
-        "thumb_template": "{link_dir}/thumb.jpg",
-        "poster_template": "{link_dir}/poster.jpg",
-        "fanart_template": "{link_dir}/fanart.jpg",
+        "thumb_template": "{link_dir}/{video_name}-thumb.jpg",
+        "poster_template": "{link_dir}/{video_name}-poster.jpg",
+        "fanart_template": "{link_dir}/{video_name}-fanart.jpg",
         "extrafanart_template": "{link_dir}/extrafanart",
         "extrafanart_name_template": "{index}.jpg",
         "nfo_template": "{link_dir}/{video_name}.nfo",
@@ -520,7 +520,7 @@ async def test_watermark_library_override_end_to_end(
 
     products: list[bytes] = []
     for root in roots:
-        thumb = root / "thumb.jpg"
+        thumb = root / "HEYZO-1234-thumb.jpg"
         assert thumb.exists()
         product = thumb.read_bytes()
         products.append(product)
@@ -531,11 +531,11 @@ async def test_watermark_library_override_end_to_end(
 
     # scale=0.2 章印左上 (60,20), scale=0.08 + corners=bottom_right 章印右下 (170,265):
     # 各库仅在自己覆盖指定的角位出现红章, 空间上互证 scale 与 corners 都随覆盖生效.
-    with Image.open(roots[0] / "thumb.jpg") as painted:
+    with Image.open(roots[0] / "HEYZO-1234-thumb.jpg") as painted:
         painter = painted.convert("RGB")
         assert _stamp_red(painter.getpixel((60, 20)))
         assert not _stamp_red(painter.getpixel((170, 265)))
-    with Image.open(roots[1] / "thumb.jpg") as painted:
+    with Image.open(roots[1] / "HEYZO-1234-thumb.jpg") as painted:
         painter = painted.convert("RGB")
         assert not _stamp_red(painter.getpixel((60, 20)))
         assert _stamp_red(painter.getpixel((170, 265)))

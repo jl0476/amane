@@ -1,7 +1,10 @@
 """Kodi ``<movie>`` NFO, 供 Emby / Jellyfin / Kodi 读取."""
 
+import os
 import re
+from dataclasses import dataclass
 from io import StringIO
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import aiofiles
@@ -12,8 +15,6 @@ from ..parsing import split_number
 from ..utils.text import strip_illegal_xml_chars
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from ..db.models import Metadata
 
 
@@ -170,7 +171,47 @@ class NfoOptions(BaseModel):
     additional_tags: list[str] = []
 
 
-async def write_nfo(metadata: Metadata, nfo_path: Path, options: NfoOptions | None = None) -> bool:
+@dataclass(frozen=True)
+class NfoImagePaths:
+    """库内附属产物的实际路径; NFO 的图片元素写这些文件而非元数据里的地址.
+
+    元数据里的图片地址是**内部引用** (``/api/resources/<hash>``) 或站点外链 —— 前者对本机 API
+    有意义, 后者让媒体服务器每次重新下载; 两者都不是媒体服务器能消费的文件引用. 媒体服务器
+    按 NFO 同目录 (或 NFO 里给的路径) 找附属文件, 因此写库内实际路径.
+    """
+
+    poster: Path | None = None
+    thumb: Path | None = None
+    trailer: Path | None = None
+
+
+def _relative_to_nfo(target: Path, nfo_path: Path) -> str:
+    """库内图片相对 NFO 的路径; 两者不同盘或无法相对化时给绝对路径.
+
+    媒体服务器以 NFO 所在目录为基准解析相对路径; 同目录时是纯文件名, 不同目录时是 ``../`` 形式.
+    """
+    try:
+        return os.path.relpath(target, nfo_path.parent)
+    except ValueError:
+        # 跨盘 (Windows) 时 relpath 无解, 给绝对路径.
+        return str(target)
+
+
+def _image_ref(path: Path | None, nfo_path: Path) -> str | None:
+    """库内附属产物的引用; 文件不存在时返回 None, 由调用方回退到元数据里的地址."""
+    if path is None:
+        return None
+    if not path.is_file():
+        return None
+    return _relative_to_nfo(path, nfo_path)
+
+
+async def write_nfo(
+    metadata: Metadata,
+    nfo_path: Path,
+    options: NfoOptions | None = None,
+    image_paths: NfoImagePaths | None = None,
+) -> bool:
     if options is None:
         options = NfoOptions()
     try:
@@ -278,11 +319,13 @@ async def write_nfo(metadata: Metadata, nfo_path: Path, options: NfoOptions | No
                 if tag:
                     code.write(f"  <tag>{_escape_xml(tag)}</tag>\n")
 
-        if options.poster and metadata.poster_url:
-            code.write(f"  <poster>{_escape_xml(metadata.poster_url)}</poster>\n")
+        poster_ref = _image_ref(image_paths.poster if image_paths else None, nfo_path) or metadata.poster_url
+        if options.poster and poster_ref:
+            code.write(f"  <poster>{_escape_xml(poster_ref)}</poster>\n")
 
-        if options.cover and metadata.thumb_url:
-            code.write(f"  <cover>{_escape_xml(metadata.thumb_url)}</cover>\n")
+        cover_ref = _image_ref(image_paths.thumb if image_paths else None, nfo_path) or metadata.thumb_url
+        if options.cover and cover_ref:
+            code.write(f"  <cover>{_escape_xml(cover_ref)}</cover>\n")
 
         if options.trailer and metadata.trailer_url:
             code.write(f"  <trailer>{_escape_xml(metadata.trailer_url)}</trailer>\n")

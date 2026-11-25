@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from amane.db.models import Metadata
-from amane.media import NfoOptions, write_nfo
+from amane.media import NfoImagePaths, NfoOptions, write_nfo
 from tests.media.test_nfo_baseline import GOLDEN, full_metadata
 
 if TYPE_CHECKING:
@@ -522,3 +522,69 @@ async def test_set_sources_all_empty_writes_no_set(tmp_path: Path) -> None:
     assert await write_nfo(meta, nfo_path, NfoOptions(set_by_actress=True)) is True
 
     assert "<set>" not in nfo_path.read_text(encoding="utf-8")
+
+
+# --- 图片元素写库内文件引用 (P2-R1-02) ---
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_image_elements_write_library_file_paths(tmp_path: Path, metadata: Metadata) -> None:
+    """图片元素写库内实际文件 (相对 NFO), 不写元数据里的内部引用或站点外链.
+
+    元数据里的图片地址是内部引用 (``/api/resources/<hash>``) 或站点外链 —— 前者对本机 API
+    有意义, 后者让媒体服务器每次重新下载; 两者都不是媒体服务器能消费的文件引用.
+    """
+    meta = metadata.model_copy(
+        update={
+            "poster_urls": ["/api/resources/950af6251838cb41"],
+            "thumb_urls": ["/api/resources/62ac13aa4d148218"],
+        }
+    )
+    nfo_path = tmp_path / "MIDV-123.nfo"
+    poster = tmp_path / "MIDV-123-poster.jpg"
+    thumb = tmp_path / "MIDV-123-thumb.jpg"
+    poster.write_bytes(b"x")
+    thumb.write_bytes(b"x")
+
+    ok = await write_nfo(meta, nfo_path, image_paths=NfoImagePaths(poster=poster, thumb=thumb))
+    assert ok is True
+
+    content = nfo_path.read_text(encoding="utf-8")
+    assert "<poster>MIDV-123-poster.jpg</poster>" in content
+    assert "<cover>MIDV-123-thumb.jpg</cover>" in content
+    assert "/api/resources/" not in content
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_image_elements_fall_back_when_file_absent(tmp_path: Path, metadata: Metadata) -> None:
+    """库内文件不存在时回退到元数据里的地址, 不写空元素."""
+    meta = metadata.model_copy(update={"poster_urls": ["https://example.com/poster.jpg"]})
+    nfo_path = tmp_path / "MIDV-123.nfo"
+
+    ok = await write_nfo(
+        meta,
+        nfo_path,
+        image_paths=NfoImagePaths(poster=tmp_path / "missing.jpg"),
+    )
+    assert ok is True
+
+    content = nfo_path.read_text(encoding="utf-8")
+    assert "<poster>https://example.com/poster.jpg</poster>" in content
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_image_elements_relative_to_nfo_directory(tmp_path: Path, metadata: Metadata) -> None:
+    """图片与 NFO 不同目录时写相对 NFO 的路径 (``../`` 形式), 不是绝对路径."""
+    nfo_dir = tmp_path / "meta"
+    img_dir = tmp_path / "media"
+    nfo_dir.mkdir()
+    img_dir.mkdir()
+    nfo_path = nfo_dir / "MIDV-123.nfo"
+    poster = img_dir / "MIDV-123-poster.jpg"
+    poster.write_bytes(b"x")
+
+    ok = await write_nfo(metadata, nfo_path, image_paths=NfoImagePaths(poster=poster))
+    assert ok is True
+
+    content = nfo_path.read_text(encoding="utf-8")
+    assert "<poster>../media/MIDV-123-poster.jpg</poster>" in content

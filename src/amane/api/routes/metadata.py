@@ -15,7 +15,7 @@ from ...db.repo_types import WriteMode
 from ...db.repos.media import file_phase_of
 from ...enums import ActorGender
 from ...handlers import ScrapePayload
-from ...media import NfoOptions, manual_crop_image, write_nfo
+from ...media import NfoImagePaths, NfoOptions, manual_crop_image, write_nfo
 from ...organize.path_templates import resolve_sidecar_paths
 from ...organize.template import PluginPlaceholder
 from ...parsing import FilePhaseSummary as ParsedFilePhase
@@ -465,7 +465,6 @@ async def _rewrite_media_nfo(
         file_info=file_info,
         safe_dirs=safe_dirs,
         actor_genders=actor_genders,
-        artifacts=("nfo",),
         naming=naming,
         placeholders=placeholders,
         category_mapping=naming.category_mapping,
@@ -479,7 +478,13 @@ async def _rewrite_media_nfo(
             f"NFO 目标路径与消费文件不配对: 实际 {nfo} (stem {nfo.stem!r}), "
             f"期望与 {consume_path} 同目录同主干 (stem {consume_path.stem!r})"
         )
-    if not await write_nfo(metadata, nfo, NfoOptions(**nfo_config.model_dump())):
+    # 图片元素写库内实际文件 (相对 NFO), 与整理期同一口径: 端点只重写 NFO, 图片沿用已落盘位置.
+    if not await write_nfo(
+        metadata,
+        nfo,
+        NfoOptions(**nfo_config.model_dump()),
+        image_paths=NfoImagePaths(poster=sidecars.poster, thumb=sidecars.thumb, trailer=sidecars.trailer),
+    ):
         # write_nfo 对写盘异常返回 False 而不抛出: 目录创建失败、权限不足、磁盘满都到不了
         # 这里的调用方, 必须转成 OSError 才能落入端点的逐文件失败分支.
         raise OSError(f"NFO 写盘失败: {nfo}")

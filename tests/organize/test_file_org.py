@@ -510,7 +510,7 @@ async def test_inplace_keeps_video_and_writes_sidecars_in_source_dir(
     assert (src.stat().st_ino, src.stat().st_mtime_ns) == before
     assert paths.nfo == src_dir / "MIDV-123.nfo"
     assert paths.nfo.exists()
-    assert paths.thumb == src_dir / "thumb.jpg"
+    assert paths.thumb == src_dir / "MIDV-123-thumb.jpg"
     assert paths.thumb.exists()
     assert paths.fanart.exists()
     # video_template 指向的位置没有产物

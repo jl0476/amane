@@ -483,7 +483,9 @@ async def test_prefer_renders_first_without_touching_direct_path(mock_web, mock_
 @pytest.mark.parametrize(
     "failure",
     [
-        pytest.param(RequestError(_URL, RequestFailure(kind=FailureKind.TIMEOUT, message="browser timeout")), id="request-error"),
+        pytest.param(
+            RequestError(_URL, RequestFailure(kind=FailureKind.TIMEOUT, message="browser timeout")), id="request-error"
+        ),
         pytest.param(SourceError(FailureReason.CLOUDFLARE_CHALLENGE, detail=_URL), id="challenge-page"),
     ],
 )

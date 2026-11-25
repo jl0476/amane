@@ -762,9 +762,9 @@ def test_allows_poster_crop_removed() -> None:
 def _organize_paths(base: Path) -> ResolvedPaths:
     return ResolvedPaths(
         video=base / "MIDV-123.mp4",
-        thumb=base / "thumb.jpg",
-        poster=base / "poster.jpg",
-        fanart=base / "fanart.jpg",
+        thumb=base / "MIDV-123-thumb.jpg",
+        poster=base / "MIDV-123-poster.jpg",
+        fanart=base / "MIDV-123-fanart.jpg",
         extrafanart_dir=base / "extrafanart",
         nfo=base / "MIDV-123.nfo",
         trailer=base / "trailer.mp4",
@@ -866,6 +866,98 @@ def _tmp_leftovers(store: ResourceStore) -> list[Path]:
     return sorted(store._base_dir.rglob(f"*{TMP_MARK}*"))
 
 
+# poster 比 thumb 高 → 裁剪源是 poster (P1-R1-01 的触发条件).
+_TALL_POSTER_URLS = ["https://s/tp.jpg"]
+_TALL_POSTER_SIZES = {"https://s/tp.jpg": (500, 900)}
+_SHORT_THUMB_URLS = ["https://s/st.jpg"]
+_SHORT_THUMB_SIZES = {"https://s/st.jpg": (500, 400)}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    "strategy",
+    ["priority", "quality"],
+)
+async def test_tall_poster_crop_source_keys_by_poster_url(
+    resource_store: ResourceStore, tmp_path: Path, strategy: str
+) -> None:
+    """poster 高于 thumb 时裁剪源是 poster, 派生键须含 poster 自身的 URL.
+
+    回归防护: 派生 locator 由 (src_url, op, args) 构成, src_url 为空串时恒为
+    ``derived:e3b0c442...`` —— 与影片无关的常量, 不同影片会共用同一份派生产物.
+    """
+    client = FakeClient({**_TALL_POSTER_SIZES, **_SHORT_THUMB_SIZES})
+    cfg = HotSettings(metadata=MetadataConfig(thumb_download_strategy=strategy))
+    out = await materialize_images(
+        _TALL_POSTER_URLS,
+        _SHORT_THUMB_URLS,
+        [],
+        resource_store,
+        cast("WebClient", client),
+        cfg,
+        tmp_path,
+        content_type=ContentType.CENSORED,
+        metadata_cfg=cfg.metadata,
+    )
+    assert len(out.poster_urls) == 1
+    got = await resource_store.get_by_url_hash(out.poster_urls[0].rsplit("/", 1)[-1])
+    assert got is not None
+    crop_res, crop_path = got
+    assert crop_res.meta is not None
+    # 裁剪源是 poster 自身 → meta 里的 src 必须是 poster 的 URL, 不是空串.
+    assert crop_res.meta.get("src") == "https://s/tp.jpg"
+    # 源比候选高 → 执行裁剪, 产物高度取自 900 高的 poster.
+    assert Image.open(crop_path).size[1] == 900
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_tall_poster_source_change_triggers_recrop(resource_store: ResourceStore, tmp_path: Path) -> None:
+    """裁剪源是 poster 时, 源图内容换了必须重新裁剪.
+
+    回归防护: 派生记录的命中核对拿源内容版本比对, 源 URL 为空串时版本恒为 None,
+    命中判定永远成立 —— 源换了图也不会重裁, 产物停在上一次的内容上.
+
+    换源的方式是覆写盘上那份源图: ``acquire`` 命中缓存就不重新下载, 走下载路径
+    换不到内容, 测不出版本核对.
+    """
+    cfg = HotSettings(metadata=MetadataConfig(thumb_download_strategy="priority"))
+    client = FakeClient({**_TALL_POSTER_SIZES, **_SHORT_THUMB_SIZES})
+    out = await materialize_images(
+        _TALL_POSTER_URLS,
+        _SHORT_THUMB_URLS,
+        [],
+        resource_store,
+        cast("WebClient", client),
+        cfg,
+        tmp_path,
+        content_type=ContentType.CENSORED,
+        metadata_cfg=cfg.metadata,
+    )
+    got = await resource_store.get_by_url_hash(out.poster_urls[0].rsplit("/", 1)[-1])
+    assert got is not None
+    assert Image.open(got[1]).size[1] == 900
+
+    # 覆写源图内容 (同一 URL, 更高的一张) → 必须重裁, 产物高度跟着变.
+    source = await resource_store.get_by_url("https://s/tp.jpg")
+    assert source is not None
+    Image.new("RGB", (500, 1200), "red").save(resource_store.full_path(source))
+
+    out2 = await materialize_images(
+        _TALL_POSTER_URLS,
+        _SHORT_THUMB_URLS,
+        [],
+        resource_store,
+        cast("WebClient", client),
+        cfg,
+        tmp_path,
+        content_type=ContentType.CENSORED,
+        metadata_cfg=cfg.metadata,
+    )
+    got2 = await resource_store.get_by_url_hash(out2.poster_urls[0].rsplit("/", 1)[-1])
+    assert got2 is not None
+    assert Image.open(got2[1]).size[1] == 1200
+
+
 @pytest.mark.asyncio(loop_scope="function")
 async def test_priority_strategy_matches_current_behavior(
     repo: Repository, resource_store: ResourceStore, tmp_path: Path
@@ -914,10 +1006,10 @@ async def test_priority_strategy_matches_current_behavior(
     result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(root)))
     assert result.success
     assert result.result is not None and result.result.failed == 0
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     assert Image.open(poster).size == (420, 600)
     assert _pixel_close(poster, (0, 0, 255))
-    with Image.open(root / "MIDV-123" / "thumb.jpg") as img:
+    with Image.open(root / "MIDV-123" / "MIDV-123-thumb.jpg") as img:
         assert img.size == (600, 600)  # thumb 取首个候选 (现状行为)
 
 
@@ -1002,7 +1094,7 @@ async def test_quality_strategy_picks_best_both_entries(
     result = await handler.handle(OrganizePayload(library_id=lib.id, path=str(root)))
     assert result.success
     assert result.result is not None and result.result.failed == 0
-    poster = root / "MIDV-123" / "poster.jpg"
+    poster = root / "MIDV-123" / "MIDV-123-poster.jpg"
     assert Image.open(poster).size == (500, 500)  # 胜者候选原样, 非首个候选也非裁剪产物
     assert _pixel_close(poster, (255, 165, 0))
     assert await resource_store.get_by_url("https://s/p-low.jpg") is None  # 重选落选者不落缓存

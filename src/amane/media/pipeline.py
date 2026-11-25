@@ -60,9 +60,10 @@ def _localize_succeeded(urls: list[str], succeeded: set[str], store: ResourceSto
     """把**已落盘**的候选 URL 换成内部地址; 未成功的保持外链.
 
     落库的图片引用统一指向 Resource (``/api/resources/<hash>``), 与是否执行像素裁剪无关:
-    外链写进 NFO 会让 Emby / Kodi 每次重新下载, 而文件其实已在本地; 更要紧的是内部地址
-    才能反解出派生 args (见 ``handlers/file.py::_resolve_locator_args``), 候选重选靠它区分
-    手动裁剪产物.
+    内部地址才能反解出派生 args (见 ``handlers/file.py::_resolve_locator_args``), 候选重选靠它
+    区分手动裁剪产物; 整理期取图也靠它直接解析为本地文件, 不重新下载.
+
+    NFO 写出的是库内实际文件而非这些地址 (见 ``media/nfo.py::NfoImagePaths``).
 
     失败候选必须保留原 URL —— 它们是"来源恢复后重试"的线索, 换成内部地址就查不到是谁了.
     非幂等: 已转换过的 URL 不在 ``succeeded`` 集合里 (集合里存的是外链), 重复调用保持原样.
@@ -198,6 +199,7 @@ async def materialize_images(
                     poster_ok.add(url)
                     if poster_candidate_local is None:
                         poster_candidate_local = local
+                        poster_winner = url
 
         cand_size = probe_size(poster_candidate_local) if poster_candidate_local else None
 
@@ -229,7 +231,12 @@ async def materialize_images(
         #
         # 未选 thumb 下载时, 裁剪需要临时获取 (quality 下同样先择优). 策略矩阵未请求
         # 像素裁剪的类型 (requested=none) 不临时下载.
-        if thumb_local is None and thumb_urls and crop_enabled and crop_plan(None, None).requested is not CropStrategy.NONE:
+        if (
+            thumb_local is None
+            and thumb_urls
+            and crop_enabled
+            and crop_plan(None, None).requested is not CropStrategy.NONE
+        ):
             if quality:
                 best = await store.acquire_best(thumb_urls, client, task_token="materialize")
                 if best.success and best.path is not None and best.used_url is not None:

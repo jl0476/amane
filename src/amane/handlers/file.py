@@ -15,6 +15,7 @@ from ..enums import ActorGender, CropStrategy, DownloadableResource, LinkMode, O
 from ..library import MEDIA_EXTENSIONS, LibraryFileKind, LibraryScan, ancestor_dirs, prune_empty_dirs
 from ..library.rules import is_in_trash
 from ..media import (
+    NfoImagePaths,
     NfoOptions,
     ResourceStore,
     StyleStampBuilder,
@@ -394,7 +395,19 @@ async def execute_file_operations(
 
     # 写入 NFO.
     if org_result.outcome is PlaceOutcome.PLACED and org_result.dest and write_nfo:
-        await write_nfo_file(metadata, paths.nfo, nfo_options if nfo_options is not None else NfoOptions())
+        # 图片元素写库内实际文件 (相对 NFO), 不写元数据里的地址: 内部引用对本机 API 有意义,
+        # 站点外链让媒体服务器每次重新下载 —— 两者都不是媒体服务器能消费的文件引用.
+        # 文件不存在时 write_nfo 回退到元数据里的地址.
+        await write_nfo_file(
+            metadata,
+            paths.nfo,
+            nfo_options if nfo_options is not None else NfoOptions(),
+            image_paths=NfoImagePaths(
+                poster=paths.poster,
+                thumb=paths.thumb,
+                trailer=paths.trailer,
+            ),
+        )
 
     # 字幕按模板落到 video_dest 侧; 模板变量取宿主渲染的视频路径, 不随插件 dest 派生 (设计 §4.6).
     subtitle_conflicts: list[SubtitleConflict] = []
