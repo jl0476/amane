@@ -1168,6 +1168,9 @@
       "cover": {
         "label": "封面"
       },
+      "fanart": {
+        "label": "背景图"
+      },
       "trailer": {
         "label": "预告片"
       },

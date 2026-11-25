@@ -250,6 +250,7 @@ NFO_DEFAULTS: list[tuple[str, object]] = [
     ("label", True),
     ("poster", True),
     ("cover", True),
+    ("fanart", True),
     ("trailer", True),
     ("website", False),
     ("external_ids", True),

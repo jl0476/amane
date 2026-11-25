@@ -3810,6 +3810,7 @@ export const HotSettingsSchema = {
                 label: true,
                 poster: true,
                 cover: true,
+                fanart: true,
                 trailer: true,
                 website: false,
                 external_ids: true,
@@ -7353,6 +7354,11 @@ export const NfoConfigSchema = {
         cover: {
             type: 'boolean',
             title: 'Cover',
+            default: true
+        },
+        fanart: {
+            type: 'boolean',
+            title: 'Fanart',
             default: true
         },
         trailer: {

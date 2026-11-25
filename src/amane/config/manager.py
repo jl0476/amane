@@ -1222,6 +1222,7 @@ class NfoConfig(BaseModel):
     label: bool = True
     poster: bool = True
     cover: bool = True
+    fanart: bool = True
     trailer: bool = True
     website: bool = False
     external_ids: bool = True

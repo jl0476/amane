@@ -3718,6 +3718,10 @@ export type NfoConfig = {
      */
     cover?: boolean;
     /**
+     * Fanart
+     */
+    fanart?: boolean;
+    /**
      * Trailer
      */
     trailer?: boolean;

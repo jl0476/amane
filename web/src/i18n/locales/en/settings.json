@@ -1168,6 +1168,9 @@
       "cover": {
         "label": "Cover"
       },
+      "fanart": {
+        "label": "Fanart"
+      },
       "trailer": {
         "label": "Trailer"
       },

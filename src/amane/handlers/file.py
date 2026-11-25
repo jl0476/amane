@@ -397,7 +397,6 @@ async def execute_file_operations(
     if org_result.outcome is PlaceOutcome.PLACED and org_result.dest and write_nfo:
         # 图片元素写库内实际文件 (相对 NFO), 不写元数据里的地址: 内部引用对本机 API 有意义,
         # 站点外链让媒体服务器每次重新下载 —— 两者都不是媒体服务器能消费的文件引用.
-        # 文件不存在时 write_nfo 回退到元数据里的地址.
         await write_nfo_file(
             metadata,
             paths.nfo,
@@ -405,6 +404,7 @@ async def execute_file_operations(
             image_paths=NfoImagePaths(
                 poster=paths.poster,
                 thumb=paths.thumb,
+                fanart=paths.fanart,
                 trailer=paths.trailer,
             ),
         )

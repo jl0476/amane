@@ -588,3 +588,85 @@ async def test_image_elements_relative_to_nfo_directory(tmp_path: Path, metadata
 
     content = nfo_path.read_text(encoding="utf-8")
     assert "<poster>../media/MIDV-123-poster.jpg</poster>" in content
+
+
+# --- fanart 元素: 只写库内文件, 无元数据回退 ---
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_fanart_element_written_from_library_file(tmp_path: Path, metadata: Metadata) -> None:
+    """fanart 有库内文件时写相对 NFO 的路径."""
+    nfo_path = tmp_path / "MIDV-123.nfo"
+    fanart = tmp_path / "MIDV-123-fanart.jpg"
+    fanart.write_bytes(b"x")
+
+    ok = await write_nfo(metadata, nfo_path, image_paths=NfoImagePaths(fanart=fanart))
+    assert ok is True
+
+    assert "<fanart>MIDV-123-fanart.jpg</fanart>" in nfo_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_fanart_absent_when_file_missing(tmp_path: Path, metadata: Metadata) -> None:
+    """fanart 文件不存在时不写元素 —— 与 poster / cover 不同, 它没有元数据地址可回退."""
+    nfo_path = tmp_path / "MIDV-123.nfo"
+
+    ok = await write_nfo(metadata, nfo_path, image_paths=NfoImagePaths(fanart=tmp_path / "missing.jpg"))
+    assert ok is True
+
+    assert "<fanart>" not in nfo_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_fanart_switch_off_removes_element(tmp_path: Path, metadata: Metadata) -> None:
+    """开关关闭时不写 fanart, 即使库内文件存在."""
+    nfo_path = tmp_path / "MIDV-123.nfo"
+    fanart = tmp_path / "MIDV-123-fanart.jpg"
+    fanart.write_bytes(b"x")
+
+    ok = await write_nfo(metadata, nfo_path, NfoOptions(fanart=False), image_paths=NfoImagePaths(fanart=fanart))
+    assert ok is True
+
+    assert "<fanart>" not in nfo_path.read_text(encoding="utf-8")
+
+
+# --- 回退不得写内部引用 (P2-R2-01) ---
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_internal_ref_not_written_when_image_missing(tmp_path: Path, metadata: Metadata) -> None:
+    """库内文件缺失且元数据是内部引用时, 跳过元素而不是写 /api/resources/<hash>.
+
+    内部引用是本机 API 的相对路径, 媒体服务器解析不了 —— 写进 NFO 等于给一个取不到的值.
+    """
+    meta = metadata.model_copy(
+        update={
+            "poster_urls": ["/api/resources/950af6251838cb41"],
+            "thumb_urls": ["/api/resources/62ac13aa4d148218"],
+        }
+    )
+    nfo_path = tmp_path / "MIDV-123.nfo"
+
+    ok = await write_nfo(
+        meta,
+        nfo_path,
+        image_paths=NfoImagePaths(poster=tmp_path / "missing.jpg", thumb=tmp_path / "missing.jpg"),
+    )
+    assert ok is True
+
+    content = nfo_path.read_text(encoding="utf-8")
+    assert "<poster>" not in content
+    assert "<cover>" not in content
+    assert "/api/resources/" not in content
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_external_url_still_written_when_image_missing(tmp_path: Path, metadata: Metadata) -> None:
+    """库内文件缺失但元数据是站点外链时, 仍写外链 —— 媒体服务器能取到."""
+    meta = metadata.model_copy(update={"poster_urls": ["https://example.com/poster.jpg"]})
+    nfo_path = tmp_path / "MIDV-123.nfo"
+
+    ok = await write_nfo(meta, nfo_path, image_paths=NfoImagePaths(poster=tmp_path / "missing.jpg"))
+    assert ok is True
+
+    assert "<poster>https://example.com/poster.jpg</poster>" in nfo_path.read_text(encoding="utf-8")

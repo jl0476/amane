@@ -270,3 +270,24 @@ async def test_category_threaded_through_nfo_rewrite(client: AsyncClient, repo: 
     assert resp.json()["failures"] == []
     assert nfo.is_file()
     assert "MIDV-123" in nfo.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize("broken", ["poster_template", "thumb_template", "fanart_template"])
+async def test_broken_sibling_template_does_not_block_rewrite(
+    client: AsyncClient, repo: Repository, tmp_path: Path, broken: str
+) -> None:
+    """兄弟图片模板渲染期越界时, 重写 NFO 仍成功 —— 本端点只依赖 NFO 模板.
+
+    保存校验只查语法, 越界是渲染期才判定的, 所以这类模板能正常存进库行. 若它让整个端点失败,
+    用户改坏封面模板后就无法修复 NFO, 且错误信息指向一个与 NFO 无关的模板.
+    """
+    seeded = await _seed_paired_entry(repo, tmp_path / "files")
+    await repo.upsert_config_override(seeded["library_id"], "naming", {broken: "{link_dir}/../../escape.jpg"})
+
+    resp = await client.put(f"metadata/{seeded['metadata_id']}/nfo")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["rewritten"] == [str(seeded["nfo"])]
+    assert body["failures"] == []
+    assert seeded["nfo"].is_file()

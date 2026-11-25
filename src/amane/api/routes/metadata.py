@@ -16,7 +16,7 @@ from ...db.repos.media import file_phase_of
 from ...enums import ActorGender
 from ...handlers import ScrapePayload
 from ...media import NfoImagePaths, NfoOptions, manual_crop_image, write_nfo
-from ...organize.path_templates import resolve_sidecar_paths
+from ...organize.path_templates import ResolvedSidecars, SidecarKind, resolve_sidecar_paths
 from ...organize.template import PluginPlaceholder
 from ...parsing import FilePhaseSummary as ParsedFilePhase
 from ...parsing import parse_file_info, summarize_file_phases
@@ -438,11 +438,12 @@ async def _rewrite_media_nfo(
     actor_genders: Mapping[str, ActorGender] | None,
     placeholders: Mapping[str, PluginPlaceholder],
 ) -> Path:
-    """按已落盘路径重写单份文件的 NFO (规格 3.4.4): 只渲染 NFO, 不重算视频与链接位置.
+    """按已落盘路径重写单份文件的 NFO (规格 3.4.4): 只写 NFO, 不重算视频与链接位置.
 
     消费路径取持久化的 ``link_path``; 链接文件已不在盘上时按无链接处理 (回退视频路径),
     该列是只读消费, 不改写. ``source_path`` 取落盘路径: 原始路径未持久化, 含 ``raw_*`` 的
-    附属模板在重写时无法还原整理时的取值, 因此本端点只渲染 NFO (默认模板不含 ``raw_*``).
+    附属模板在重写时无法还原整理时的取值, 因此不渲染这些模板 — 本端点只依赖 NFO 模板,
+    另按图片模板定位库内图片写进 NFO 的图片元素.
     """
     library = await repo.get_library(library_id)
     if library is None:
@@ -455,22 +456,28 @@ async def _rewrite_media_nfo(
     naming = await resolver.resolve(NamingConfig, scope=library, library=library)
     nfo_config = await resolver.resolve(NfoConfig, scope=library, library=library)
     file_info = parse_file_info(media_path, has_external_subtitle=has_external_subtitle)
-    sidecars = resolve_sidecar_paths(
-        library,
-        metadata,
-        consume_path=consume_path,
-        video_path=video_path,
-        source_path=video_path,
-        ext=video_path.suffix.lstrip("."),
-        file_info=file_info,
-        safe_dirs=safe_dirs,
-        actor_genders=actor_genders,
-        naming=naming,
-        placeholders=placeholders,
-        category_mapping=naming.category_mapping,
-        category_rules=naming.category_rules,
-    )
-    nfo = sidecars.nfo
+
+    def _sidecars(artifacts: tuple[SidecarKind, ...]) -> ResolvedSidecars:
+        return resolve_sidecar_paths(
+            library,
+            metadata,
+            consume_path=consume_path,
+            video_path=video_path,
+            source_path=video_path,
+            ext=video_path.suffix.lstrip("."),
+            file_info=file_info,
+            safe_dirs=safe_dirs,
+            actor_genders=actor_genders,
+            artifacts=artifacts,
+            naming=naming,
+            placeholders=placeholders,
+            category_mapping=naming.category_mapping,
+            category_rules=naming.category_rules,
+        )
+
+    # 本端点只依赖 NFO 模板: 兄弟模板坏了不该让它整体失败 (契约见 `docs/dev/organize.md`).
+    # 因此分两次渲染 —— NFO 单独求值, 失败即真失败; 图片项尽力而为, 坏了就当没有.
+    nfo = _sidecars(("nfo",)).nfo
     if nfo is None:  # artifacts 含 nfo, 理论不可达; 渲染失败以 ValueError 抛出.
         raise ValueError("NFO 模板未渲染出路径")
     if nfo.parent != consume_path.parent or nfo.stem != consume_path.stem:
@@ -478,12 +485,22 @@ async def _rewrite_media_nfo(
             f"NFO 目标路径与消费文件不配对: 实际 {nfo} (stem {nfo.stem!r}), "
             f"期望与 {consume_path} 同目录同主干 (stem {consume_path.stem!r})"
         )
+    try:
+        images = _sidecars(("poster", "thumb", "fanart"))
+    except ValueError as exc:
+        logger.warning("nfo rewrite: image templates unusable, writing without image refs", error=str(exc))
+        images = ResolvedSidecars()
     # 图片元素写库内实际文件 (相对 NFO), 与整理期同一口径: 端点只重写 NFO, 图片沿用已落盘位置.
     if not await write_nfo(
         metadata,
         nfo,
         NfoOptions(**nfo_config.model_dump()),
-        image_paths=NfoImagePaths(poster=sidecars.poster, thumb=sidecars.thumb, trailer=sidecars.trailer),
+        image_paths=NfoImagePaths(
+            poster=images.poster,
+            thumb=images.thumb,
+            fanart=images.fanart,
+            trailer=images.trailer,
+        ),
     ):
         # write_nfo 对写盘异常返回 False 而不抛出: 目录创建失败、权限不足、磁盘满都到不了
         # 这里的调用方, 必须转成 OSError 才能落入端点的逐文件失败分支.

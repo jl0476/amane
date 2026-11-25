@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from ..parsing import split_number
 from ..utils.text import strip_illegal_xml_chars
+from .resource_store import RESOURCE_URL_PREFIX
 
 if TYPE_CHECKING:
     from ..db.models import Metadata
@@ -159,6 +160,7 @@ class NfoOptions(BaseModel):
     label: bool = True
     poster: bool = True
     cover: bool = True
+    fanart: bool = True
     trailer: bool = True
     website: bool = False
     external_ids: bool = True
@@ -182,6 +184,7 @@ class NfoImagePaths:
 
     poster: Path | None = None
     thumb: Path | None = None
+    fanart: Path | None = None
     trailer: Path | None = None
 
 
@@ -204,6 +207,17 @@ def _image_ref(path: Path | None, nfo_path: Path) -> str | None:
     if not path.is_file():
         return None
     return _relative_to_nfo(path, nfo_path)
+
+
+def _media_url(url: str | None) -> str | None:
+    """元数据里的图片地址, 只放行媒体服务器能取到的形态.
+
+    内部引用 (``/api/resources/<hash>``) 是本机 API 的相对路径, 媒体服务器解析不了 ——
+    写进 NFO 等于给一个取不到的值, 不如不写该元素. 站点外链可解析, 原样保留.
+    """
+    if url is None or url.startswith(f"{RESOURCE_URL_PREFIX}/"):
+        return None
+    return url
 
 
 async def write_nfo(
@@ -319,13 +333,20 @@ async def write_nfo(
                 if tag:
                     code.write(f"  <tag>{_escape_xml(tag)}</tag>\n")
 
-        poster_ref = _image_ref(image_paths.poster if image_paths else None, nfo_path) or metadata.poster_url
+        poster_ref = _image_ref(image_paths.poster if image_paths else None, nfo_path) or _media_url(
+            metadata.poster_url
+        )
         if options.poster and poster_ref:
             code.write(f"  <poster>{_escape_xml(poster_ref)}</poster>\n")
 
-        cover_ref = _image_ref(image_paths.thumb if image_paths else None, nfo_path) or metadata.thumb_url
+        cover_ref = _image_ref(image_paths.thumb if image_paths else None, nfo_path) or _media_url(metadata.thumb_url)
         if options.cover and cover_ref:
             code.write(f"  <cover>{_escape_xml(cover_ref)}</cover>\n")
+
+        # fanart 由 thumb 复制而来, 元数据里没有独立地址 —— 只写库内实际文件, 没有就不写元素.
+        fanart_ref = _image_ref(image_paths.fanart if image_paths else None, nfo_path)
+        if options.fanart and fanart_ref:
+            code.write(f"  <fanart>{_escape_xml(fanart_ref)}</fanart>\n")
 
         if options.trailer and metadata.trailer_url:
             code.write(f"  <trailer>{_escape_xml(metadata.trailer_url)}</trailer>\n")
