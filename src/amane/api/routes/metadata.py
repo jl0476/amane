@@ -476,31 +476,29 @@ async def _rewrite_media_nfo(
         )
 
     # 本端点只依赖 NFO 模板: 兄弟模板坏了不该让它整体失败 (契约见 `docs/dev/organize.md`).
-    # 因此分两次渲染 —— NFO 单独求值, 失败即真失败; 图片项尽力而为, 坏了就当没有.
+    # 图片项**逐个**求值降级: 一项坏掉只丢它自己那个元素, 其余健康项仍按库内实际文件写出.
     nfo = _sidecars(("nfo",)).nfo
-    if nfo is None:  # artifacts 含 nfo, 理论不可达; 渲染失败以 ValueError 抛出.
+    if nfo is None:
         raise ValueError("NFO 模板未渲染出路径")
     if nfo.parent != consume_path.parent or nfo.stem != consume_path.stem:
         raise _NfoPairingMismatch(
             f"NFO 目标路径与消费文件不配对: 实际 {nfo} (stem {nfo.stem!r}), "
             f"期望与 {consume_path} 同目录同主干 (stem {consume_path.stem!r})"
         )
-    try:
-        images = _sidecars(("poster", "thumb", "fanart"))
-    except ValueError as exc:
-        logger.warning("nfo rewrite: image templates unusable, writing without image refs", error=str(exc))
-        images = ResolvedSidecars()
+
+    def _image(kind: Literal["poster", "thumb", "fanart"]) -> Path | None:
+        try:
+            return getattr(_sidecars((kind,)), kind)
+        except ValueError as exc:
+            logger.warning("nfo rewrite: image template unusable, skipping", kind=kind, error=str(exc))
+            return None
+
     # 图片元素写库内实际文件 (相对 NFO), 与整理期同一口径: 端点只重写 NFO, 图片沿用已落盘位置.
     if not await write_nfo(
         metadata,
         nfo,
         NfoOptions(**nfo_config.model_dump()),
-        image_paths=NfoImagePaths(
-            poster=images.poster,
-            thumb=images.thumb,
-            fanart=images.fanart,
-            trailer=images.trailer,
-        ),
+        image_paths=NfoImagePaths(poster=_image("poster"), thumb=_image("thumb"), fanart=_image("fanart")),
     ):
         # write_nfo 对写盘异常返回 False 而不抛出: 目录创建失败、权限不足、磁盘满都到不了
         # 这里的调用方, 必须转成 OSError 才能落入端点的逐文件失败分支.

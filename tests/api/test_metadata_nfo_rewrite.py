@@ -291,3 +291,37 @@ async def test_broken_sibling_template_does_not_block_rewrite(
     assert body["rewritten"] == [str(seeded["nfo"])]
     assert body["failures"] == []
     assert seeded["nfo"].is_file()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_broken_fanart_template_keeps_other_image_refs(
+    client: AsyncClient, repo: Repository, tmp_path: Path
+) -> None:
+    """只坏背景图模板时, 海报与封面引用仍按库内实际文件写出.
+
+    图片项必须逐个降级: 一项坏掉只丢它自己那个元素. 否则用户改坏背景图模板,
+    会把已经正确的海报与封面引用一起抹掉, 媒体服务器上该条目失去全部图片.
+    """
+    seeded = await _seed_paired_entry(repo, tmp_path / "files")
+    # 三张图按新默认名落盘, 元数据用内部引用 (没有外链可回退, 只能靠库内文件).
+    for name in ("MIDV-123-poster.jpg", "MIDV-123-thumb.jpg", "MIDV-123-fanart.jpg"):
+        (seeded["out"] / name).write_bytes(b"x")
+    meta = await repo.get_metadata(seeded["metadata_id"])
+    assert meta is not None
+    await repo.upsert_metadata(
+        "MIDV-123",
+        poster_urls=["/api/resources/pp"],
+        thumb_urls=["/api/resources/tt"],
+    )
+    await repo.upsert_config_override(
+        seeded["library_id"], "naming", {"fanart_template": "{link_dir}/../../escape.jpg"}
+    )
+
+    resp = await client.put(f"metadata/{seeded['metadata_id']}/nfo")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["rewritten"] == [str(seeded["nfo"])]
+
+    content = seeded["nfo"].read_text(encoding="utf-8")
+    assert "<poster>MIDV-123-poster.jpg</poster>" in content
+    assert "<cover>MIDV-123-thumb.jpg</cover>" in content
+    assert "<fanart>" not in content

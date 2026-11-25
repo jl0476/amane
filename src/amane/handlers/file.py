@@ -405,7 +405,6 @@ async def execute_file_operations(
                 poster=paths.poster,
                 thumb=paths.thumb,
                 fanart=paths.fanart,
-                trailer=paths.trailer,
             ),
         )
 

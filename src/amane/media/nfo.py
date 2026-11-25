@@ -180,12 +180,13 @@ class NfoImagePaths:
     元数据里的图片地址是**内部引用** (``/api/resources/<hash>``) 或站点外链 —— 前者对本机 API
     有意义, 后者让媒体服务器每次重新下载; 两者都不是媒体服务器能消费的文件引用. 媒体服务器
     按 NFO 同目录 (或 NFO 里给的路径) 找附属文件, 因此写库内实际路径.
+
+    ``<trailer>`` 不在其中: 预告片按外链写 (与 MDC-NG 同形态), 不取库内副本.
     """
 
     poster: Path | None = None
     thumb: Path | None = None
     fanart: Path | None = None
-    trailer: Path | None = None
 
 
 def _relative_to_nfo(target: Path, nfo_path: Path) -> str:
@@ -348,8 +349,9 @@ async def write_nfo(
         if options.fanart and fanart_ref:
             code.write(f"  <fanart>{_escape_xml(fanart_ref)}</fanart>\n")
 
-        if options.trailer and metadata.trailer_url:
-            code.write(f"  <trailer>{_escape_xml(metadata.trailer_url)}</trailer>\n")
+        trailer_ref = _media_url(metadata.trailer_url)
+        if options.trailer and trailer_ref:
+            code.write(f"  <trailer>{_escape_xml(trailer_ref)}</trailer>\n")
 
         if options.director and metadata.directors:
             for director in metadata.directors:

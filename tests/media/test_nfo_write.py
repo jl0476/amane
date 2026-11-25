@@ -670,3 +670,27 @@ async def test_external_url_still_written_when_image_missing(tmp_path: Path, met
     assert ok is True
 
     assert "<poster>https://example.com/poster.jpg</poster>" in nfo_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_trailer_internal_ref_not_written(tmp_path: Path, metadata: Metadata) -> None:
+    """预告片的内部引用同样不写进 NFO —— 与图片元素同口径."""
+    meta = metadata.model_copy(update={"trailer_urls": ["/api/resources/tr1"]})
+    nfo_path = tmp_path / "MIDV-123.nfo"
+
+    ok = await write_nfo(meta, nfo_path)
+    assert ok is True
+
+    assert "<trailer>" not in nfo_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_trailer_external_url_written(tmp_path: Path, metadata: Metadata) -> None:
+    """预告片外链仍写 —— 媒体服务器能取到."""
+    meta = metadata.model_copy(update={"trailer_urls": ["https://s/t.mp4"]})
+    nfo_path = tmp_path / "MIDV-123.nfo"
+
+    ok = await write_nfo(meta, nfo_path)
+    assert ok is True
+
+    assert "<trailer>https://s/t.mp4</trailer>" in nfo_path.read_text(encoding="utf-8")
