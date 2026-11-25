@@ -318,6 +318,7 @@
             "options": {
               "off": "关闭",
               "auto": "自适应",
+              "prefer": "优先",
               "always": "始终"
             }
           },

@@ -9044,6 +9044,7 @@
         "enum": [
           "off",
           "auto",
+          "prefer",
           "always"
         ],
         "title": "BrowserMode"

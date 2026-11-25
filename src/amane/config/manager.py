@@ -352,7 +352,9 @@ class SiteConfig(BaseModel):
     proxy: str | None = None
     """该站点的专用代理; 留空使用 ``network.proxy``."""
     use_browser: BrowserMode = BrowserMode.AUTO
-    """``auto`` 先直连, 首次命中 Cloudflare 挑战后该来源改用浏览器; 后端由 ``network.browser.backend`` 决定."""
+    """浏览器策略. ``prefer`` 先用浏览器、失败回退直连 (两条传输路径互为备份); ``auto`` 先直连,
+    首次命中 Cloudflare 挑战或传输层失败后该来源改用浏览器 (进程内记忆, 重启归零); ``always``
+    一律渲染; ``off`` 一律直连. 后端由 ``network.browser.backend`` 决定."""
     browser_backend: BrowserBackendName | None = Field(default=None, json_schema_extra={"x-hidden": True})
     """覆盖 ``network.browser.backend``; 仅在改用浏览器后生效, ``off`` 表示该来源禁用浏览器."""
     cookie: dict[str, str] = {}

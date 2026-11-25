@@ -1,8 +1,9 @@
 """爬虫 HTTP 封装: HTML 按来源策略在直连与浏览器之间路由.
 
-``get_html`` 是浏览器渲染的唯一入口: ``use_browser=auto`` 先直连, 首次命中 Cloudflare 挑战后该来源改用
-浏览器并保持; ``always`` 一律渲染; ``off`` 一律直连. 判定集中在 ``RenderPolicy``, 派生视图共享已切换的
-scope. 表单 POST 用 ``post_html``, 浏览器渲染只提供 GET, 因此该路径一律直连.
+``get_html`` 是浏览器渲染的唯一入口. 四档策略: ``prefer`` 先用浏览器, 失败回退直连;
+``always`` 一律渲染; ``off`` 一律直连; ``auto`` 先直连, 首次命中 Cloudflare 挑战或传输层
+失败后该来源改用浏览器并保持 (进程内记忆, 重启归零). 判定集中在 ``RenderPolicy``, 派生视图
+共享已切换的 scope. 表单 POST 用 ``post_html``, 浏览器渲染只提供 GET, 因此该路径一律直连.
 ``get_json`` / ``get_bytes`` / ``download`` 永远直连, 不走 HTML 拦截启发式.
 """
 
@@ -57,7 +58,12 @@ class RenderPolicy:
     available: Callable[[], bool]
 
     def should_render(self, scope: str) -> bool:
-        if self.mode is BrowserMode.ALWAYS:
+        """本次请求是否直接走浏览器 (不先试直连).
+
+        ``always`` / ``prefer`` 一律走浏览器 —— 两者差别只在浏览器失败之后: ``always``
+        直接上报失败, ``prefer`` 回退直连 (见 ``get_html``).
+        """
+        if self.mode in (BrowserMode.ALWAYS, BrowserMode.PREFER):
             return True
         return self.mode is BrowserMode.AUTO and scope in self.switched
 
@@ -66,6 +72,9 @@ class RenderPolicy:
 
         两类可升级的失败: Cloudflare 挑战页 (正文可判) 与传输层失败 (超时 / SSL 断连 /
         连接错误, 见 ``_ESCALATABLE_TRANSPORT_FAILURES``).
+
+        只有 ``auto`` 会升级: ``off`` 明确要求直连, ``prefer`` / ``always`` 本就走浏览器,
+        回退方向反过来 (``prefer`` 的浏览器失败回退直连, 见 ``get_html``).
         """
         if reason is None:
             return False
@@ -143,7 +152,19 @@ class HttpClient:
         """取 HTML; ``wait_for`` 只在渲染路径生效 (等元素可见), 直连时忽略."""
         scope = self._scope(url)
         if self._policy.should_render(scope):
-            return await self._render(url, headers=headers, cookies=cookies, wait_for=wait_for)
+            try:
+                return await self._render(url, headers=headers, cookies=cookies, wait_for=wait_for)
+            except (RequestError, SourceError) as exc:
+                # prefer: 浏览器优先, 失败回退直连 —— 两条传输路径互为备份. 其它模式的渲染失败
+                # 直接上报 (always 明确要求渲染, auto 的升级已经用过直连).
+                if self._policy.mode is not BrowserMode.PREFER:
+                    raise
+                logger.info(
+                    "prefer: browser failed, falling back to direct",
+                    url=url,
+                    scope=scope,
+                    error=str(exc),
+                )
         try:
             text = await self.get_text(url, headers=headers, cookies=cookies, encoding=encoding)
         except RequestError as exc:

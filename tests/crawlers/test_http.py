@@ -464,3 +464,77 @@ async def test_check_escalates_to_browser_on_transport_failure(mock_web, mock_br
 
     assert outcome.status is ConnectivityStatus.OK
     mock_browser.get_page.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_prefer_renders_first_without_touching_direct_path(mock_web, mock_browser):
+    """prefer 直接走浏览器: 不先试直连, 因此没有任何 60s 等待."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig(use_browser=BrowserMode.PREFER))
+    mock_browser.get_page.return_value = ("<html>rendered</html>", None)
+
+    assert await view.get_html(_URL) == "<html>rendered</html>"
+
+    mock_web.get_text.assert_not_awaited()
+    mock_browser.get_page.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(RequestError(_URL, RequestFailure(kind=FailureKind.TIMEOUT, message="browser timeout")), id="request-error"),
+        pytest.param(SourceError(FailureReason.CLOUDFLARE_CHALLENGE, detail=_URL), id="challenge-page"),
+    ],
+)
+async def test_prefer_falls_back_to_direct(mock_web, mock_browser, failure):
+    """prefer 的浏览器失败后回退直连 —— 两条传输路径互为备份."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig(use_browser=BrowserMode.PREFER))
+    mock_browser.get_page.side_effect = failure
+    mock_web.get_text.return_value = "<html>direct</html>"
+
+    assert await view.get_html(_URL) == "<html>direct</html>"
+
+    mock_browser.get_page.assert_awaited_once()
+    mock_web.get_text.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_prefer_propagates_when_both_paths_fail(mock_web, mock_browser):
+    """浏览器与直连都失败时上报直连的失败 —— 它与用户配置的"优先"方向相反, 信息量更大."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig(use_browser=BrowserMode.PREFER))
+    mock_browser.get_page.side_effect = SourceError(FailureReason.CLOUDFLARE_CHALLENGE, detail=_URL)
+    mock_web.get_text.side_effect = _transport_error(FailureKind.TIMEOUT, "direct timeout")
+
+    with pytest.raises(RequestError):
+        await view.get_html(_URL)
+
+
+@pytest.mark.asyncio
+async def test_always_propagates_browser_failure_without_fallback(mock_web, mock_browser):
+    """always 不回退: 它明确要求渲染结果, 静默换路径会掩盖渲染后端的故障."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig(use_browser=BrowserMode.ALWAYS))
+    mock_browser.get_page.side_effect = SourceError(FailureReason.CLOUDFLARE_CHALLENGE, detail=_URL)
+    mock_web.get_text.return_value = "<html>direct</html>"
+
+    with pytest.raises(SourceError):
+        await view.get_html(_URL)
+
+    mock_web.get_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_prefer_does_not_escalate_or_switch_scope(mock_web, mock_browser):
+    """prefer 不参与 auto 的升级集合: 它的浏览器路径失败是回退直连, 不是"记住该站需要浏览器"."""
+    client = HttpClient(web=mock_web, browser=mock_browser)
+    view = client.for_source("javdb", SiteConfig(use_browser=BrowserMode.PREFER))
+    mock_browser.get_page.side_effect = SourceError(FailureReason.CLOUDFLARE_CHALLENGE, detail=_URL)
+    mock_web.get_text.side_effect = _transport_error(FailureKind.TIMEOUT, "direct timeout")
+
+    with pytest.raises(RequestError):
+        await view.get_html(_URL)
+
+    assert "javdb" not in client._policy.switched

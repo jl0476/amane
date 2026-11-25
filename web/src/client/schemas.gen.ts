@@ -1503,6 +1503,7 @@ export const BrowserModeSchema = {
     enum: [
         'off',
         'auto',
+        'prefer',
         'always'
     ],
     title: 'BrowserMode'

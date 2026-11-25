@@ -318,6 +318,7 @@
             "options": {
               "off": "Off",
               "auto": "Auto",
+              "prefer": "Prefer",
               "always": "Always"
             }
           },

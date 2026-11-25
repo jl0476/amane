@@ -847,7 +847,7 @@ export type BrowserInstanceResponse = {
 /**
  * BrowserMode
  */
-export type BrowserMode = 'off' | 'auto' | 'always';
+export type BrowserMode = 'off' | 'auto' | 'prefer' | 'always';
 
 /**
  * CacheKind

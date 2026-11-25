@@ -51,10 +51,12 @@ class BrowserBackendName(StrEnum):
     CDP = "cdp"
 
 
-# 来源的浏览器使用策略: ALWAYS 一律渲染, OFF 一律直连, AUTO 直连遇挑战后切换.
+# 来源的浏览器使用策略: PREFER 优先渲染 (失败回退直连), ALWAYS 一律渲染, OFF 一律直连,
+# AUTO 直连遇挑战后切换.
 class BrowserMode(StrEnum):
     OFF = "off"
     AUTO = "auto"
+    PREFER = "prefer"
     ALWAYS = "always"
 
 
