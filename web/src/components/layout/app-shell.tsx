@@ -48,6 +48,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { APP_SHELL_HEADER_HEIGHT } from "@/components/layout/app-shell-metrics";
 import { HintedActionIcon } from "@/components/common/hinted-action-icon";
+import { SafeModeToggle } from "@/components/common/safe-mode-toggle";
 import { VersionMenu } from "@/components/layout/version-menu";
 import { APP_NAME, GITHUB_URL } from "@/lib/app";
 import { navItemClick } from "@/lib/nav-defaults";
@@ -414,6 +415,7 @@ export function AppShellLayout(): ReactNode {
           <HeaderSearch />
           <Group ml="auto" gap="xs" wrap="nowrap">
             <ConnectionIndicator />
+            <SafeModeToggle />
             <ThemeToggle />
             <LanguageMenu />
             <ClientSettingsLink available={shell != null} />

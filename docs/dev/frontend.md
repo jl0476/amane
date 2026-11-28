@@ -21,7 +21,8 @@
 | **Manage** | `/libraries/$libraryId` | `routes/libraries.$libraryId.tsx` | `components/library/` (文件表与扫描 / 整理入口) |
 | **Manage** | `/plugins` | `routes/plugins.tsx` | `components/plugins/`, `components/path-picker/` |
 | **Manage** | `/feeds/sources` | `routes/feeds.sources.tsx` | `components/feeds/feed-sources-table.tsx`, `lib/feeds/opml.ts` |
-| **Ops** | `/tasks` | `routes/tasks.tsx` | `components/task/task-tree.tsx`, `lib/task/` |
+| **Ops** | `/tasks` | `routes/tasks.tsx` + `tasks.index.tsx` | `components/task/task-table.tsx`, `lib/task/` |
+| **Ops** | `/tasks/$taskId` | `routes/tasks.$taskId.tsx` | `components/task/task-result-panel.tsx`, `components/log/task-log-view.tsx` |
 | **Ops** | `/schedules` | `routes/schedules.tsx` | `components/cron-picker/`, `lib/cron.ts` |
 | **Ops** | `/logs` | `routes/logs.tsx` | `components/log/`, `stores/logs.ts` |
 | **Ops** | `/network` | `routes/network.tsx` | `components/network-check/`, `hooks/use-network-check.ts` |
@@ -48,6 +49,16 @@
 窄屏 (md 以下) 的 `BrowsePageShell` 只剩一行: 标题 + 视图切换 + 筛选入口, 摘要 / 搜索 / 高级筛选面板 / 附属控件 / 右侧动作全进底部面板; 带高级筛选的列表页必须把面板经 `filterPanel` 槽传入, 不允许把 `<Collapse>` 放进 children — 否则开关与面板会分处两地. 同一批控件只渲染一处: 两个断点各一份会让搜索框在 DOM 里存在两个. `SelectionBar` 无选中时在窄屏整条不渲染; 订阅浏览页的 `FeedReader` 用同一形态.
 
 图标按钮的悬浮说明必须经 `HintedActionIcon` (Mantine Tooltip), 不允许 HTML `title`; disabled 控件须再包一层可接收指针事件的元素.
+
+## 任务页
+
+**列表页 `/tasks` 是表格** (`components/task/task-table.tsx`), 一行一个任务, 父任务 (一次批量刮削) 的子任务**不在列表里展开** —— 层级展开在表格里不直观, 子任务各自独立成行.
+
+**详情页 `/tasks/$taskId` 是独立路由** (`routes/tasks.$taskId.tsx`), 两个 tab 切换: 「详情」是影片详情 + 子任务表格 + 刮削明细, 「日志」是**这个任务自己的**日志 (`GET /tasks/{id}/log`). tab 状态存 URL (`?tab=detail|logs`), 缺省是「详情」.
+
+**列表与详情是兄弟路由, 不是嵌套**: `routes/tasks.tsx` 只是布局层 (只渲染 `<Outlet />`), 列表在 `routes/tasks.index.tsx`, 详情在 `routes/tasks.$taskId.tsx`. 布局层**必须**有 `<Outlet />` —— 少了它, 子路由不挂载, 地址栏已变而页面内容不动 (点击"跳转不到子任务"的成因).
+
+**两处日志分开**: 任务级日志是该任务自己的 `task.log`; 某部影片的刮削日志是**那个子任务自己的** `task.log` —— 每个任务各有独立日志目录 (`logs/tasks/task-{id}/task.log`), 因此"影片的刮削日志"不需要新接口, 进它的详情页即是. 各来源的命中明细由 `ScrapeResult.outcomes` 给出, 复用 `components/task/task-result-panel.tsx` 渲染, 不另写一份.
 
 ## 海报栅格
 
@@ -84,7 +95,7 @@ Settings、任务提交、定时创建、metadata 编辑共用 `components/schem
 | 数据 | 存储位置 |
 |------|--------|
 | 列表 / 详情 | TanStack Query (invalidate) |
-| 高频流 (进度 / 日志) | Zustand; 任务日志历史在展开详情时经 `GET /tasks/{id}/log` 取, 与实时条目按记录去重合并 (`lib/task/log.ts`) |
+| 高频流 (进度 / 日志) | Zustand; 任务日志历史在进入任务详情页时经 `GET /tasks/{id}/log` 取, 与实时条目按记录去重合并 (`lib/task/log.ts`) |
 | 对话增量 | AG-UI 事件流 (与 WS 正交) |
 | 导航态 (筛选 / 排序 / page / view) | URL search |
 | 列表密度 / 列宽 / 主题 / 播放源顺序 / 列表默认参数 | Zustand (`amane-web`) |
@@ -96,6 +107,16 @@ OpenAPI 字符串联合若需运行时迭代, 集中放置于 `lib/exhaustive-ma
 外站图经由 `/api/resources/proxy` (`proxyImageUrl`); 评论正文的图片例外: 直接内联, 懒加载且不发送 Referer, 失败降级为链接 — 代理会写入 `Resource`, 评论 URL 不在清理存活集合内. `<img>` 不能带 Authorization, 鉴权靠 cookie. 裁切基准是源图 (海报 `thumb_urls[0]`, 演员头像 `image_urls[0]`) 对应的 Resource 本地文件; 两者共用 `ImageCropDialog`, 只提交像素坐标, 不上传 blob.
 
 相位水印是 CSS overlay (`FilePhaseOverlay`), 读列表聚合的 `file_phase`, 不修改 Resource 像素; 表格与文件列表仍用 `FilePhaseBadges`. `FanartLightbox` 必须 Portal 到 `document.body`. 外链图片的并发限流见 `components/media/proxy-image.tsx` 与 `lib/image-loader.ts` 的注释; 代理会下载上游原图并写入 `Resource`, 因此「对比来源」面板 (`components/metadata/merge-dialog.tsx`) 的图先渲染为与缩略图同形的占位块, 点击后才加载; 面板头的「加载全部图片」一次放开整个对话框 — 展开面板不得触发回源.
+
+## 安全模式
+
+界面侧的隐私遮挡, 纯前端, 只作用于本机浏览器: 状态存于 `stores/safe-mode.ts` 的 localStorage, 不写服务端配置, 与其它端不同步. 顶栏开关 (`components/common/safe-mode-toggle.tsx`) 切换.
+
+图片统一模糊由根元素的 `data-amane-safe-mode` 标记驱动 (`global.css`), 不逐个组件加类 —— 图片散落在海报、演员头像、剧照大图、评论正文与模型输出的 Markdown 里, 逐处加类必然漏; 标记必须挂在 `<html>` 上, 剧照灯箱是 Portal 到 `document.body` 的.
+
+视频播放的禁用必须**不发请求**: 播放流探测会真的取回内容, 因此安全模式下 `playback-panel.tsx` 连探测都不发起 (面板给说明), 详情页的预告片按钮不渲染.
+
+状态**同步**读写 localStorage, 不走 zustand 的 persist 中间件: 那条路径的水合是异步的, 页面打开的一瞬会先渲染出清晰图片再被模糊 —— 安全模式要挡的正是"被人扫一眼".
 
 ## `lib/` 分层
 

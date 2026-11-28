@@ -77,6 +77,7 @@ import { CommentSection } from "@/components/media/comment-section";
 import { PlaybackPanel } from "@/components/media/playback-panel";
 import { LazyPlaybackPlayer } from "@/components/media/playback-player-lazy";
 import type { SeekRequest } from "@/components/media/playback-player";
+import { useSafeModeStore } from "@/stores/safe-mode";
 
 /**
  * `t` 是评论时间戳跳转的目标秒数: 写进地址栏以便分享与刷新后定位, 因此可以非整数以外的任何值
@@ -139,6 +140,8 @@ function TitleDetailPage() {
   const { t } = useTranslation(["metadata", "library", "common"]);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  // 安全模式禁止播放: 预告片按钮不出现, 点播面板给出说明 (见 `playback-panel.tsx`).
+  const safeMode = useSafeModeStore((s) => s.safeMode);
   const [editOpen, setEditOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [cropOpen, setCropOpen] = useState(false);
@@ -192,6 +195,17 @@ function TitleDetailPage() {
     setPlayingTrailer(false);
     setThumbBroken(false);
     setPosterBroken(false);
+  }
+
+  // 安全模式开启时收起正在播放的预告片: 播放器随安全模式卸载, 但"正在播放"的状态不会自己复位,
+  // 关闭安全模式后它会立刻又出现 —— 用户看到的是自己关掉安全模式的一瞬间, 预告片自己播了起来.
+  // 与上面的条目切换同形: 在渲染期调整, 不放进 effect.
+  const [prevSafeMode, setPrevSafeMode] = useState(safeMode);
+  if (safeMode !== prevSafeMode) {
+    setPrevSafeMode(safeMode);
+    if (safeMode) {
+      setPlayingTrailer(false);
+    }
   }
 
   const { data, isLoading, isError } = useQuery({
@@ -451,8 +465,9 @@ function TitleDetailPage() {
     setPlayingTrailer(true);
   }
 
+  // 安全模式禁止播放: 预告片按钮不出现. 面板里的点播同此 (见 `components/media/playback-panel.tsx`).
   const trailerPlayButton =
-    trailerUrl != null ? (
+    trailerUrl != null && !safeMode ? (
       <ActionIcon
         variant="filled"
         color="dark"
@@ -509,7 +524,7 @@ function TitleDetailPage() {
             )}
             {!playingTrailer && <FilePhaseOverlay phase={item.file_phase} />}
 
-            {playingTrailer && trailerUrl != null ? (
+            {playingTrailer && trailerUrl != null && !safeMode ? (
               <>
                 {/* 绝对定位铺满封面所在的盒子: 盒子的高度由封面撑住, 播放器不能改写它.
                     失败提示与点播面板同形: 播放器不渲染, 黑底给出说明. */}
@@ -597,7 +612,7 @@ function TitleDetailPage() {
                     {t("detail.coverUnavailable")}
                   </Text>
                 )}
-                {trailerUrl != null && (
+                {trailerUrl != null && !safeMode && (
                   <ActionIcon
                     variant="filled"
                     color="dark"

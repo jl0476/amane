@@ -177,7 +177,7 @@ Face 检测的并发来源有两处: 刮削物化在事件循环内同步调用,
 
 **即时** (`POST /tasks`): 接收 `TaskSubmission` (含全部即时 type), 经 `resolve_submission` 得到 `(TaskType, Payload)` 后建 Task. REFRESH / ORGANIZE / SCAN_INVALID 只接受 `library_id`, resolve 时由 library 派生 `path` (submission 可显式覆盖) 与 `recursive` / `patterns`; ORGANIZE 还可带 `media_file_ids`, 与显式 `path` 互斥且不含扫描字段. SCRAPE 采用 number / media_id, 二者可同时提交; **`content_type` 可空**, 为空时仅 media_id 按文件路径解析, 有 number 时按番号推断. 覆盖只作用于这一次 `POST /tasks`. ACTOR_SCRAPE 采用 `actor_id`.
 
-**定时** (`Schedule`): 仅接受 `RoutineSubmission` (`cleanup` / `upscale` / `r18_import` / `rescrape` / `semantic_index`). 触发时由 `CronScheduler` 用对应 Payload 的 `model_validate` 入队; 编辑只修改 name / cron / enabled, 修改任务类型或 payload 须删除后重建 (见 [api.md](api.md)).
+**定时** (`Schedule`): 仅接受 `RoutineSubmission` (`cleanup` / `upscale` / `r18_import` / `rescrape` / `semantic_index`). 触发时由 `CronScheduler` 用对应 Payload 的 `model_validate` 入队; 编辑只修改 name / cron / enabled, 修改任务类型或 payload 须删除后重建 (见 [api.md](api.md)). **批量的可执行状态集前后端各持一份**: 后端按 `api/support/task_batch.py` 的 `_ACTION_STATUSES` 决定哪些任务真的被处理, 其余静默跳过 (`affected=0, skipped=1`); 前端 `web/src/lib/task/display.ts` 的 `TASK_ACTION_STATUSES` 必须与之逐格一致 (取值见后端, 此处不复制) —— 前端据此决定行操作菜单的可用态, 不一致时用户点了只得到计数为 0 的提示. 两处改动须同步; 前端那处的键类型取 `TaskBatchAction`, 后端新增动作时前端编译报错.
 
 ## ACTOR_SCRAPE
 
