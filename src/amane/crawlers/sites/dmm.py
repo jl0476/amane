@@ -23,7 +23,7 @@ from .dmm_api import (
     dmm_tv_payload,
     fanza_tv_payload,
 )
-from .dmm_cdn import image_candidates, poster_candidates
+from .dmm_cdn import PICS_CDN, image_candidates, poster_candidates
 
 
 class Category(StrEnum):
@@ -127,29 +127,74 @@ class DmmCrawler(Crawler):
             cookies={"age_check_done": "1"},
         )
 
-    async def _search(self, query: SearchQuery, options: FetchOptions | None = None) -> str | None:
-        number = query.number
-        number_lower = number.lower()
+    async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -> MediaMetadata | None:
+        try:
+            return await super().fetch(query, options)
+        except SourceError as exc:
+            # 页面被挡 (地域限制 / 挑战页 / 网络故障) 不等于站上没有这部: 图床 (pics / awsimgsrc)
+            # 不设防, cid 直构的图片候选仍可取. 降级为只产出图片地址, 标题等字段交给字段链上的
+            # 其它站点补位; cid 猜错时图片 404, 下载期按序落空, 不影响其它候选.
+            metadata = self._image_only_metadata(query.number)
+            if metadata is None:
+                raise
+            self.logger.warning(
+                "page unreachable, fallback to cid image candidates",
+                number=query.number,
+                reason=exc.reason.value,
+                detail=exc.detail,
+            )
+            return metadata
 
-        # 拆出前缀与数字.
-        match = re.search(r"([a-z]+)-?(\d+)", number_lower)
-        if not match:
+    def _image_only_metadata(self, number: str) -> MediaMetadata | None:
+        """搜索不可达时的降级产物: 只有番号与图片候选, 其余字段由聚合按字段链从其它站点取.
+
+        图片地址是按 cid 构造的候选而非实测结果; DMM 对存在的 cid 返回图片, 不存在时
+        aws 图床 404 / 标准图床 302 到占位图, 都由下载期按「候选失败」处理.
+        """
+        variants = self._cid_variants(number)
+        if not variants:
             return None
+        poster_urls: list[str] = []
+        thumb_urls: list[str] = []
+        for cid in variants:
+            cover = f"{PICS_CDN}/digital/video/{cid}/{cid}pl.jpg"
+            # 高清地址在前、标准地址兜底; ps (竖版海报) 进 poster, pl (横版封面) 进 thumb.
+            poster_urls.extend(poster_candidates(cover))
+            thumb_urls.extend(image_candidates(cover))
+        return MediaMetadata(
+            number=number,
+            poster_urls=list(dict.fromkeys(poster_urls)),
+            thumb_urls=list(dict.fromkeys(thumb_urls)),
+        )
+
+    @staticmethod
+    def _cid_variants(number: str) -> list[str]:
+        """番号 → DMM cid 的两种填充形态, 五位零填充在前; 拆不出前缀与数字时为空.
+
+        数字 >=5 位且以 00 开头时去掉前导 00 (DMM cid 填充) 再做两种变体.
+        """
+        match = re.search(r"([a-z]+)-?(\d+)", number.lower())
+        if not match:
+            return []
         prefix = match.group(1)
         digits = match.group(2)
-
-        # 数字 >=5 位且以 00 开头时去掉前导 00 (DMM cid 填充).
         if len(digits) >= 5 and digits.startswith("00"):
             digits = digits[2:]
+        padded = f"{prefix}{digits:0>5}"
+        variants = [padded]
+        short = f"{prefix}{digits}"
+        if short != padded:
+            variants.append(short)
+        return variants
 
-        # 搜索变体: 五位零填充与去填充.
-        number_00 = f"{prefix}{digits:0>5}"
-        number_no_00 = f"{prefix}{digits}"
+    async def _search(self, query: SearchQuery, options: FetchOptions | None = None) -> str | None:
+        number = query.number
 
-        search_urls = [
-            f"https://www.dmm.co.jp/search/=/searchstr={number_00}/sort=ranking/",
-            f"https://www.dmm.co.jp/search/=/searchstr={number_no_00}/sort=ranking/",
-        ]
+        variants = self._cid_variants(number)
+        if not variants:
+            return None
+
+        search_urls = [f"https://www.dmm.co.jp/search/=/searchstr={cid}/sort=ranking/" for cid in variants]
 
         all_urls: set[str] = set()
         last_error: RequestError | None = None
@@ -162,7 +207,7 @@ class DmmCrawler(Crawler):
                 continue
             any_ok = True
             html = Selector(text=text)
-            found = self._parse_search_results(html, prefix, digits)
+            found = self._parse_search_results(html, variants)
             all_urls.update(found)
             if all_urls:
                 break
@@ -173,11 +218,11 @@ class DmmCrawler(Crawler):
             return None
 
         # 选择键依次为分类优先级、与规范化检索番号完全相等、URL 字典序, 末位键消除 set 迭代顺序的影响.
-        exact_ids = frozenset({number_00, number_no_00})
+        exact_ids = frozenset(variants)
         sorted_urls = sorted(all_urls, key=lambda u: self._selection_key(u, exact_ids), reverse=True)
         return sorted_urls[0] if sorted_urls else None
 
-    def _parse_search_results(self, html: Selector, prefix: str, digits: str) -> list[str]:
+    def _parse_search_results(self, html: Selector, variants: list[str]) -> list[str]:
         # 详情 URL 嵌在 script 里, 同时试转义与非转义两种 JSON 写法.
         raw_urls = set(html.re(r'detailUrl\\":\\"(.*?)\\"'))
         if not raw_urls:
@@ -186,18 +231,13 @@ class DmmCrawler(Crawler):
         if not raw_urls:
             return []
 
-        n_padded = f"{prefix}{digits:0>5}"
-        n_short = f"{prefix}{digits}"
-
         results = []
         for raw_url in raw_urls:
             try:
                 url = raw_url.encode("utf-8").decode("unicode_escape")
             except UnicodeDecodeError, ValueError:
                 url = raw_url
-            if re.search(rf"[^a-z]{re.escape(n_padded)}[^0-9]", url) or re.search(
-                rf"[^a-z]{re.escape(n_short)}[^0-9]", url
-            ):
+            if any(re.search(rf"[^a-z]{re.escape(variant)}[^0-9]", url) for variant in variants):
                 results.append(url)
 
         return results

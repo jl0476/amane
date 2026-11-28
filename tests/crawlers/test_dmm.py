@@ -3,14 +3,17 @@
 分类目录改写、候选顺序与 cid 形态是 DMM 详情页与 r18 dump 共用的契约; 页面解析走 TOML 数据驱动.
 """
 
+from collections.abc import Callable
 from unittest.mock import AsyncMock
 
 import pytest
 from parsel import Selector
 
-from amane.crawlers.http import HttpClient
+from amane.crawlers.http import HttpClient, RequestError
+from amane.crawlers.models import SearchQuery
 from amane.crawlers.sites.dmm import DmmCrawler, _extrafanart_urls
 from amane.crawlers.sites.dmm_cdn import image_candidates, poster_candidates
+from amane.net.errors import FailureKind, FailureReason, RequestFailure
 
 
 @pytest.mark.parametrize(
@@ -262,3 +265,108 @@ async def test_dmm_scrape_emits_original_fields(
     meta = await crawler._scrape(url)
     assert meta is not None
     assert (meta.original_title, meta.original_plot, meta.field_languages) == expected
+
+
+@pytest.mark.parametrize(
+    ("number", "expected"),
+    [
+        # 三位数番号: 五位零填充与去填充两种形态, 零填充在前.
+        ("ADN-712", ["adn00712", "adn712"]),
+        ("IPZZ-991", ["ipzz00991", "ipzz991"]),
+        # >=5 位且 00 开头: 去掉前导 00 后再做两种变体.
+        ("MIDV-00123", ["midv00123", "midv123"]),
+        # 已是五位且不以 00 开头: 两种形态同形, 只一种.
+        ("ABC-12345", ["abc12345"]),
+        # 无字母段: 拆不出 cid.
+        ("123456", []),
+    ],
+)
+def test_cid_variants(number: str, expected: list[str]) -> None:
+    """cid 变体是搜索与图片直构共用的推导; 顺序即搜索与候选顺序."""
+    assert DmmCrawler._cid_variants(number) == expected
+
+
+_GEO_TEXT = "このページはお住まいの地域からはご利用になれません"
+
+
+def _web_with_geo_block() -> AsyncMock:
+    web = AsyncMock()
+    web.get_text.return_value = _GEO_TEXT
+    return web
+
+
+def _web_with_transport_failure() -> AsyncMock:
+    web = AsyncMock()
+    web.get_text.side_effect = RequestError(
+        "https://www.dmm.co.jp/search/", RequestFailure(kind=FailureKind.TIMEOUT, message="timed out")
+    )
+    return web
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("web_factory", "reason"),
+    [
+        pytest.param(_web_with_geo_block, FailureReason.GEO_RESTRICTED, id="geo_page"),
+        pytest.param(_web_with_transport_failure, FailureReason.TIMEOUT, id="transport"),
+    ],
+)
+async def test_fetch_falls_back_to_cid_images_when_page_unreachable(
+    web_factory: Callable[[], AsyncMock], reason: FailureReason
+) -> None:
+    """搜索页不可达 (地域限制 / 传输失败) 时降级为 cid 直构图片候选; 其余字段交字段链补位."""
+    crawler = DmmCrawler(client=HttpClient(web=web_factory()))
+    meta = await crawler.fetch(SearchQuery(number="ADN-712"))
+    assert meta is not None
+    assert meta.title is None
+    assert meta.number == "ADN-712"
+    # 两种 cid 变体各展开 ps / pl, 高清地址在前; 竖版海报进 poster, 横版封面进 thumb.
+    assert meta.poster_urls == [
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn00712/adn00712ps.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn00712/adn00712ps.jpg",
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn712/adn712ps.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn712/adn712ps.jpg",
+    ]
+    assert meta.thumb_urls == [
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn00712/adn00712pl.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn00712/adn00712pl.jpg",
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn712/adn712pl.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn712/adn712pl.jpg",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fetch_letterless_number_short_circuits() -> None:
+    """番号拆不出 cid 时 _search 在发请求前短路, 不发请求也不做图片直构."""
+    web = _web_with_geo_block()
+    crawler = DmmCrawler(client=HttpClient(web=web))
+    assert await crawler.fetch(SearchQuery(number="123456")) is None
+    web.get_text.assert_not_awaited()
+
+
+def test_image_only_metadata_none_when_cid_undecivable() -> None:
+    """拆不出 cid 的番号无从直构图片地址."""
+    crawler = DmmCrawler(client=HttpClient(web=AsyncMock()))
+    assert crawler._image_only_metadata("123456") is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_search_miss_keeps_none() -> None:
+    """搜索页可达而无命中是「站上没有」, 不做图片直构降级."""
+    web = AsyncMock()
+    web.get_text.return_value = "<html><script>{}</script></html>"
+    crawler = DmmCrawler(client=HttpClient(web=web))
+    assert await crawler.fetch(SearchQuery(number="ADN-712")) is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_normal_path_unaffected() -> None:
+    """搜索命中时 fetch 走正常 _search → _scrape, 不落入图片降级."""
+    search_html = '<html><script>{"detailUrl":"https://video.dmm.co.jp/?cid=adn00712/"}</script></html>'
+    web = AsyncMock()
+    web.get_text.return_value = search_html
+    web.post_json.return_value = {"data": {"ppvContent": {"title": "配信タイトル", "description": "配信あらすじ"}}}
+    crawler = DmmCrawler(client=HttpClient(web=web))
+    meta = await crawler.fetch(SearchQuery(number="ADN-712"))
+    assert meta is not None
+    assert meta.title == "配信タイトル"
