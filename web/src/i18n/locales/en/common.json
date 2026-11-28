@@ -49,6 +49,7 @@
     "actors": "Actors",
     "catalog": "Catalog",
     "libraries": "Libraries",
+    "watermark": "Watermark",
     "feeds": "Feeds",
     "feedSources": "Feed sources",
     "savedQueries": "Saved queries",

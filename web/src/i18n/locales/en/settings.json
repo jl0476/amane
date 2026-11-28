@@ -1332,5 +1332,32 @@
         }
       }
     }
+  },
+  "watermarkPage": {
+    "title": "Watermark",
+    "subtitle": "Live preview of watermark settings; changes apply to images organized afterwards",
+    "preview": "Preview",
+    "previewLibrary": "Library",
+    "previewSource": "Source image",
+    "previewEmpty": "Pick a library and a source image to start",
+    "phaseDefinition": "Definition stamp",
+    "definitionNone": "None",
+    "phaseOptions": {
+      "subtitle": "Subtitle",
+      "uncensored": "Uncensored",
+      "cracked": "Cracked",
+      "leaked": "Leaked"
+    },
+    "showAll": "Show all stamps",
+    "save": "Save",
+    "reset": "Discard",
+    "dirty": "Unsaved changes",
+    "previewError": "Preview failed",
+    "corners": {
+      "top_left": "Top left",
+      "top_right": "Top right",
+      "bottom_left": "Bottom left",
+      "bottom_right": "Bottom right"
+    }
   }
 }

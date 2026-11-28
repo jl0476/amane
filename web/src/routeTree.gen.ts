@@ -25,6 +25,7 @@ import { Route as SavedQueriesRouteImport } from './routes/saved-queries'
 import { Route as SchedulesRouteImport } from './routes/schedules'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TasksRouteImport } from './routes/tasks'
+import { Route as WatermarkRouteImport } from './routes/watermark'
 import { Route as ActorsIndexRouteImport } from './routes/actors.index'
 import { Route as ActorsActorIdRouteImport } from './routes/actors.$actorId'
 import { Route as CatalogIndexRouteImport } from './routes/catalog.index'
@@ -121,6 +122,11 @@ const TasksRoute = TasksRouteImport.update({
   path: '/tasks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WatermarkRoute = WatermarkRouteImport.update({
+  id: '/watermark',
+  path: '/watermark',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ActorsIndexRoute = ActorsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -214,6 +220,7 @@ export interface FileRoutesByFullPath {
   '/schedules': typeof SchedulesRoute
   '/settings': typeof SettingsRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/watermark': typeof WatermarkRoute
   '/actors/$actorId': typeof ActorsActorIdRoute
   '/catalog/$kind': typeof CatalogKindRoute
   '/feeds/sources': typeof FeedsSourcesRoute
@@ -240,6 +247,7 @@ export interface FileRoutesByTo {
   '/plugins': typeof PluginsRoute
   '/schedules': typeof SchedulesRoute
   '/settings': typeof SettingsRoute
+  '/watermark': typeof WatermarkRoute
   '/actors/$actorId': typeof ActorsActorIdRoute
   '/catalog/$kind': typeof CatalogKindRoute
   '/feeds/sources': typeof FeedsSourcesRoute
@@ -274,6 +282,7 @@ export interface FileRoutesById {
   '/schedules': typeof SchedulesRoute
   '/settings': typeof SettingsRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/watermark': typeof WatermarkRoute
   '/actors/$actorId': typeof ActorsActorIdRoute
   '/catalog/$kind': typeof CatalogKindRoute
   '/feeds/sources': typeof FeedsSourcesRoute
@@ -309,6 +318,7 @@ export interface FileRouteTypes {
     | '/schedules'
     | '/settings'
     | '/tasks'
+    | '/watermark'
     | '/actors/$actorId'
     | '/catalog/$kind'
     | '/feeds/sources'
@@ -335,6 +345,7 @@ export interface FileRouteTypes {
     | '/plugins'
     | '/schedules'
     | '/settings'
+    | '/watermark'
     | '/actors/$actorId'
     | '/catalog/$kind'
     | '/feeds/sources'
@@ -368,6 +379,7 @@ export interface FileRouteTypes {
     | '/schedules'
     | '/settings'
     | '/tasks'
+    | '/watermark'
     | '/actors/$actorId'
     | '/catalog/$kind'
     | '/feeds/sources'
@@ -402,6 +414,7 @@ export interface RootRouteChildren {
   SchedulesRoute: typeof SchedulesRoute
   SettingsRoute: typeof SettingsRoute
   TasksRoute: typeof TasksRouteWithChildren
+  WatermarkRoute: typeof WatermarkRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -516,6 +529,13 @@ declare module '@tanstack/react-router' {
       path: '/tasks'
       fullPath: '/tasks'
       preLoaderRoute: typeof TasksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/watermark': {
+      id: '/watermark'
+      path: '/watermark'
+      fullPath: '/watermark'
+      preLoaderRoute: typeof WatermarkRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/actors/': {
@@ -735,6 +755,7 @@ const rootRouteChildren: RootRouteChildren = {
   SchedulesRoute: SchedulesRoute,
   SettingsRoute: SettingsRoute,
   TasksRoute: TasksRouteWithChildren,
+  WatermarkRoute: WatermarkRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

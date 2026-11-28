@@ -12779,6 +12779,16 @@ export const WatermarkPreviewRequestSchema = {
         },
         phase: {
             $ref: '#/components/schemas/WatermarkPreviewPhase'
+        },
+        config: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/WatermarkConfig'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         }
     },
     type: 'object',
@@ -12787,7 +12797,7 @@ export const WatermarkPreviewRequestSchema = {
         'phase'
     ],
     title: 'WatermarkPreviewRequest',
-    description: '水印预览入参 (规格 §3.6): 内部资源 URL + 显式相位.'
+    description: '水印预览入参 (规格 §3.6): 内部资源 URL + 显式相位.\n\n``config`` 是**未保存**的试算配置 (可视化调整页的实时预览用): 缺省按库级生效配置试算,\n给出则直接采用, 不读库 —— 预览是只读端点, 表单值落库前也要能看效果.'
 } as const;
 
 export const WorkerConfigSchema = {

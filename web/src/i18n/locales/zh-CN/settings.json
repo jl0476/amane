@@ -1332,5 +1332,32 @@
         }
       }
     }
+  },
+  "watermarkPage": {
+    "title": "水印调整",
+    "subtitle": "调整结果实时预览; 保存后对此后整理的图片生效",
+    "preview": "预览",
+    "previewLibrary": "媒体库",
+    "previewSource": "预览源图",
+    "previewEmpty": "选择媒体库与源图后开始预览",
+    "phaseDefinition": "分辨率章",
+    "definitionNone": "无",
+    "phaseOptions": {
+      "subtitle": "中字",
+      "uncensored": "无码",
+      "cracked": "破解",
+      "leaked": "流出"
+    },
+    "showAll": "显示全部水印",
+    "save": "保存修改",
+    "reset": "放弃更改",
+    "dirty": "有未保存的修改",
+    "previewError": "预览失败",
+    "corners": {
+      "top_left": "左上",
+      "top_right": "右上",
+      "bottom_left": "左下",
+      "bottom_right": "右下"
+    }
   }
 }
