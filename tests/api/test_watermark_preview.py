@@ -68,11 +68,13 @@ def _phase(**overrides: Any) -> dict[str, Any]:
     return phase
 
 
-async def _preview(client: AsyncClient, library_id: int, url: str, phase: dict[str, Any]) -> Any:
-    return await client.post(
-        f"libraries/{library_id}/preview/watermark",
-        json={"url": url, "phase": phase},
-    )
+async def _preview(
+    client: AsyncClient, library_id: int, url: str, phase: dict[str, Any], config: dict[str, Any] | None = None
+) -> Any:
+    body: dict[str, Any] = {"url": url, "phase": phase}
+    if config is not None:
+        body["config"] = config
+    return await client.post(f"libraries/{library_id}/preview/watermark", json=body)
 
 
 def _pixel(body: bytes, x: int, y: int) -> tuple[int, ...]:
@@ -217,6 +219,32 @@ async def test_preview_does_not_touch_store(app: FastAPI, client: AsyncClient, s
     assert resp.content != source_bytes
     assert source.read_bytes() == source_bytes
     assert sorted(r.file_path for r in await store.list_all()) == rows_before
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_preview_config_override(app: FastAPI, client: AsyncClient, safe_path: Path, tmp_path: Path) -> None:
+    """请求带未保存 config 时按请求配置试算, 不读库级生效配置 (可视化调整页的实时预览).
+
+    两个方向都验: 库级关而请求开 → 带章; 库级开而请求关 → 无章. 覆盖不落库.
+    """
+    _write_red_stamp(tmp_path)
+    source = await _seed_resource(app)
+    library_id = await _create_library(client, safe_path, "lib")
+    put = await client.put(f"libraries/{library_id}/overrides/watermark", json={"enabled": True, "scale": 0.2})
+    assert put.status_code == 200
+
+    phase = _phase(uncensored=True)
+    force_on = await _preview(client, library_id, PREVIEW_URL, phase, config={"enabled": True, "scale": 0.2})
+    assert force_on.status_code == 200
+    assert _is_red(_pixel(force_on.content, *_SAMPLE))
+    force_off = await _preview(client, library_id, PREVIEW_URL, phase, config={"enabled": False})
+    assert force_off.status_code == 200
+    assert not _is_red(_pixel(force_off.content, *_SAMPLE))
+    # 覆盖是只读试算: 不带覆盖再预览仍按库级生效配置 (开启带章), 源文件原样
+    plain = await _preview(client, library_id, PREVIEW_URL, phase)
+    assert plain.status_code == 200
+    assert _is_red(_pixel(plain.content, *_SAMPLE))
+    assert source.read_bytes() != b""
 
 
 def _internal_url(app: FastAPI, locator: str) -> str:

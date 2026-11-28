@@ -40,7 +40,10 @@ async def preview_watermark(
     library = await repo.get_library(library_id)
     if library is None:
         raise HTTPException(status_code=404, detail="媒体库不存在")
-    watermark = await ConfigResolver(config.hot, repo).resolve(WatermarkConfig, scope=library, library=library)
+    # 表单值优先: 可视化调整页在配置落库前就要看效果; 未给出时按库级生效配置试算.
+    watermark = req.config or await ConfigResolver(config.hot, repo).resolve(
+        WatermarkConfig, scope=library, library=library
+    )
     # 入参约定是内部资源 URL (/api/resources/{hash}), 不是底层 locator: resolve 按 locator
     # 精确查询, 内部 URL 查不到行. resolve_reference 两者都认.
     source = await runtime.resource_store.resolve_reference(req.url)
