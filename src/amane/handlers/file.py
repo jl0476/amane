@@ -397,6 +397,7 @@ async def execute_file_operations(
     if org_result.outcome is PlaceOutcome.PLACED and org_result.dest and write_nfo:
         # 图片元素写库内实际文件 (相对 NFO), 不写元数据里的地址: 内部引用对本机 API 有意义,
         # 站点外链让媒体服务器每次重新下载 —— 两者都不是媒体服务器能消费的文件引用.
+        # file_info 供 additional_tags 的文件级来源 (分辨率 / 马赛克 / 中字).
         await write_nfo_file(
             metadata,
             paths.nfo,
@@ -406,6 +407,7 @@ async def execute_file_operations(
                 thumb=paths.thumb,
                 fanart=paths.fanart,
             ),
+            file_info=file_info,
         )
 
     # 字幕按模板落到 video_dest 侧; 模板变量取宿主渲染的视频路径, 不随插件 dest 派生 (设计 §4.6).

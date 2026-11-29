@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Literal
 
 import aiofiles
 import structlog
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from ..parsing import split_number
+from ..config import AdditionalTagsConfig
+from ..parsing import FileInfo, Mosaic, split_number
 from ..utils.text import strip_illegal_xml_chars
 from .resource_store import RESOURCE_URL_PREFIX
 
@@ -114,11 +115,52 @@ def _site_id_element(site: str) -> str:
     return f"{sanitized}_id"
 
 
+# 马赛克标记的展示文案 (docs/dev/terms.md: 无码 / 破解 / 流出); 有码是条目类型, 不在此列.
+_MOSAIC_LABELS: dict[Mosaic, str] = {
+    Mosaic.UNCENSORED: "无码",
+    Mosaic.CRACKED: "破解",
+    Mosaic.LEAKED: "流出",
+}
+
+
+def _additional_tags(metadata: Metadata, file_info: FileInfo | None, config: AdditionalTagsConfig) -> list[str]:
+    """动态附加标签, 顺序: 番号前缀 / 演员 / 分辨率 / 马赛克 / 中字 / 系列 / 片商 / 发行商 / 字面.
+
+    每类在开关打开且来源非空时才产出; 标量类的模板以字段名占位符替换 (不用 str.format,
+    避免模板里的非法占位符变成格式串注入面).
+    """
+    tags: list[str] = []
+    if config.serial_name:
+        prefix = split_number(metadata.number)[0]
+        if prefix:
+            tags.append(prefix)
+    if config.actors:
+        tags.extend(actor for actor in metadata.actors if actor)
+    if file_info is not None:
+        if config.resolution and file_info.definition:
+            tags.append(file_info.definition)
+        if config.mosaic and file_info.mosaic is not None:
+            tags.append(_MOSAIC_LABELS[file_info.mosaic])
+        if config.has_subtitle and file_info.has_subtitle:
+            tags.append(config.subtitle_format)
+    for enabled, source, placeholder, template in (
+        (config.series, metadata.series, "series", config.series_format),
+        (config.studio, metadata.studio, "studio", config.studio_format),
+        (config.publisher, metadata.publisher, "publisher", config.publisher_format),
+    ):
+        if enabled and source:
+            tags.append(template.replace(f"{{{placeholder}}}", source))
+    tags.extend(tag for tag in config.literal if tag)
+    return tags
+
+
 class NfoOptions(BaseModel):
     """write_nfo 的元素开关, 字段名即对应的 XML 元素名.
 
     默认值构成 NFO 的固定模板口径; votes / country / customrating 当前无数据来源, 开启也不输出元素;
     set_by_* / tagline_format / add_part_to_title / add_translated_by 尚未接线, 当前不影响输出.
+    additional_tags 是动态附加标签 (逐类开关 + 模板, 见 :class:`AdditionalTagsConfig`):
+    文件级来源 (分辨率 / 马赛克 / 中字) 只在调用方传入 ``file_info`` 时可算.
     """
 
     model_config = {"extra": "forbid"}
@@ -170,7 +212,7 @@ class NfoOptions(BaseModel):
     set_by_actress: bool = False
     set_by_serial_name: bool = False
     set_by_series: bool = False
-    additional_tags: list[str] = []
+    additional_tags: AdditionalTagsConfig = Field(default_factory=AdditionalTagsConfig)
 
 
 @dataclass(frozen=True)
@@ -226,6 +268,7 @@ async def write_nfo(
     nfo_path: Path,
     options: NfoOptions | None = None,
     image_paths: NfoImagePaths | None = None,
+    file_info: FileInfo | None = None,
 ) -> bool:
     if options is None:
         options = NfoOptions()
@@ -330,9 +373,8 @@ async def write_nfo(
                 if options.genre:
                     code.write(f"  <genre>{_escape_xml(tag)}</genre>\n")
         if options.tag:
-            for tag in options.additional_tags:
-                if tag:
-                    code.write(f"  <tag>{_escape_xml(tag)}</tag>\n")
+            for tag in _additional_tags(metadata, file_info, options.additional_tags):
+                code.write(f"  <tag>{_escape_xml(tag)}</tag>\n")
 
         poster_ref = _image_ref(image_paths.poster if image_paths else None, nfo_path) or _media_url(
             metadata.poster_url

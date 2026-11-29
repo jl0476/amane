@@ -494,11 +494,13 @@ async def _rewrite_media_nfo(
             return None
 
     # 图片元素写库内实际文件 (相对 NFO), 与整理期同一口径: 端点只重写 NFO, 图片沿用已落盘位置.
+    # file_info 供 additional_tags 的文件级来源, 与整理期同一份解析口径.
     if not await write_nfo(
         metadata,
         nfo,
         NfoOptions(**nfo_config.model_dump()),
         image_paths=NfoImagePaths(poster=_image("poster"), thumb=_image("thumb"), fanart=_image("fanart")),
+        file_info=file_info,
     ):
         # write_nfo 对写盘异常返回 False 而不抛出: 目录创建失败、权限不足、磁盘满都到不了
         # 这里的调用方, 必须转成 OSError 才能落入端点的逐文件失败分支.

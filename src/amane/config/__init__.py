@@ -1,6 +1,7 @@
 from .manager import (
     SAFE_DIRS_ALLOW_ALL,
     ActorScrapingConfig,
+    AdditionalTagsConfig,
     AgentConfig,
     AgentThinkingMode,
     BrowserConfig,
@@ -38,6 +39,7 @@ __all__ = [
     "SAFE_DIRS_ALLOW_ALL",
     "SECTION_MODELS",
     "ActorScrapingConfig",
+    "AdditionalTagsConfig",
     "AgentConfig",
     "AgentThinkingMode",
     "BrowserConfig",

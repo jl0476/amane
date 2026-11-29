@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 from amane.app.bootstrap import build_safe_dirs
 from amane.config import (
     SAFE_DIRS_ALLOW_ALL,
+    AdditionalTagsConfig,
     BrowserConfig,
     CategoryRule,
     ColdSettings,
@@ -260,7 +261,7 @@ NFO_DEFAULTS: list[tuple[str, object]] = [
     ("set_by_actress", False),
     ("set_by_serial_name", False),
     ("set_by_series", False),
-    ("additional_tags", []),
+    ("additional_tags", AdditionalTagsConfig().model_dump()),
 ]
 
 

@@ -1180,6 +1180,53 @@ class NamingConfig(BaseModel):
         return value
 
 
+class AdditionalTagsConfig(BaseModel):
+    """NFO 的动态附加标签 (对齐 MDC 的 additional_tags): 每类一个开关, 打开时写 NFO 那一刻按来源现算.
+
+    值不是预存字符串: 番号前缀 / 演员 / 系列 / 片商 / 发行商取自条目, 分辨率 / 马赛克 / 中字
+    取自挂载文件 (由调用方把 ``FileInfo`` 传进 ``write_nfo``). 开关全关是默认 —— 存量输出不变.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    serial_name: bool = False
+    """番号前缀 tag (``ADN-712`` → ``ADN``); 拆不出前缀 (FC2 等特殊形态) 不写."""
+
+    actors: bool = False
+    """演员名 tag, 每个演员一条."""
+
+    resolution: bool = False
+    """分辨率 tag, 取文件的分辨率档; 文件无标记不写."""
+
+    mosaic: bool = False
+    """马赛克标记 tag (无码 / 破解 / 流出); 只在文件带标记时写, 有码是条目类型不在此列."""
+
+    has_subtitle: bool = False
+    """中字 tag, 文件带中字标记 (文件名或同目录字幕) 时写."""
+
+    subtitle_format: str = "中文字幕"
+    """中字 tag 的输出文案 (字面值, 无占位符)."""
+
+    series: bool = False
+    studio: bool = False
+    publisher: bool = False
+
+    series_format: str = "系列: {series}"
+    studio_format: str = "片商: {studio}"
+    publisher_format: str = "发行: {publisher}"
+    """标量字段的输出模板; 占位符以字段名替换, 源为空时整条不写."""
+
+    literal: list[str] = []
+    """手工字面标签 (原 ``additional_tags`` 静态列表), 原样写出."""
+
+    @field_validator("series_format", "studio_format", "publisher_format", "subtitle_format")
+    @classmethod
+    def _formats_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("附加标签模板不能为空 (不要该 tag 时关对应开关)")
+        return value
+
+
 class NfoConfig(BaseModel):
     """NFO 字段开关. 字段清单与默认值见 3.4.3."""
 
@@ -1232,7 +1279,15 @@ class NfoConfig(BaseModel):
     set_by_actress: bool = False
     set_by_serial_name: bool = False
     set_by_series: bool = False
-    additional_tags: list[str] = []
+    additional_tags: AdditionalTagsConfig = Field(default_factory=AdditionalTagsConfig)
+
+    @field_validator("additional_tags", mode="before")
+    @classmethod
+    def _migrate_additional_tags(cls, value: object) -> object:
+        """旧形状迁移: 旧配置里 ``additional_tags`` 是字面字符串列表, 收进 literal 档."""
+        if isinstance(value, list):
+            return {"literal": value}
+        return value
 
 
 class MetadataConfig(BaseModel):

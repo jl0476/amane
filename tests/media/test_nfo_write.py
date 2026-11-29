@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from amane.db.models import Metadata
 from amane.media import NfoImagePaths, NfoOptions, write_nfo
+from amane.parsing import ContentType, FileInfo
 from tests.media.test_nfo_baseline import GOLDEN, full_metadata
 
 if TYPE_CHECKING:
@@ -237,39 +238,182 @@ def test_invalid_originaltitle_source_rejected() -> None:
         NfoOptions.model_validate({"originaltitle_source": "both"})
 
 
-# (NfoOptions, 预期的 <tag> 元素文本序列)
-ADDITIONAL_TAG_CASES: list[tuple[NfoOptions, list[str]]] = [
-    (NfoOptions(), ["Drama", "Romance"]),
-    (NfoOptions(additional_tags=["中文字幕", "1080p"]), ["Drama", "Romance", "中文字幕", "1080p"]),
-    # 空串附加标签跳过, 与元数据标签同口径 (边界)
-    (NfoOptions(additional_tags=["", "中文字幕"]), ["Drama", "Romance", "中文字幕"]),
-    # 关 tag 时元数据标签与附加标签都不出现 (边界)
-    (NfoOptions(tag=False, additional_tags=["中文字幕"]), []),
+# (additional_tags 字典, file_info, 预期的 <tag> 元素文本序列)
+_SITE_TAGS = ["Drama", "Romance"]
+
+
+def _file_info(**overrides: object) -> FileInfo:
+    values: dict[str, object] = {
+        "number": "MIDV-123",
+        "content_type": ContentType.CENSORED,
+        "prefix": "MIDV",
+        "mosaic": None,
+        "definition": None,
+    }
+    values.update(overrides)
+    return FileInfo(**values)  # type: ignore[arg-type]
+
+
+ADDITIONAL_TAG_CASES: list[tuple[dict[str, object], FileInfo | None, list[str]]] = [
+    # 默认全关: 只有站点标签, 输出与旧版逐字节一致
+    ({}, None, _SITE_TAGS),
+    # 字面标签 (旧 list 配置迁移后的形态); 空串项跳过 (旧配置兼容口径)
+    ({"literal": ["中文字幕", "1080p"]}, None, [*_SITE_TAGS, "中文字幕", "1080p"]),
+    ({"literal": ["", "中文字幕"]}, None, [*_SITE_TAGS, "中文字幕"]),
+    # 逐类动态来源: 番号前缀 / 演员
+    ({"serial_name": True}, None, [*_SITE_TAGS, "MIDV"]),
+    ({"actors": True}, None, [*_SITE_TAGS, "Actor A", "Actor B"]),
+    # 文件级来源: 分辨率 / 马赛克 (无码 / 破解 / 流出; 无标记不写) / 中字
+    ({"resolution": True}, _file_info(definition="1080p"), [*_SITE_TAGS, "1080p"]),
+    ({"resolution": True}, _file_info(), _SITE_TAGS),
+    ({"mosaic": True}, _file_info(mosaic="cracked"), [*_SITE_TAGS, "破解"]),
+    ({"mosaic": True}, _file_info(mosaic="leaked"), [*_SITE_TAGS, "流出"]),
+    ({"mosaic": True}, _file_info(mosaic="uncensored"), [*_SITE_TAGS, "无码"]),
+    ({"mosaic": True}, _file_info(), _SITE_TAGS),
+    ({"has_subtitle": True}, _file_info(has_subtitle_in_name=True), [*_SITE_TAGS, "中文字幕"]),
+    ({"has_subtitle": True}, _file_info(has_external_subtitle=True), [*_SITE_TAGS, "中文字幕"]),
+    ({"has_subtitle": True}, _file_info(), _SITE_TAGS),
+    # 标量模板类
+    ({"series": True}, None, [*_SITE_TAGS, "系列: Series Y"]),
+    ({"studio": True}, None, [*_SITE_TAGS, "片商: Studio X"]),
+    ({"publisher": True}, None, [*_SITE_TAGS, "发行: Publisher P"]),
+    # 模板无占位符: 字面原样
+    ({"series": True, "series_format": "系列Y"}, None, [*_SITE_TAGS, "系列Y"]),
+    # file_info 缺席: 文件级三类全部不写, 条目级照常
+    (
+        {"serial_name": True, "resolution": True, "mosaic": True, "has_subtitle": True},
+        None,
+        [*_SITE_TAGS, "MIDV"],
+    ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("options", "expected_tags"),
+    ("additional", "file_info", "expected_tags"),
     ADDITIONAL_TAG_CASES,
-    ids=["default", "appended", "skip-empty", "switch-off"],
+    ids=[
+        "default-off",
+        "literal",
+        "literal-skip-empty",
+        "serial-name",
+        "actors",
+        "resolution",
+        "resolution-missing",
+        "mosaic-cracked",
+        "mosaic-leaked",
+        "mosaic-uncensored",
+        "mosaic-missing",
+        "subtitle-in-name",
+        "subtitle-external",
+        "subtitle-missing",
+        "series-template",
+        "studio-template",
+        "publisher-template",
+        "template-no-placeholder",
+        "file-info-absent",
+    ],
 )
 @pytest.mark.asyncio(loop_scope="function")
 async def test_additional_tags_appended_as_tag_elements(
-    tmp_path: Path, options: NfoOptions, expected_tags: list[str]
+    tmp_path: Path,
+    additional: dict[str, object],
+    file_info: FileInfo | None,
+    expected_tags: list[str],
 ) -> None:
     nfo_path = tmp_path / "tags.nfo"
 
-    assert await write_nfo(full_metadata(), nfo_path, options) is True
+    options = NfoOptions.model_validate({"additional_tags": additional})
+    assert await write_nfo(full_metadata(), nfo_path, options, file_info=file_info) is True
 
     root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
     assert [element.text for element in root.findall("tag")] == expected_tags
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_additional_tags_all_on_full_order(tmp_path: Path) -> None:
+    """全开关叠加: 输出顺序固定为 站点 → 番号前缀 → 演员 → 分辨率 → 马赛克 → 中字 → 系列 → 片商 → 发行 → 字面."""
+    nfo_path = tmp_path / "all.nfo"
+    options = NfoOptions.model_validate(
+        {
+            "additional_tags": {
+                "serial_name": True,
+                "actors": True,
+                "resolution": True,
+                "mosaic": True,
+                "has_subtitle": True,
+                "series": True,
+                "studio": True,
+                "publisher": True,
+                "literal": ["字面"],
+            }
+        }
+    )
+    file_info = _file_info(definition="1080p", mosaic="cracked", has_subtitle_in_name=True)
+
+    assert await write_nfo(full_metadata(), nfo_path, options, file_info=file_info) is True
+
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert [element.text for element in root.findall("tag")] == [
+        *_SITE_TAGS,
+        "MIDV",
+        "Actor A",
+        "Actor B",
+        "1080p",
+        "破解",
+        "中文字幕",
+        "系列: Series Y",
+        "片商: Studio X",
+        "发行: Publisher P",
+        "字面",
+    ]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_additional_tags_skip_when_source_empty(tmp_path: Path) -> None:
+    """标量来源为空的条目: 开关打开也不写该 tag (系列缺失)."""
+    nfo_path = tmp_path / "empty.nfo"
+    metadata = full_metadata()
+    metadata.series = None
+
+    options = NfoOptions.model_validate({"additional_tags": {"series": True}})
+    assert await write_nfo(metadata, nfo_path, options) is True
+
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert [element.text for element in root.findall("tag")] == _SITE_TAGS
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_serial_name_skips_prefixless_number(tmp_path: Path) -> None:
+    """番号拆不出前缀 (纯数字等特殊形态) 时番号前缀 tag 不写."""
+    nfo_path = tmp_path / "prefixless.nfo"
+    metadata = full_metadata()
+    metadata.number = "123456"
+
+    options = NfoOptions.model_validate({"additional_tags": {"serial_name": True}})
+    assert await write_nfo(metadata, nfo_path, options) is True
+
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert [element.text for element in root.findall("tag")] == _SITE_TAGS
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_tag_switch_off_hides_all_tags(tmp_path: Path) -> None:
+    """关 tag 开关时元数据标签与附加标签都不出现 (tag=False 是顶层元素开关)."""
+    nfo_path = tmp_path / "switch-off.nfo"
+
+    options = NfoOptions.model_validate({"tag": False, "additional_tags": {"literal": ["中文字幕"]}})
+    assert await write_nfo(full_metadata(), nfo_path, options) is True
+
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert [element.text for element in root.findall("tag")] == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_additional_tags_do_not_extend_genre(tmp_path: Path) -> None:
     nfo_path = tmp_path / "genre.nfo"
 
-    assert await write_nfo(full_metadata(), nfo_path, NfoOptions(additional_tags=["中文字幕"])) is True
+    options = NfoOptions.model_validate({"additional_tags": {"literal": ["中文字幕"]}})
+    assert await write_nfo(full_metadata(), nfo_path, options) is True
 
     root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
     assert [element.text for element in root.findall("genre")] == ["Drama", "Romance"]
