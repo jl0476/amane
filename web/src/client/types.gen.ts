@@ -2679,6 +2679,22 @@ export type LibraryUpdateRequest = {
 };
 
 /**
+ * LibraryVerifyResponse
+ *
+ * GET /api/libraries/{id}/verify: 库级产物巡检的只读报告 (问题封顶 VERIFY_ISSUE_LIMIT 条).
+ */
+export type LibraryVerifyResponse = {
+    /**
+     * Issues
+     */
+    issues: Array<VerifyIssue>;
+    /**
+     * Scanned Dirs
+     */
+    scanned_dirs: number;
+};
+
+/**
  * LinkMode
  *
  * 整理后在 link_template 位置如何指向真实视频.
@@ -4039,6 +4055,10 @@ export type OrganizeResult = {
      * Overwritten
      */
     overwritten?: number;
+    /**
+     * Verify Issues
+     */
+    verify_issues?: Array<VerifyIssue>;
 };
 
 /**
@@ -6814,6 +6834,26 @@ export type ValidationError = {
         [key: string]: unknown;
     };
 };
+
+/**
+ * VerifyIssue
+ */
+export type VerifyIssue = {
+    kind: VerifyIssueKind;
+    /**
+     * Path
+     */
+    path: string;
+    /**
+     * Detail
+     */
+    detail?: string;
+};
+
+/**
+ * VerifyIssueKind
+ */
+export type VerifyIssueKind = 'missing' | 'empty' | 'not_image' | 'nfo_unparseable' | 'nfo_ref_missing' | 'orphan_dir' | 'db_path_missing';
 
 /**
  * WatcherConfig
@@ -10932,6 +10972,36 @@ export type PutLibraryOverrideResponses = {
 };
 
 export type PutLibraryOverrideResponse = PutLibraryOverrideResponses[keyof PutLibraryOverrideResponses];
+
+export type VerifyLibraryData = {
+    body?: never;
+    path: {
+        /**
+         * Library Id
+         */
+        library_id: number;
+    };
+    query?: never;
+    url: '/api/libraries/{library_id}/verify';
+};
+
+export type VerifyLibraryErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type VerifyLibraryError = VerifyLibraryErrors[keyof VerifyLibraryErrors];
+
+export type VerifyLibraryResponses = {
+    /**
+     * Successful Response
+     */
+    200: LibraryVerifyResponse;
+};
+
+export type VerifyLibraryResponse = VerifyLibraryResponses[keyof VerifyLibraryResponses];
 
 export type GetEffectiveConfigData = {
     body?: never;

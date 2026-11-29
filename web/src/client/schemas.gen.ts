@@ -5417,6 +5417,29 @@ export const LibraryUpdateRequestSchema = {
     title: 'LibraryUpdateRequest'
 } as const;
 
+export const LibraryVerifyResponseSchema = {
+    properties: {
+        issues: {
+            items: {
+                $ref: '#/components/schemas/VerifyIssue'
+            },
+            type: 'array',
+            title: 'Issues'
+        },
+        scanned_dirs: {
+            type: 'integer',
+            title: 'Scanned Dirs'
+        }
+    },
+    type: 'object',
+    required: [
+        'issues',
+        'scanned_dirs'
+    ],
+    title: 'LibraryVerifyResponse',
+    description: 'GET /api/libraries/{id}/verify: 库级产物巡检的只读报告 (问题封顶 VERIFY_ISSUE_LIMIT 条).'
+} as const;
+
 export const LinkModeSchema = {
     type: 'string',
     enum: [
@@ -7812,6 +7835,14 @@ export const OrganizeResultSchema = {
             type: 'integer',
             title: 'Overwritten',
             default: 0
+        },
+        verify_issues: {
+            items: {
+                $ref: '#/components/schemas/VerifyIssue'
+            },
+            type: 'array',
+            title: 'Verify Issues',
+            default: []
         }
     },
     type: 'object',
@@ -12643,6 +12674,43 @@ export const ValidationErrorSchema = {
         'type'
     ],
     title: 'ValidationError'
+} as const;
+
+export const VerifyIssueSchema = {
+    properties: {
+        kind: {
+            $ref: '#/components/schemas/VerifyIssueKind'
+        },
+        path: {
+            type: 'string',
+            title: 'Path'
+        },
+        detail: {
+            type: 'string',
+            title: 'Detail',
+            default: ''
+        }
+    },
+    type: 'object',
+    required: [
+        'kind',
+        'path'
+    ],
+    title: 'VerifyIssue'
+} as const;
+
+export const VerifyIssueKindSchema = {
+    type: 'string',
+    enum: [
+        'missing',
+        'empty',
+        'not_image',
+        'nfo_unparseable',
+        'nfo_ref_missing',
+        'orphan_dir',
+        'db_path_missing'
+    ],
+    title: 'VerifyIssueKind'
 } as const;
 
 export const WatcherConfigSchema = {

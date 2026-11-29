@@ -6754,6 +6754,49 @@
         }
       }
     },
+    "/api/libraries/{library_id}/verify": {
+      "get": {
+        "tags": [
+          "libraries"
+        ],
+        "summary": "Verify Library",
+        "description": "库级产物巡检 (只读): 四件套 / NFO 引用 / 孤儿目录 / 登记路径在盘, 逐目录核对.\n\n网盘挂载上这是重操作 (逐目录读文件头), 按需调用; 问题封顶 VERIFY_ISSUE_LIMIT 条.",
+        "operationId": "verify_library",
+        "parameters": [
+          {
+            "name": "library_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Library Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryVerifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/libraries/{library_id}/effective-config": {
       "get": {
         "tags": [
@@ -12883,6 +12926,28 @@
         "type": "object",
         "title": "LibraryUpdateRequest"
       },
+      "LibraryVerifyResponse": {
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "scanned_dirs": {
+            "type": "integer",
+            "title": "Scanned Dirs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "issues",
+          "scanned_dirs"
+        ],
+        "title": "LibraryVerifyResponse",
+        "description": "GET /api/libraries/{id}/verify: 库级产物巡检的只读报告 (问题封顶 VERIFY_ISSUE_LIMIT 条)."
+      },
       "LinkMode": {
         "type": "string",
         "enum": [
@@ -15237,6 +15302,14 @@
             "type": "integer",
             "title": "Overwritten",
             "default": 0
+          },
+          "verify_issues": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyIssue"
+            },
+            "type": "array",
+            "title": "Verify Issues",
+            "default": []
           }
         },
         "type": "object",
@@ -19953,6 +20026,41 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VerifyIssue": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/VerifyIssueKind"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "path"
+        ],
+        "title": "VerifyIssue"
+      },
+      "VerifyIssueKind": {
+        "type": "string",
+        "enum": [
+          "missing",
+          "empty",
+          "not_image",
+          "nfo_unparseable",
+          "nfo_ref_missing",
+          "orphan_dir",
+          "db_path_missing"
+        ],
+        "title": "VerifyIssueKind"
       },
       "WatcherConfig": {
         "properties": {

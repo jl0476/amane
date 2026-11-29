@@ -16,6 +16,7 @@ from ...library import (
     resolve_ingest_cloud_path,
 )
 from ...organize.backend import SYNTAXES, template_backend
+from ...organize.verify import VerifyIssue
 from ...organize.path_templates import (
     EXTRAFANART_NAME_TEMPLATE_DEFAULT,
     EXTRAFANART_TEMPLATE_DEFAULT,
@@ -137,6 +138,14 @@ class LibraryOverridesResponse(BaseModel):
     """该库的全部覆盖, 按 section 分组; 未写覆盖的 section 不出现."""
 
     overrides: dict[str, dict[str, Any]] = {}
+
+
+class LibraryVerifyResponse(BaseModel):
+    """GET /api/libraries/{id}/verify: 库级产物巡检的只读报告 (问题封顶 VERIFY_ISSUE_LIMIT 条)."""
+
+    issues: list[VerifyIssue]
+    scanned_dirs: int
+    """巡检扫过的产物目录数 (含图片或视频的目录)."""
 
 
 class EffectiveConfigResponse(BaseModel):

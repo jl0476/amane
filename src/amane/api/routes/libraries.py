@@ -17,11 +17,13 @@ from ...organize.path_templates import (
     validate_naming_templates,
 )
 from ...organize.template import PluginPlaceholder
+from ...organize.verify import scan_library_dirs
 from ...parsing import parse_file_info
 from ...parsing.file_info import mosaic_nature
 from ...utils.model import to_resp
 from ..deps import ConfigDep, RepoDep, RuntimeDep
 from ..models import (
+    LibraryVerifyResponse,
     EffectiveConfigResponse,
     LibraryCreateRequest,
     LibraryListResponse,
@@ -397,6 +399,24 @@ async def delete_library_override(library_id: int, section: str, repo: RepoDep) 
     await repo.delete_config_override(library_id, section)
     logger.info("library override deleted", library_id=library_id, section=section)
     return Response(status_code=204)
+
+
+@router.get("/{library_id}/verify")
+async def verify_library(library_id: int, repo: RepoDep) -> LibraryVerifyResponse:
+    """库级产物巡检 (只读): 四件套 / NFO 引用 / 孤儿目录 / 登记路径在盘, 逐目录核对.
+
+    网盘挂载上这是重操作 (逐目录读文件头), 按需调用; 问题封顶 VERIFY_ISSUE_LIMIT 条.
+    """
+    library = await _require_library(library_id, repo)
+    media_files = await repo.list_media_files(library_id=library_id, limit=None)
+    registered: set[str] = set()
+    placed_dirs: set[str] = set()
+    for mf in media_files:
+        if mf.path:
+            registered.add(mf.path)
+            placed_dirs.add(str(Path(mf.path).parent))
+    issues, scanned = scan_library_dirs(Path(library.path), placed_dirs=placed_dirs, registered_paths=registered)
+    return LibraryVerifyResponse(issues=issues, scanned_dirs=scanned)
 
 
 @router.get("/{library_id}/effective-config")

@@ -41,6 +41,7 @@ from .feeds import (
 from .health import HealthResponse
 from .libraries import (
     EffectiveConfigResponse,
+    LibraryVerifyResponse,
     LibraryCreateRequest,
     LibraryListResponse,
     LibraryOverrideResponse,
@@ -171,6 +172,7 @@ __all__ = [
     "DeleteSubmission",
     "DesktopResponse",
     "EffectiveConfigResponse",
+    "LibraryVerifyResponse",
     "FacetBatchAction",
     "FacetBatchRequest",
     "FacetBatchResponse",
