@@ -21,6 +21,7 @@
 | **Manage** | `/libraries/$libraryId` | `routes/libraries.$libraryId.tsx` | `components/library/` (文件表与扫描 / 整理入口) |
 | **Manage** | `/plugins` | `routes/plugins.tsx` | `components/plugins/`, `components/path-picker/` |
 | **Manage** | `/watermark` | `routes/watermark.tsx` | `hooks/use-config.ts` (预览连 `/libraries/{id}/preview/watermark`) |
+| **Manage** | `/libraries/$libraryId` | `routes/libraries.$libraryId.tsx` | `components/library/library-verify-button.tsx` (连 `GET /libraries/{id}/verify`) |
 | **Manage** | `/feeds/sources` | `routes/feeds.sources.tsx` | `components/feeds/feed-sources-table.tsx`, `lib/feeds/opml.ts` |
 | **Ops** | `/tasks` | `routes/tasks.tsx` + `tasks.index.tsx` | `components/task/task-table.tsx`, `lib/task/` |
 | **Ops** | `/tasks/$taskId` | `routes/tasks.$taskId.tsx` | `components/task/task-result-panel.tsx`, `components/log/task-log-view.tsx` |

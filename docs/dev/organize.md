@@ -23,6 +23,12 @@ NFO 的图片元素写**库内实际文件** (相对 NFO, `media/nfo.py::NfoImag
 `<tag>` 的动态附加标签 (`media/nfo.py::_additional_tags`) 与图片元素同一调用点契约: 条目级来源取
 metadata, 文件级 (分辨率 / 马赛克 / 中字) 取调用方传入的 `FileInfo`, 整理与 NFO 重写各传自己解析
 的那份, 缺省时文件级三类不写; 开关全关是默认 (输出与旧版逐字节一致), 旧 list 形状由配置层迁入 literal 档.
+整理落盘后**逐条自检** (`organize/verify.py::verify_artifacts`): 只核对流程确实写过的产物 (视频 / NFO /
+本轮复制的图片, 集合来自 `PlacedImages.written`), 判定存在 / 非 0 字节 / 图片文件头可识别 / NFO 图片引用
+在盘; 问题汇入 `OrganizeResult.verify_issues` (封顶同 conflicts). 刮削侧本来就没图不算整理缺陷, 不入清单.
+落盘**之后**才发生的丢失 (云盘同步滞后等) 由库级巡检抓: `GET /libraries/{id}/verify` 只读遍历库根,
+逐目录核对四件套 / NFO 引用 / 孤儿目录 / 登记路径在盘, 问题封顶 `VERIFY_ISSUE_LIMIT`; 网盘挂载上
+是重操作, 按需调用.
 
 ## 模板引擎 {#template-engines}
 
