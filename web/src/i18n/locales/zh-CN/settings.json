@@ -1189,6 +1189,10 @@
       "tagline_format": {
         "label": "标语格式"
       },
+      "title_format": {
+        "label": "标题模板",
+        "description": "占位符 {actor} {number} {title}; 留空保持「番号 标题」"
+      },
       "set_by_actress": {
         "label": "合集按演员"
       },

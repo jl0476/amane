@@ -82,7 +82,7 @@ NFO 为 Kodi 格式, 根元素为 `<movie>`. 写出哪些元素由 NFO 字段开
 
 | 元素 | 内容 |
 |------|------|
-| `<title>` `<sorttitle>` | 番号 + 空格 + 标题; 标题已以番号开头时不再重复, 如 `MIDV-123 Title Here` |
+| `<title>` `<sorttitle>` | 默认 = 番号 + 空格 + 标题, 标题已以番号开头时不再重复; 配置 `标题模板` 后按模板组合 (占位符 `{actor}` / `{number}` / `{title}`, `{actor}` 取首位演员, 来源缺失的段留空并折叠空格), 如 `{actor} {number} {title}` → `Actor A MIDV-123 Title Here` |
 | `<originaltitle>` | 默认与 `<title>` 同值, 也可改为源站原文标题 (不拼番号) |
 | `<num>` | 番号 |
 | `<plot>` | 剧情, 纯文本, 可多行 |

@@ -7511,6 +7511,17 @@ export const NfoConfigSchema = {
             ],
             title: 'Tagline Format'
         },
+        title_format: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Title Format'
+        },
         set_by_actress: {
             type: 'boolean',
             title: 'Set By Actress',

@@ -3825,6 +3825,10 @@ export type NfoConfig = {
      */
     tagline_format?: string | null;
     /**
+     * Title Format
+     */
+    title_format?: string | null;
+    /**
      * Set By Actress
      */
     set_by_actress?: boolean;
