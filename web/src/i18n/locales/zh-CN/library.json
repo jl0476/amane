@@ -335,6 +335,8 @@
       "nfoRefMissing": "NFO 引用缺失",
       "orphanDir": "孤儿目录",
       "dbPathMissing": "登记路径不在盘"
-    }
+    },
+    "taskButton": "检查本次产物",
+    "running": "检查中…"
   }
 }

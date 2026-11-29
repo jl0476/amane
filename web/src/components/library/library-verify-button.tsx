@@ -1,31 +1,11 @@
-import { Badge, Button, Group, Loader, Modal, Stack, Text, Tooltip } from "@mantine/core";
+import { Button, Loader, Tooltip } from "@mantine/core";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LibraryResponse } from "@/client/types.gen";
 import { verifyLibrary } from "@/client/sdk.gen";
+import { VerifyReportModal, type VerifyReport } from "@/components/common/verify-report-modal";
 import { extractErrorMessage } from "@/lib/api-error";
-
-interface VerifyIssue {
-  kind: string;
-  path: string;
-  detail: string;
-}
-
-interface VerifyReport {
-  issues: VerifyIssue[];
-  scanned_dirs: number;
-}
-
-const KIND_LABEL_KEYS = {
-  missing: "verify.issues.missing",
-  empty: "verify.issues.empty",
-  not_image: "verify.issues.notImage",
-  nfo_unparseable: "verify.issues.nfoUnparseable",
-  nfo_ref_missing: "verify.issues.nfoRefMissing",
-  orphan_dir: "verify.issues.orphanDir",
-  db_path_missing: "verify.issues.dbPathMissing",
-} as const;
 
 /**
  * 完整性检查: 对库产物做一次只读巡检 (四件套 / NFO 引用 / 孤儿目录 / 登记路径在盘),
@@ -69,56 +49,13 @@ export function LibraryVerifyButton({ library }: { library: LibraryResponse }) {
           {t("verify.button")}
         </Button>
       </Tooltip>
-      <Modal opened={opened} onClose={() => setOpened(false)} title={t("verify.title")} size="lg">
-        <Stack gap="sm">
-          {error != null && (
-            <Text c="red" size="sm">
-              {error}
-            </Text>
-          )}
-          {report != null && (
-            <>
-              <Group justify="space-between">
-                <Text size="sm" c="dimmed">
-                  {t("verify.scannedDirs", { count: report.scanned_dirs })}
-                </Text>
-                {report.issues.length === 0 ? (
-                  <Badge color="green">{t("verify.healthy")}</Badge>
-                ) : (
-                  <Badge color="orange">
-                    {t("verify.issueCount", { count: report.issues.length })}
-                  </Badge>
-                )}
-              </Group>
-              {report.issues.map((issue, index) => (
-                <Stack
-                  key={`${issue.path}-${index}`}
-                  gap={0}
-                  bd="1px solid var(--mantine-color-default-border)"
-                  p="xs"
-                  style={{ borderRadius: 8 }}
-                >
-                  <Group gap="xs">
-                    <Badge size="sm" variant="light">
-                      {issue.kind in KIND_LABEL_KEYS
-                        ? t(KIND_LABEL_KEYS[issue.kind as keyof typeof KIND_LABEL_KEYS])
-                        : issue.kind}
-                    </Badge>
-                    {issue.detail != "" && (
-                      <Text size="xs" c="dimmed">
-                        {issue.detail}
-                      </Text>
-                    )}
-                  </Group>
-                  <Text size="xs" ff="monospace" truncate="end" title={issue.path}>
-                    {issue.path}
-                  </Text>
-                </Stack>
-              ))}
-            </>
-          )}
-        </Stack>
-      </Modal>
+      <VerifyReportModal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        report={report}
+        error={error}
+        loading={loading}
+      />
     </>
   );
 }

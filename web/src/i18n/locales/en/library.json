@@ -351,6 +351,8 @@
       "nfoRefMissing": "NFO ref missing",
       "orphanDir": "Orphan dir",
       "dbPathMissing": "Registered path absent"
-    }
+    },
+    "taskButton": "Verify this task's output",
+    "running": "Checking…"
   }
 }

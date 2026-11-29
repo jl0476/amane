@@ -26,6 +26,7 @@ import type { TaskChildItem } from "@/client/types.gen";
 import { InfiniteScrollSentinel } from "@/components/common/infinite-scroll-sentinel";
 import { TaskLogView } from "@/components/log/task-log-view";
 import { TaskResultPanel } from "@/components/task/task-result-panel";
+import { TaskVerifyButton } from "@/components/task/task-verify-button";
 import { formatDuration } from "@/lib/format-duration";
 import { nextOffsetPageParam } from "@/lib/infinite-list";
 import { statusColor } from "@/lib/task/display";
@@ -270,6 +271,11 @@ function TaskDetailPage() {
               <Text size="sm" fw={600} mb={4}>
                 {t("detailPage.scrapeDetail")}
               </Text>
+              {result != null && "organized_dirs" in result && (
+                <Group gap="xs" mb="sm">
+                  <TaskVerifyButton taskId={id} />
+                </Group>
+              )}
               <TaskResultPanel
                 result={result}
                 headline={detail?.error}
