@@ -330,5 +330,27 @@
     "noRuns": "No runs yet",
     "delete": "Delete",
     "error": "Failed to save scan job"
+  },
+  "verify": {
+    "button": "Verify",
+    "tooltip": "Check library artifacts are complete (read-only)",
+    "title": "Integrity check",
+    "scannedDirs": "Scanned {{count}} dirs",
+    "scannedDirs_one": "Scanned {{count}} dir",
+    "scannedDirs_other": "Scanned {{count}} dirs",
+    "healthy": "All complete",
+    "issueCount": "{{count}} issues",
+    "issueCount_one": "{{count}} issue",
+    "issueCount_other": "{{count}} issues",
+    "failed": "Verification failed",
+    "issues": {
+      "missing": "Missing",
+      "empty": "Empty file",
+      "notImage": "Bad image",
+      "nfoUnparseable": "NFO unparseable",
+      "nfoRefMissing": "NFO ref missing",
+      "orphanDir": "Orphan dir",
+      "dbPathMissing": "Registered path absent"
+    }
   }
 }

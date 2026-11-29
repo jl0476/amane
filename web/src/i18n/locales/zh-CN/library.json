@@ -318,5 +318,23 @@
     "noRuns": "还没有复跑记录",
     "delete": "删除",
     "error": "扫描作业保存失败"
+  },
+  "verify": {
+    "button": "完整性检查",
+    "tooltip": "检查库内产物是否齐全 (只读)",
+    "title": "完整性检查",
+    "scannedDirs": "扫过 {{count}} 个目录",
+    "healthy": "全部齐全",
+    "issueCount": "{{count}} 个问题",
+    "failed": "检查失败",
+    "issues": {
+      "missing": "缺失",
+      "empty": "空文件",
+      "notImage": "坏图",
+      "nfoUnparseable": "NFO 不可解析",
+      "nfoRefMissing": "NFO 引用缺失",
+      "orphanDir": "孤儿目录",
+      "dbPathMissing": "登记路径不在盘"
+    }
   }
 }

@@ -19,6 +19,7 @@ import type { LibraryResponse } from "@/client/types.gen";
 import { BroomIcon } from "@/components/common/broom-icon";
 import { HintedActionIcon } from "@/components/common/hinted-action-icon";
 import { CleanupPanel } from "@/components/library/cleanup-panel";
+import { LibraryVerifyButton } from "@/components/library/library-verify-button";
 import { extractErrorMessage } from "@/lib/api-error";
 import { confirm } from "@/lib/confirm";
 
@@ -149,6 +150,7 @@ export function LibraryActionButtons({
       >
         <BroomIcon size={16} />
       </HintedActionIcon>
+      <LibraryVerifyButton library={library} />
       <HintedActionIcon variant="light" onClick={onConfigure} label={t("configureLibrary")}>
         <IconAdjustmentsHorizontal size={16} />
       </HintedActionIcon>
