@@ -258,6 +258,7 @@ NFO_DEFAULTS: list[tuple[str, object]] = [
     ("add_part_to_title", False),
     ("add_translated_by", False),
     ("tagline_format", None),
+    ("title_format", None),
     ("set_by_actress", False),
     ("set_by_serial_name", False),
     ("set_by_series", False),

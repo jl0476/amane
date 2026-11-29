@@ -838,3 +838,80 @@ async def test_trailer_external_url_written(tmp_path: Path, metadata: Metadata) 
     assert ok is True
 
     assert "<trailer>https://s/t.mp4</trailer>" in nfo_path.read_text(encoding="utf-8")
+
+
+# (title_format, 预期 <title> 文本; metadata 为 full_metadata(): number=MIDV-123, actors=[Actor A, Actor B], title=Test Title)
+TITLE_FORMAT_CASES: list[tuple[str, str]] = [
+    pytest.param("{actor} {number} {title}", "Actor A MIDV-123 Test Title", id="mdc-style"),
+    pytest.param("{number} {title}", "MIDV-123 Test Title", id="number-first"),
+    pytest.param("{title}", "Test Title", id="title-only"),
+    # 多演员取首位
+    pytest.param("[{actor}] {title}", "[Actor A] Test Title", id="first-actor"),
+    # 来源缺失按空串代入, 多余空格折叠
+    pytest.param("{actor} / {number}", "Actor A / MIDV-123", id="no-title"),
+]
+"""title_format 各占位符与来源缺失边界."""
+
+
+@pytest.mark.parametrize(("title_format", "expected_title"), TITLE_FORMAT_CASES)
+@pytest.mark.asyncio(loop_scope="function")
+async def test_title_format_template(tmp_path: Path, title_format: str, expected_title: str) -> None:
+    """模板占位符逐个代入; 缺来源的段以空串代入并折叠空格."""
+    nfo_path = tmp_path / "t.nfo"
+    options = NfoOptions.model_validate({"title_format": title_format})
+
+    assert await write_nfo(full_metadata(), nfo_path, options) is True
+
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert root.findtext("title") == expected_title
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_title_format_none_keeps_legacy_rule(tmp_path: Path) -> None:
+    """title_format 缺省 (None) 走「番号 空格 标题」现行规则, 且标题以番号开头时不再重复."""
+    nfo_path = tmp_path / "legacy.nfo"
+    metadata = full_metadata()
+    metadata.title = "MIDV-123 Test Title"
+
+    assert await write_nfo(metadata, nfo_path) is True
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert root.findtext("title") == "MIDV-123 Test Title"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_title_format_escapes_xml(tmp_path: Path) -> None:
+    """代入的演员名含 XML 特殊字符时照常转义."""
+    nfo_path = tmp_path / "esc.nfo"
+    metadata = full_metadata()
+    metadata.actors = ["A&B <C>"]
+
+    options = NfoOptions.model_validate({"title_format": "{actor} {title}"})
+    assert await write_nfo(metadata, nfo_path, options) is True
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert root.findtext("title") == "A&B <C> Test Title"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_title_format_all_empty_skips_element(tmp_path: Path) -> None:
+    """组合结果全空 (模板只有缺失来源的段) → 标题元素不写."""
+    nfo_path = tmp_path / "empty.nfo"
+    metadata = full_metadata()
+    metadata.actors = []
+
+    options = NfoOptions.model_validate({"title_format": "{actor}"})
+    assert await write_nfo(metadata, nfo_path, options) is True
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    assert root.findtext("title") is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_title_format_flows_into_sorttitle(tmp_path: Path) -> None:
+    """sorttitle / originaltitle 与 title 同轨: 用组合后的同一文本."""
+    nfo_path = tmp_path / "sort.nfo"
+
+    options = NfoOptions.model_validate({"title_format": "{actor} {number} {title}"})
+    assert await write_nfo(full_metadata(), nfo_path, options) is True
+    root = ET.fromstring(nfo_path.read_text(encoding="utf-8"))
+    expected = "Actor A MIDV-123 Test Title"
+    assert root.findtext("sorttitle") == expected
+    assert root.findtext("originaltitle") == expected

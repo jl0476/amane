@@ -1276,6 +1276,12 @@ class NfoConfig(BaseModel):
     add_part_to_title: bool = False
     add_translated_by: bool = False
     tagline_format: str | None = None
+    title_format: str | None = None
+    """标题模板 (占位符 {actor} / {number} / {title}); None = 现行为「番号 空格 标题」.
+
+    对齐 MDC 的 naming.title ("{actor} {number} {title}", 演员在前). 来源缺失的段以空串代入,
+    多余空格折叠; 空结果不写标题元素. {actor} 取首位演员.
+    """
     set_by_actress: bool = False
     set_by_serial_name: bool = False
     set_by_series: bool = False

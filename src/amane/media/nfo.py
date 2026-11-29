@@ -115,6 +115,25 @@ def _site_id_element(site: str) -> str:
     return f"{sanitized}_id"
 
 
+def _compose_title(
+    template: str | None,
+    metadata: Metadata,
+    *,
+    title: str,
+) -> str | None:
+    """按模板组合标题; 模板为 None 返回 None (调用方回退「番号 空格 标题」).
+
+    占位符 {actor} / {number} / {title} 以字段值代入, 来源缺失按空串; 多余空格折叠.
+    {actor} 取首位演员. 组合结果全空时返回空串 (调用方按标题缺失处理, 元素不写).
+    占位符以 str.replace 逐个代入, 不走 str.format —— 模板里的非法占位符是用户数据, 不是格式串.
+    """
+    if template is None:
+        return None
+    actor = metadata.actors[0] if metadata.actors else ""
+    composed = template.replace("{actor}", actor).replace("{number}", metadata.number).replace("{title}", title)
+    return " ".join(composed.split())
+
+
 # 马赛克标记的展示文案 (docs/dev/terms.md: 无码 / 破解 / 流出); 有码是条目类型, 不在此列.
 _MOSAIC_LABELS: dict[Mosaic, str] = {
     Mosaic.UNCENSORED: "无码",
@@ -209,6 +228,8 @@ class NfoOptions(BaseModel):
     add_part_to_title: bool = False
     add_translated_by: bool = False
     tagline_format: str | None = None
+    title_format: str | None = None
+    """标题模板 (占位符 {actor} / {number} / {title}); None = 「番号 空格 标题」. 详见 NfoConfig 同名字段."""
     set_by_actress: bool = False
     set_by_serial_name: bool = False
     set_by_series: bool = False
@@ -309,7 +330,11 @@ async def write_nfo(
 
         title_text: str | None = None
         if metadata.title:
-            title_text = _escape_xml(_title_with_number(metadata.number, metadata.title))
+            composed = _compose_title(options.title_format, metadata, title=metadata.title)
+            if composed is not None:
+                title_text = _escape_xml(composed)
+            else:
+                title_text = _escape_xml(_title_with_number(metadata.number, metadata.title))
         # originaltitle_source="original" 取原文标题轨 (原文不拼番号), 为空回退 <title> 的值.
         original_title_text: str | None = None
         if options.originaltitle:
