@@ -494,6 +494,69 @@ export type ActorUserTagsRequest = {
 };
 
 /**
+ * AdditionalTagsConfig
+ *
+ * NFO 的动态附加标签 (对齐 MDC 的 additional_tags): 每类一个开关, 打开时写 NFO 那一刻按来源现算.
+ *
+ * 值不是预存字符串: 番号前缀 / 演员 / 系列 / 片商 / 发行商取自条目, 分辨率 / 马赛克 / 中字
+ * 取自挂载文件 (由调用方把 ``FileInfo`` 传进 ``write_nfo``). 开关全关是默认 —— 存量输出不变.
+ */
+export type AdditionalTagsConfig = {
+    /**
+     * Serial Name
+     */
+    serial_name?: boolean;
+    /**
+     * Actors
+     */
+    actors?: boolean;
+    /**
+     * Resolution
+     */
+    resolution?: boolean;
+    /**
+     * Mosaic
+     */
+    mosaic?: boolean;
+    /**
+     * Has Subtitle
+     */
+    has_subtitle?: boolean;
+    /**
+     * Subtitle Format
+     */
+    subtitle_format?: string;
+    /**
+     * Series
+     */
+    series?: boolean;
+    /**
+     * Studio
+     */
+    studio?: boolean;
+    /**
+     * Publisher
+     */
+    publisher?: boolean;
+    /**
+     * Series Format
+     */
+    series_format?: string;
+    /**
+     * Studio Format
+     */
+    studio_format?: string;
+    /**
+     * Publisher Format
+     */
+    publisher_format?: string;
+    /**
+     * Literal
+     */
+    literal?: Array<string>;
+};
+
+/**
  * AgentCancelResponse
  */
 export type AgentCancelResponse = {
@@ -3757,10 +3820,7 @@ export type NfoConfig = {
      * Set By Series
      */
     set_by_series?: boolean;
-    /**
-     * Additional Tags
-     */
-    additional_tags?: Array<string>;
+    additional_tags?: AdditionalTagsConfig;
 };
 
 /**

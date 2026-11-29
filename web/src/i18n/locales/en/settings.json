@@ -1199,7 +1199,47 @@
         "label": "Set by Series"
       },
       "additional_tags": {
-        "label": "Additional Tags"
+        "label": "Dynamic extra tags",
+        "description": "Tags computed from the entry and its file at NFO write time; all switches off keeps existing output",
+        "serial_name": {
+          "label": "Number prefix"
+        },
+        "actors": {
+          "label": "Actors"
+        },
+        "resolution": {
+          "label": "Resolution"
+        },
+        "mosaic": {
+          "label": "Mosaic marker"
+        },
+        "has_subtitle": {
+          "label": "Subtitle"
+        },
+        "subtitle_format": {
+          "label": "Subtitle text"
+        },
+        "series": {
+          "label": "Series"
+        },
+        "series_format": {
+          "label": "Series template"
+        },
+        "studio": {
+          "label": "Studio"
+        },
+        "studio_format": {
+          "label": "Studio template"
+        },
+        "publisher": {
+          "label": "Publisher"
+        },
+        "publisher_format": {
+          "label": "Publisher template"
+        },
+        "literal": {
+          "label": "Literal tags"
+        }
       }
     },
     "metadata": {

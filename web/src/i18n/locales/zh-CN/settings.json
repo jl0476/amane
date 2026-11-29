@@ -1199,7 +1199,47 @@
         "label": "合集按系列"
       },
       "additional_tags": {
-        "label": "附加标签"
+        "label": "动态附加标签",
+        "description": "写 NFO 时按条目与文件现算的标签; 开关全关保持既有输出",
+        "serial_name": {
+          "label": "番号前缀"
+        },
+        "actors": {
+          "label": "演员"
+        },
+        "resolution": {
+          "label": "分辨率"
+        },
+        "mosaic": {
+          "label": "马赛克标记"
+        },
+        "has_subtitle": {
+          "label": "中字"
+        },
+        "subtitle_format": {
+          "label": "中字文案"
+        },
+        "series": {
+          "label": "系列"
+        },
+        "series_format": {
+          "label": "系列模板"
+        },
+        "studio": {
+          "label": "片商"
+        },
+        "studio_format": {
+          "label": "片商模板"
+        },
+        "publisher": {
+          "label": "发行商"
+        },
+        "publisher_format": {
+          "label": "发行商模板"
+        },
+        "literal": {
+          "label": "字面标签"
+        }
       }
     },
     "metadata": {

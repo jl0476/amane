@@ -836,6 +836,83 @@ export const ActorUserTagsRequestSchema = {
     title: 'ActorUserTagsRequest'
 } as const;
 
+export const AdditionalTagsConfigSchema = {
+    properties: {
+        serial_name: {
+            type: 'boolean',
+            title: 'Serial Name',
+            default: false
+        },
+        actors: {
+            type: 'boolean',
+            title: 'Actors',
+            default: false
+        },
+        resolution: {
+            type: 'boolean',
+            title: 'Resolution',
+            default: false
+        },
+        mosaic: {
+            type: 'boolean',
+            title: 'Mosaic',
+            default: false
+        },
+        has_subtitle: {
+            type: 'boolean',
+            title: 'Has Subtitle',
+            default: false
+        },
+        subtitle_format: {
+            type: 'string',
+            title: 'Subtitle Format',
+            default: '中文字幕'
+        },
+        series: {
+            type: 'boolean',
+            title: 'Series',
+            default: false
+        },
+        studio: {
+            type: 'boolean',
+            title: 'Studio',
+            default: false
+        },
+        publisher: {
+            type: 'boolean',
+            title: 'Publisher',
+            default: false
+        },
+        series_format: {
+            type: 'string',
+            title: 'Series Format',
+            default: '系列: {series}'
+        },
+        studio_format: {
+            type: 'string',
+            title: 'Studio Format',
+            default: '片商: {studio}'
+        },
+        publisher_format: {
+            type: 'string',
+            title: 'Publisher Format',
+            default: '发行: {publisher}'
+        },
+        literal: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Literal',
+            default: []
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    title: 'AdditionalTagsConfig',
+    description: 'NFO 的动态附加标签 (对齐 MDC 的 additional_tags): 每类一个开关, 打开时写 NFO 那一刻按来源现算.\n\n值不是预存字符串: 番号前缀 / 演员 / 系列 / 片商 / 发行商取自条目, 分辨率 / 马赛克 / 中字\n取自挂载文件 (由调用方把 ``FileInfo`` 传进 ``write_nfo``). 开关全关是默认 —— 存量输出不变.'
+} as const;
+
 export const AgentCancelResponseSchema = {
     properties: {
         cancelled: {
@@ -3819,7 +3896,21 @@ export const HotSettingsSchema = {
                 set_by_actress: false,
                 set_by_serial_name: false,
                 set_by_series: false,
-                additional_tags: []
+                additional_tags: {
+                    actors: false,
+                    has_subtitle: false,
+                    literal: [],
+                    mosaic: false,
+                    publisher: false,
+                    publisher_format: '发行: {publisher}',
+                    resolution: false,
+                    serial_name: false,
+                    series: false,
+                    series_format: '系列: {series}',
+                    studio: false,
+                    studio_format: '片商: {studio}',
+                    subtitle_format: '中文字幕'
+                }
             }
         },
         metadata: {
@@ -7413,12 +7504,7 @@ export const NfoConfigSchema = {
             default: false
         },
         additional_tags: {
-            items: {
-                type: 'string'
-            },
-            type: 'array',
-            title: 'Additional Tags',
-            default: []
+            $ref: '#/components/schemas/AdditionalTagsConfig'
         }
     },
     additionalProperties: false,
