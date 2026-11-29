@@ -18,6 +18,7 @@ HTTP 宿主与 DI 在 `app.py` / `deps.py` / `middleware.py` / `spa.py`; `routes
 | `libraries` | `/libraries` | 库 CRUD; 覆盖 CRUD 与生效配置; create 可携首刷; 路径模板 schema 与命名试算 |
 | `preview` | `/libraries/{library_id}/preview` | 水印预览试算 (只读, 不落库不写 Resource) |
 | `libraries` | `GET /libraries/{library_id}/verify` | 库级产物巡检 (只读, 逐目录核对, 封顶 500 条) |
+| `tasks` | `GET /tasks/{task_id}/verify` | 整理任务产物的定向巡检 (只扫该任务写出的目录) |
 | `webhooks` | `/webhooks` | CloudDrive 回调; 见 [watcher.md](watcher.md) |
 | `feeds` | `/feeds` | 源 CRUD + 立即拉取 + 条目历史检索 / 批量操作 / 重刮削; 见 [feeds.md](feeds.md) |
 | `media` | `/media` | MediaFile + 记录批量删除 |

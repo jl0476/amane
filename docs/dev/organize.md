@@ -28,7 +28,8 @@ metadata, 文件级 (分辨率 / 马赛克 / 中字) 取调用方传入的 `File
 在盘; 问题汇入 `OrganizeResult.verify_issues` (封顶同 conflicts). 刮削侧本来就没图不算整理缺陷, 不入清单.
 落盘**之后**才发生的丢失 (云盘同步滞后等) 由库级巡检抓: `GET /libraries/{id}/verify` 只读遍历库根,
 逐目录核对四件套 / NFO 引用 / 孤儿目录 / 登记路径在盘, 问题封顶 `VERIFY_ISSUE_LIMIT`; 网盘挂载上
-是重操作, 按需调用.
+是重操作, 按需调用. 任务域定向巡检 `GET /tasks/{id}/verify` 只扫该任务
+`OrganizeResult.organized_dirs` 记录的目录 (秒级), 非整理任务或旧结果无该字段时 422.
 
 ## 模板引擎 {#template-engines}
 
