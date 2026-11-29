@@ -144,5 +144,43 @@ def scan_library_dirs(
     return issues, scanned
 
 
+def verify_task_dirs(
+    dirs: list[str],
+    registered_paths: set[str],
+) -> tuple[list[VerifyIssue], int]:
+    """按整理任务动过的目录做定向巡检: 四件套 / NFO 引用 / 登记路径在盘.
+
+    目录集合来自任务结果的 ``organized_dirs``, 都是已登记条目的落盘目录,
+    因此没有孤儿判定; ``registered_paths`` 取这些目录下的登记路径,
+    缺失同样报 ``db_path_missing``. 返回 (问题清单, 扫过的目录数).
+    """
+    issues: list[VerifyIssue] = []
+    scanned = 0
+    for dir_str in dirs:
+        d = Path(dir_str)
+        if not d.is_dir():
+            issues.append(VerifyIssue(kind=VerifyIssueKind.ORPHAN_DIR, path=dir_str, detail="目录已不在盘"))
+            continue
+        scanned += 1
+        entries = list(d.iterdir())
+        videos = [e for e in entries if e.is_file() and e.suffix.lower() in _VIDEO_EXTS]
+        if not videos:
+            issues.append(VerifyIssue(kind=VerifyIssueKind.MISSING, path=dir_str, detail="视频"))
+        for image in entries:
+            if image.is_file() and image.suffix.lower() in _IMAGE_EXTS:
+                problem = _check_file(image)
+                if problem is not None:
+                    issues.append(VerifyIssue(kind=VerifyIssueKind(problem), path=str(image)))
+        nfo = next((e for e in entries if e.is_file() and e.suffix.lower() == ".nfo"), None)
+        if nfo is not None:
+            issues.extend(_check_nfo_refs(nfo))
+        for path in registered_paths:
+            if Path(path).parent == d and not Path(path).exists():
+                issues.append(VerifyIssue(kind=VerifyIssueKind.DB_PATH_MISSING, path=path))
+        if len(issues) >= VERIFY_ISSUE_LIMIT:
+            break
+    return issues, scanned
+
+
 _VIDEO_EXTS = frozenset({".mp4", ".mkv", ".avi", ".wmv", ".mov", ".ts", ".m2ts"})
 _IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp"})

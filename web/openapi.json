@@ -6060,6 +6060,49 @@
         }
       }
     },
+    "/api/tasks/{task_id}/verify": {
+      "get": {
+        "tags": [
+          "tasks"
+        ],
+        "summary": "Verify Task",
+        "description": "整理任务产物的定向巡检 (只读): 只扫该任务写出条目的目录, 秒级.\n\n只有 organize 任务的 result 里带 ``organized_dirs``; 其余类型或为空时 422.",
+        "operationId": "verify_task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskVerifyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tasks/{task_id}": {
       "get": {
         "tags": [
@@ -15310,6 +15353,14 @@
             "type": "array",
             "title": "Verify Issues",
             "default": []
+          },
+          "organized_dirs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Organized Dirs",
+            "default": []
           }
         },
         "type": "object",
@@ -19414,6 +19465,28 @@
           "actor_push"
         ],
         "title": "TaskType"
+      },
+      "TaskVerifyResponse": {
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/VerifyIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "scanned_dirs": {
+            "type": "integer",
+            "title": "Scanned Dirs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "issues",
+          "scanned_dirs"
+        ],
+        "title": "TaskVerifyResponse",
+        "description": "GET /api/tasks/{id}/verify: 整理任务产物的定向巡检报告 (只读)."
       },
       "TaskWorkerResponse": {
         "properties": {

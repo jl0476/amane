@@ -4059,6 +4059,10 @@ export type OrganizeResult = {
      * Verify Issues
      */
     verify_issues?: Array<VerifyIssue>;
+    /**
+     * Organized Dirs
+     */
+    organized_dirs?: Array<string>;
 };
 
 /**
@@ -6400,6 +6404,22 @@ export type TaskStatus = 'queued' | 'running' | 'done' | 'failed';
  * TaskType
  */
 export type TaskType = 'scrape' | 'organize' | 'refresh' | 'cleanup' | 'upscale' | 'r18_import' | 'actor_scrape' | 'rescrape' | 'scan_invalid' | 'delete' | 'semantic_index' | 'semantic_benchmark' | 'actor_push';
+
+/**
+ * TaskVerifyResponse
+ *
+ * GET /api/tasks/{id}/verify: 整理任务产物的定向巡检报告 (只读).
+ */
+export type TaskVerifyResponse = {
+    /**
+     * Issues
+     */
+    issues: Array<VerifyIssue>;
+    /**
+     * Scanned Dirs
+     */
+    scanned_dirs: number;
+};
 
 /**
  * TaskWorkerResponse
@@ -10499,6 +10519,36 @@ export type BatchSubmitTasksResponses = {
 };
 
 export type BatchSubmitTasksResponse = BatchSubmitTasksResponses[keyof BatchSubmitTasksResponses];
+
+export type VerifyTaskData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: number;
+    };
+    query?: never;
+    url: '/api/tasks/{task_id}/verify';
+};
+
+export type VerifyTaskErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type VerifyTaskError = VerifyTaskErrors[keyof VerifyTaskErrors];
+
+export type VerifyTaskResponses = {
+    /**
+     * Successful Response
+     */
+    200: TaskVerifyResponse;
+};
+
+export type VerifyTaskResponse = VerifyTaskResponses[keyof VerifyTaskResponses];
 
 export type GetTaskData = {
     body?: never;

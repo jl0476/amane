@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.helpers import finish_task
+
 if TYPE_CHECKING:
     from httpx2 import AsyncClient
 
@@ -98,3 +100,63 @@ async def test_verify_reports_missing_registered_path(
 async def test_verify_unknown_library_404(client: AsyncClient) -> None:
     resp = await client.get("libraries/4242/verify")
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_task_verify_scoped_to_organized_dirs(
+    client: AsyncClient, repo: Repository, safe_path: Path
+) -> None:
+    """任务域巡检: 只扫任务 result.organized_dirs 里的目录; 健康目录返回空问题."""
+    root = safe_path / "lib"
+    root.mkdir()
+    d = root / "JAV_output" / "mov"
+    d.mkdir(parents=True)
+    (d / "a.mp4").write_bytes(b"\x00\x00\x00\x18ftypisom")
+    (d / "a.nfo").write_text(_NFO, encoding="utf-8")
+    for suffix in ("-poster.jpg", "-thumb.jpg", "-fanart.jpg"):
+        (d / f"a{suffix}").write_bytes(_JPEG)
+    created = await client.post("libraries", json={"path": str(root), "scan": False})
+    lib_id = created.json()["id"]
+    await repo.create_media_file(library_id=lib_id, path=str(d / "a.mp4"))
+    submitted = await client.post(
+        "tasks", json={"type": "organize", "library_id": lib_id, "path": str(root)}
+    )
+    task_id = submitted.json()["id"]
+
+    result = {
+        "type": "organize",
+        "organized": 1,
+        "skipped": 0,
+        "conflicted": 0,
+        "failed": 0,
+        "pruned_dirs": 0,
+        "conflicts": [],
+        "overwritten": 0,
+        "verify_issues": [],
+        "organized_dirs": [str(d)],
+    }
+    await finish_task(repo, task_id, result)
+
+    resp = await client.get(f"tasks/{task_id}/verify")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["scanned_dirs"] == 1
+    assert body["issues"] == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_task_verify_rejects_non_organize(
+    client: AsyncClient, repo: Repository, safe_path: Path
+) -> None:
+    """非整理任务 (无 organized_dirs) → 422."""
+    root = safe_path / "lib2"
+    root.mkdir()
+    created = await client.post("libraries", json={"path": str(root), "scan": False})
+    lib_id = created.json()["id"]
+    submitted = await client.post(
+        "tasks", json={"type": "refresh", "library_id": lib_id, "path": str(root), "scan": ["add"]}
+    )
+    task_id = submitted.json()["id"]
+
+    resp = await client.get(f"tasks/{task_id}/verify")
+    assert resp.status_code == 422

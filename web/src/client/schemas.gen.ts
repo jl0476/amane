@@ -7843,6 +7843,14 @@ export const OrganizeResultSchema = {
             type: 'array',
             title: 'Verify Issues',
             default: []
+        },
+        organized_dirs: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Organized Dirs',
+            default: []
         }
     },
     type: 'object',
@@ -12043,6 +12051,29 @@ export const TaskTypeSchema = {
         'actor_push'
     ],
     title: 'TaskType'
+} as const;
+
+export const TaskVerifyResponseSchema = {
+    properties: {
+        issues: {
+            items: {
+                $ref: '#/components/schemas/VerifyIssue'
+            },
+            type: 'array',
+            title: 'Issues'
+        },
+        scanned_dirs: {
+            type: 'integer',
+            title: 'Scanned Dirs'
+        }
+    },
+    type: 'object',
+    required: [
+        'issues',
+        'scanned_dirs'
+    ],
+    title: 'TaskVerifyResponse',
+    description: 'GET /api/tasks/{id}/verify: 整理任务产物的定向巡检报告 (只读).'
 } as const;
 
 export const TaskWorkerResponseSchema = {

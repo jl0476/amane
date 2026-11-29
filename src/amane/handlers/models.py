@@ -221,6 +221,8 @@ class OrganizeResult(BaseModel):
     """经覆写协议落盘的条目数; 是 organized 的子集."""
     verify_issues: list[VerifyIssue] = []
     """落盘后自检发现的问题清单 (封顶 ORGANIZE_CONFLICT_LIMIT 条, 差额只留任务日志); 空表 = 全健康."""
+    organized_dirs: list[str] = []
+    """本轮写出条目的落盘目录去重清单 (封顶 ORGANIZE_CONFLICT_LIMIT 条); 任务域巡检的范围."""
 
 
 # --- SCAN INVALID ---

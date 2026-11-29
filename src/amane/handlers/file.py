@@ -1403,6 +1403,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
 
         organized = 0
         verify_issues: list[VerifyIssue] = []
+        organized_dirs: list[str] = []
         overwritten = 0
         conflicted = 0
         conflicts: list[OrganizeConflict] = []
@@ -1475,6 +1476,10 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                         if fop_result.overwritten:
                             overwritten += 1
                         skipped += fop_result.skipped_images
+                        if fop_result.dest is not None and len(organized_dirs) < ORGANIZE_CONFLICT_LIMIT:
+                            parent = str(fop_result.dest.parent)
+                            if parent not in organized_dirs:
+                                organized_dirs.append(parent)
                         # 自检问题进任务结果: 清单封顶与 conflicts 同纪律, 差额只留日志.
                         for issue in fop_result.verify_issues:
                             if len(verify_issues) < ORGANIZE_CONFLICT_LIMIT:
@@ -1541,6 +1546,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                 conflicts=conflicts,
                 overwritten=overwritten,
                 verify_issues=verify_issues,
+                organized_dirs=organized_dirs,
             ),
         )
 

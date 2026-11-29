@@ -14,6 +14,7 @@ from ...observability import TaskLogPage, build_record_zip, read_task_log
 from ...utils.model import to_resp
 from ..deps import ConfigDep, RepoDep, RuntimeDep
 from ..models import (
+    TaskVerifyResponse,
     ActorScrapeSubmission,
     ScrapeSubmission,
     TaskBatchSubmitRequest,
@@ -26,9 +27,12 @@ from ..models import (
     TaskResponse,
     TaskSubmission,
 )
+from ...handlers.models import OrganizeResult
+from ...organize.verify import verify_task_dirs
 from ..models.tasks import TaskBatchRequest, TaskBatchResponse, TaskWorkerResponse
 from ..support.task_batch import execute_task_batch
 from ..support.task_resolve import resolve_submission
+from pathlib import Path
 
 logger = structlog.get_logger()
 
@@ -329,6 +333,28 @@ async def batch_submit_tasks(
 
     logger.info("tasks batch submitted", submitted=len(task_ids), missing=missing, skipped=skipped)
     return TaskBatchSubmitResponse(submitted=len(task_ids), missing=missing, skipped=skipped, task_ids=task_ids)
+
+
+@router.get("/{task_id}/verify")
+async def verify_task(task_id: int, repo: RepoDep) -> TaskVerifyResponse:
+    """整理任务产物的定向巡检 (只读): 只扫该任务写出条目的目录, 秒级.
+
+    只有 organize 任务的 result 里带 ``organized_dirs``; 其余类型或为空时 422.
+    """
+    task = await repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    resp = (await _decorate_tasks(repo, [task], TaskResponse))[0]
+    result = resp.result
+    if not isinstance(result, OrganizeResult) or not result.organized_dirs:
+        raise HTTPException(status_code=422, detail="该任务没有可巡检的产物目录 (仅整理任务带 organized_dirs)")
+    payload = task.payload if isinstance(task.payload, dict) else {}
+    library_id = payload.get("library_id")
+    media_files = await repo.list_media_files(library_id=library_id, limit=None) if library_id else []
+    dirs = set(result.organized_dirs)
+    registered = {mf.path for mf in media_files if mf.path and Path(mf.path).parent.as_posix() in dirs}
+    issues, scanned = verify_task_dirs(result.organized_dirs, registered)
+    return TaskVerifyResponse(issues=issues, scanned_dirs=scanned)
 
 
 @router.get("/{task_id}")

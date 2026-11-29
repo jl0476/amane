@@ -35,6 +35,7 @@ from ...handlers import (
     UpscaleResult,
 )
 from ...parsing import ContentType, ParseRuleSet, infer_content_type, parse_file_info
+from ...organize.verify import VerifyIssue
 
 RulesFor = Callable[[int], Awaitable[ParseRuleSet]]
 """按库取识别词集的提供者 (``AppRuntime.parse_rules_for``); 任务请求解析注入用."""
@@ -338,3 +339,9 @@ class TaskBatchSubmitResponse(BaseModel):
     """与同请求内前面某条语义重复 (同番号同文件 / 同演员) 而丢弃的条数."""
     task_ids: list[int]
     """与请求同序, 已去掉被丢弃的条目."""
+
+class TaskVerifyResponse(BaseModel):
+    """GET /api/tasks/{id}/verify: 整理任务产物的定向巡检报告 (只读)."""
+
+    issues: list[VerifyIssue]
+    scanned_dirs: int
