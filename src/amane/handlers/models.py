@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from starlette.status import HTTP_403_FORBIDDEN
 
 from ..db import Library, MediaFileStatus, Repository
+from ..organize.verify import VerifyIssue
 from ..db.embeddings import EmbeddingKind
 from ..db.models import TaskType
 from ..enums import DownloadableResource
@@ -218,6 +219,8 @@ class OrganizeResult(BaseModel):
     """未处理的条目, 最多 ORGANIZE_CONFLICT_LIMIT 条; 恒为 conflicted 条目的前缀, 差额只留在任务日志里."""
     overwritten: int = 0
     """经覆写协议落盘的条目数; 是 organized 的子集."""
+    verify_issues: list[VerifyIssue] = []
+    """落盘后自检发现的问题清单 (封顶 ORGANIZE_CONFLICT_LIMIT 条, 差额只留任务日志); 空表 = 全健康."""
 
 
 # --- SCAN INVALID ---

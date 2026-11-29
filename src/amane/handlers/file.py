@@ -63,6 +63,7 @@ from ..organize import (
     OrganizeResult as PlacementResult,
 )
 from ..organize.link import create_video_link
+from ..organize.verify import VerifyIssue, verify_artifacts
 from ..parsing import ContentType, FileInfo, ParseRuleSet, parse_file_info
 from ..plugins.api import (
     OrganizeConfigSummary,
@@ -109,6 +110,8 @@ class FileOperationsResult:
     """PLACED 且经覆写协议落盘; 索引接管已在覆写协议内完成, 常规提交对该行是同值幂等重写."""
     skipped_images: int = 0
     """overwrite_image=False 时目标已有图片而跳过的张数."""
+    verify_issues: list[VerifyIssue] = field(default_factory=list)
+    """落盘后自检发现的问题 (产物缺失 / 0 字节 / 坏图 / NFO 引用断); 空表 = 全健康."""
     strategy_skipped: bool = False
     """整理策略返回 skip=True: 本条目不落盘不写索引, 任务计入口径为 skipped (设计 §4.6)."""
 
@@ -306,7 +309,8 @@ async def execute_file_operations(
             return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=overwrite_result.error)
 
     # 下载图片; 水印打在库路径副本上, 不能修改 Resource 原图.
-    skipped_images = 0
+    # 无下载上下文 (download_images=False 等) 时为空写集: 自检只核视频与 NFO.
+    placed_images = PlacedImages(skipped=0, written=())
     if web_client and download_images:
         logger.debug("downloading images via store", number=metadata.number)
         kinds = set(copy_resources) if copy_resources is not None else set(DownloadableResource)
@@ -322,7 +326,7 @@ async def execute_file_operations(
             kinds=kinds,
             detector_builder=detector_builder,
         )
-        skipped_images = await _download_images_via_store(
+        placed_images = await _download_images_via_store(
             metadata,
             resource_store,
             web_client,
@@ -435,12 +439,27 @@ async def execute_file_operations(
         logger.debug(
             "file operations done", number=metadata.number, dest=str(org_result.dest), mode=str(placement_mode)
         )
+        # 落盘后自检: 只核对本轮确实写过的产物 (视频 + NFO + 本轮复制的图片). 刮削侧
+        # 本来就没图不在此列 —— 那是刮削任务的失败清单该报的, 不是整理缺陷.
+        expected: list[tuple[str, Path]] = [("video", org_result.dest)]
+        if write_nfo:
+            expected.append(("nfo", paths.nfo))
+        expected.extend(("image", p) for p in placed_images.written)
+        verify_issues = verify_artifacts(expected)
+        if verify_issues:
+            logger.warning(
+                "organize verify issues",
+                number=metadata.number,
+                dest=str(org_result.dest),
+                issues=[f"{i.kind.value}:{i.path}" for i in verify_issues],
+            )
         return FileOperationsResult(
             outcome=PlaceOutcome.PLACED,
             dest=org_result.dest,
             subtitle_conflicts=subtitle_conflicts,
             overwritten=overwrite_result is not None,
-            skipped_images=skipped_images,
+            skipped_images=placed_images.skipped,
+            verify_issues=verify_issues,
         )
     logger.debug("file operations failed", number=metadata.number, error=org_result.error)
     return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=org_result.error)
@@ -794,6 +813,18 @@ def _copy_into_library(src: Path, dst: Path) -> None:
         logger.debug("copy metadata skipped", src=str(src), dst=str(dst), error=str(exc))
 
 
+@dataclass(frozen=True)
+class PlacedImages:
+    """_place_library_images 的落盘结果: 跳过张数与本轮写出的产物路径.
+
+    ``written`` 是「本轮确实写过」的产物 (含 thumb 一并复制的 fanart) —— 落盘后自检
+    (organize/verify.py::verify_artifacts) 只核对这一组: 刮削侧本来就没图不算整理缺陷.
+    """
+
+    skipped: int
+    written: tuple[Path, ...]
+
+
 @in_thread
 def _place_library_images(
     paths: ResolvedPaths,
@@ -812,8 +843,8 @@ def _place_library_images(
     overwrite_image: bool = True,
     detector_builder: DetectorBuilder | None = None,
     style_builder: StyleStampBuilder | None = None,
-) -> int:
-    """复制封面 / 海报 / 预告片 / extrafanart 到库路径, 返回因目标已有产物而跳过的张数.
+) -> PlacedImages:
+    """复制封面 / 海报 / 预告片 / extrafanart 到库路径, 返回跳过张数与本轮写出的产物路径.
 
     ``poster_local`` 由整理期重选 (_prepare_poster_product) 预先准备, 本函数不访问 Resource store;
     兜底裁剪策略取 ``metadata_cfg`` (整理链上游显式传递), None 时回全局 ``config.metadata``.
@@ -825,6 +856,7 @@ def _place_library_images(
     的双来源, ``style_builder`` 是插件样式解析回调 (media/images.py::apply_cover_watermarks).
     """
     skipped = 0
+    written: list[Path] = []
     thumb_written = False
     poster_written = False
     if thumb_local is not None and DownloadableResource.thumb in kinds:
@@ -835,6 +867,7 @@ def _place_library_images(
             _copy_into_library(thumb_local, paths.thumb)
             paths.fanart.parent.mkdir(parents=True, exist_ok=True)
             _copy_into_library(thumb_local, paths.fanart)
+            written += [paths.thumb, paths.fanart]
             thumb_written = True
 
     if DownloadableResource.poster in kinds:
@@ -843,6 +876,7 @@ def _place_library_images(
         elif poster_local is not None:
             paths.poster.parent.mkdir(parents=True, exist_ok=True)
             _copy_into_library(poster_local, paths.poster)
+            written.append(paths.poster)
             poster_written = True
         elif thumb_local is not None and config is not None and config.scraping.crop_poster:
             # 现状兜底路径: 重选未产出产物 (回退) 且 poster_urls 无可用文件时, 无候选比较,
@@ -884,6 +918,7 @@ def _place_library_images(
         else:
             paths.trailer.parent.mkdir(parents=True, exist_ok=True)
             _copy_into_library(trailer_local, paths.trailer)
+            written.append(paths.trailer)
 
     extrafanart_written: list[Path] = []
     if extrafanart_targets and DownloadableResource.extrafanart in kinds:
@@ -895,6 +930,7 @@ def _place_library_images(
                 continue
             _copy_into_library(p, target)
             extrafanart_written.append(target)
+            written.append(target)
 
     # 叠加水印 (targets 分派: thumb / poster / fanart); 跳过的产物不重写, 水印也随之不动.
     # overwrite_image=True 时保持对既有图叠印: 覆盖写路径的产物也算本轮写的.
@@ -931,7 +967,7 @@ def _place_library_images(
         if "fanart" in wm.targets:
             for target in extrafanart_written:
                 stamp(target)
-    return skipped
+    return PlacedImages(skipped=skipped, written=tuple(written))
 
 
 async def _prepare_poster_product(
@@ -1144,8 +1180,8 @@ async def _download_images_via_store(
     prepared_poster: PreparedPoster | None = None,
     detector_builder: DetectorBuilder | None = None,
     style_builder: StyleStampBuilder | None = None,
-) -> int:
-    """优先用 Resource 已有文件; 缺失则现场 acquire. 返回因目标已有图片而跳过的张数.
+) -> PlacedImages:
+    """优先用 Resource 已有文件; 缺失则现场 acquire. 返回跳过张数与本轮写出的产物路径.
 
     poster 来源: ``prepared_poster`` 非 None 时直接使用整理期重选 / 用户产物 (规格 §3.6),
     不再按 poster_urls 现场获取.
@@ -1366,6 +1402,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
             live = indexed
 
         organized = 0
+        verify_issues: list[VerifyIssue] = []
         overwritten = 0
         conflicted = 0
         conflicts: list[OrganizeConflict] = []
@@ -1438,6 +1475,13 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                         if fop_result.overwritten:
                             overwritten += 1
                         skipped += fop_result.skipped_images
+                        # 自检问题进任务结果: 清单封顶与 conflicts 同纪律, 差额只留日志.
+                        for issue in fop_result.verify_issues:
+                            if len(verify_issues) < ORGANIZE_CONFLICT_LIMIT:
+                                verify_issues.append(issue)
+                            else:
+                                logger.warning("verify issues overflow", dropped_from=str(issue.path))
+                                break
                         if collect_prune:
                             prune_candidates.update(ancestor_dirs(file_path, library_root=library_root))
                         # 字幕冲突的 path 是留在原处的那条字幕, 不是视频源路径.
@@ -1496,6 +1540,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
                 pruned_dirs=pruned_dirs,
                 conflicts=conflicts,
                 overwritten=overwritten,
+                verify_issues=verify_issues,
             ),
         )
 
