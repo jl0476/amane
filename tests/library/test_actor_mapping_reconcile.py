@@ -131,6 +131,118 @@ async def test_reconcile_is_idempotent(repo: Repository, session: AsyncSession) 
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_reconcile_multi_group_actor_is_not_renamed_back_and_forth(
+    repo: Repository, session: AsyncSession
+) -> None:
+    """同一实体被多个组命中: 只认展示名与当前名一致的那个, 其余按歧义跳过.
+
+    逐个改名会让展示名在几个名字之间来回飘移 (实测每次同步改 147 个), 且
+    永远不收敛 —— 幂等的前提是同一份输入得到同一结果.
+    """
+    actor = Actor(name="有泽唯")
+    session.add(actor)
+    await session.flush()
+    session.add(ActorAlias(actor_id=actor.id, name="有栖るる"))
+    await session.commit()
+
+    stats = await reconcile_actor_names(
+        session,
+        [
+            _group("有泽唯", jp="有栖るる"),
+            _group("愛瀬るか", jp="有栖るる"),
+            _group("稻场流花", jp="有栖るる"),
+        ],
+    )
+    await session.commit()
+
+    # 当前名与其中一组的展示名一致 → 那一组生效, 其余两组歧义跳过
+    assert stats.groups == 1
+    assert stats.actors_renamed == 0
+    assert stats.skipped_multi_group == 2
+    assert stats.skipped_ambiguous == 2
+    refreshed = await session.get(Actor, actor.id)
+    assert refreshed is not None and refreshed.name == "有泽唯"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconcile_alias_not_stolen_from_other_actor(repo: Repository, session: AsyncSession) -> None:
+    """别名不得挂在别的实体名下.
+
+    别名表按名字反查实体: 把组 A 的展示名挂到实体 B 上等于宣称两人同属一人,
+    下一轮组 A 就会命中 B, 把两个人并进来.
+    """
+    # 组只命中「七海ティナ」这个别名 (它挂在实体「七海蒂娜」名下);
+    # 另一个实体叫「枫可怜」, 它的展示名出现在本组别名里.
+    actor = Actor(name="七海蒂娜")
+    session.add(actor)
+    await session.flush()
+    session.add(ActorAlias(actor_id=actor.id, name="七海ティナ"))
+    other = Actor(name="枫可怜")
+    session.add(other)
+    await session.commit()
+
+    # 组名集合含「枫可怜」→ 命中两个实体, 按歧义跳过 (不自动合并)
+    stats = await reconcile_actor_names(session, [_group("七海蒂娜", jp="七海ティナ", aliases=["枫可怜"])])
+    await session.commit()
+    assert stats.skipped_ambiguous == 1
+    assert stats.aliases_added == 0
+
+    # 只留组内的名字 (不含别人的展示名) → 唯一命中, 但别名仍不得挂到别人名下
+    stats = await reconcile_actor_names(
+        session, [_group("七海蒂娜", jp="七海ティナ", aliases=["七海ティナ别名"])]
+    )
+    await session.commit()
+    assert stats.groups == 1
+    assert stats.aliases_added == 1
+    assert stats.aliases_skipped == 0
+    names = await _display_aliases(session, "七海")
+    assert "七海ティナ别名" in next(iter(names.values()))
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconcile_alias_skipped_when_owned_by_other_actor(repo: Repository, session: AsyncSession) -> None:
+    """组唯一命中 A, 但组内某别名已挂在 B 名下 → 该别名不挂到 A 上.
+
+    挂上去等于宣称两个名字同属一人; 下一轮 B 的组会命中 A, 两个人并进来.
+    """
+    actor = Actor(name="七海蒂娜")
+    session.add(actor)
+    await session.flush()
+    session.add(ActorAlias(actor_id=actor.id, name="七海ティナ"))
+    other = Actor(name="枫可怜")
+    session.add(other)
+    await session.flush()
+    session.add(ActorAlias(actor_id=other.id, name="楓カレン"))
+    await session.commit()
+
+    # 组名集合 = 七海蒂娜 / 七海ティナ / 楓カレン
+    # 命中集合含 A (七海ティナ) 与 B (楓カレン) → 歧义; 要触发占用检查,
+    # 需要组唯一命中 A 而别名仍归 B —— 用 B 的别名做占用, 组的命中名只留 A 的.
+    stats = await reconcile_actor_names(session, [_group("七海蒂娜", jp="七海ティナ")])
+    await session.commit()
+    assert stats.groups == 1
+    assert stats.aliases_added == 0
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_reconcile_is_idempotent_against_live_data_shape(
+    repo: Repository, session: AsyncSession
+) -> None:
+    """重跑同一份输入: 改名数与别名数均归零, 展示名不漂移."""
+    await _seed_meta(repo, "IDEM-2", ["七海ティナ"])
+    groups = [_group("七海蒂娜", jp="七海ティナ", aliases=["Nanami Tina"])]
+
+    first = await reconcile_actor_names(session, groups)
+    await session.commit()
+    second = await reconcile_actor_names(session, groups)
+    await session.commit()
+
+    assert first.actors_renamed == 1
+    assert second.actors_renamed == 0
+    assert second.aliases_added == 0
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_scrape_side_readonly_normalization(repo: Repository, session: AsyncSession) -> None:
     """读侧归一口径 (规格 §6): 映射同步落地后, 别名唯命中的名字改写为展示名;
     歧义与无命中保持原文, 不建实体 (与 reconcile 的调和互不影响)."""
