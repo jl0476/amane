@@ -196,6 +196,14 @@ Face 裁剪的检测 / 裁剪 / 版本标记共用一份源快照 (`ResourceStor
 
 档案刮削**不修改** `Actor.name`: 各站 `ActorMetadata.name` 与 `aliases` 并入别名行并集, 写回时排除与展示名相同的项, 因此站点的中文显示名不会盖掉已认定的展示名; 别名已锁则整段不写. 并集只增不减: 站点给过的名字删掉后会被下一次带缓存的刮削写回, 冻结靠别名锁. 多站 `source_url` 聚合为 `source_urls` (site→url, 先到先得). 实体 merge 保留 target id: 先把源演员的名字并入 target 别名行, 再把人物字段填空并入. 实体 delete 对展示名与其**独有**别名写 block 行 (被其它演员引用的共享名不写, 避免误伤), 别名行随实体显式删除, 不依赖 SQLite FK pragma.
 
+### 演员名映射
+
+映射同步把「一名多形等价」的组落成 `Actor.name = 展示名` + 组内其余名字进 `ActorAlias`; 来源与触发见 [task-system.md](task-system.md) ACTOR_MAPPING_SYNC 一节. 调和的保守语义与三条防「把人并错」的约束同样在那一节.
+
+**真值列与投影表**: `Metadata.actors` 是文本真值, `metadata_actors` 是关联投影 (谁属于哪个人). 改名走 facet 治理时两者一并改; 两者脱节时以**投影表**为准校正真值列 —— 投影是「这个名字属于哪个人」的权威记录. **不按别名表反查名字**: 别名可能是别人的展示名, 反查会把人并错.
+
+**占位名**: 源里的 `【男優】` / `未知男优` 指「不知名的某人」, 挂在几十个条目下. 它们不是某个人的别名, 解析期即剔除 —— 挂上去等于宣称几十个不同的人同属一人.
+
 ## 用户注解 (与爬取隔离)
 
 `UserTag` 经 `MetadataUserTag` / `ActorUserTag` 分别挂载到影片与演员, 两张关联表结构相同、均不保序; `Comment` 绑定于 Metadata. 挂载与卸载都只经批量端点, 语义见 [api.md](api.md). `FacetKind.USER_TAG` 的 count 恒为**关联 Metadata 数**, 演员挂载不参与 (与其它分类的 count 口径一致). 刮削路径**绝不触碰**这些表.

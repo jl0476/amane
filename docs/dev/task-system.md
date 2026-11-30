@@ -185,6 +185,22 @@ Face 检测的并发来源有两处: 刮削物化在事件循环内同步调用,
 
 **链式自动触发**: `actor_scraping.auto_scrape` 开启 (默认) 时, 影片 SCRAPE 成功后在 `ScrapeHandler` 末尾按清洗解析后的 `meta.actors` 查询 Actor 实体, **`Actor.raw` 非空 (已刮过) 则跳过**, 其余以 **`priority=-1`** 入队 (不抢占影片任务优先级); 同 `actor_id` 已有 queued / running 时复用入队互斥. 链式块内异常只记录 warning, 不阻断刮削主流程.
 
+## ACTOR_MAPPING_SYNC
+
+`ActorMappingSyncHandler` 拉取 `HotSettings.actor_mapping` 启用的映射数据源, 解析成「一名多形等价」的组, 再调和进 `Actor` / `ActorAlias`. 两源无开放许可, **不内置不分发**, 数据由用户实例自行拉取. 单源失败不影响另一源; 两源都失败则任务 failed 且保留上次落地态.
+
+调和按**保守语义**执行: 名字命中恰好一个既有实体才生效, 改名走 facet 治理 (`rename_link_facet`, 别名交换与 `metadata.actors` 回写是它的内建语义); 无命中跳过 (目录不预注册); 命中多个实体按歧义跳过, **不自动合并** (合并是删除性操作, 会销毁用户刻意分开的实体).
+
+三条防「把人并错」的约束, 都由实测踩坑得出:
+
+- **占位名不归一**: 源里的 `【男優】` / `未知男优` 指「不知名的某人」, 挂在几十个条目下; 当作某个人的别名会把几十个不同的人并进同一实体. 解析期即剔除 (见 `actors/mapping.py::is_generic_name`).
+- **同一实体被多个组命中**: 这几个组说的是不同的人 (库里已有泛化实体时会撞上). 只认展示名与实体当前名一致的那个, 其余按歧义跳过 —— 逐个改名会让展示名在几个名字间来回飘移, 每次同步都改一遍, 永不收敛.
+- **别名不得抢别的实体的名字**: 别名表按名字反查实体, 把组 A 的展示名挂到实体 B 上等于宣称两人同属一人, 下一轮组 A 就会命中 B. 名字已被别的实体占用时跳过该别名; 改名撞上别的实体的展示名时整组跳过 (两个人同名, 不自动合并).
+
+**幂等**: 同一份输入重跑, 改名数与别名数均为零, 展示名不漂移. 回归验证用「库快照重放三轮」, 比对 `actors_renamed` 计数.
+
+**结果计数**: `groups` (生效组数) / `skipped_no_hit` / `skipped_ambiguous` / `skipped_multi_group` / `actors_renamed` / `aliases_added` / `aliases_skipped` / `skipped_name_conflict` / `metadata_rows_updated` (真值列与投影表脱节而被校正的行数). `notices` 只随结果返回前 50 条, 超出部分只计数 (`notices_truncated`) —— 合并期会产出两千余条展示名冲突通知, 全量随结果落库会把任务结果撑到百 KB 级.
+
 ## CLEANUP 悬空引用回收
 
 Metadata 是一等公民, CLEANUP **从不**因「无关联 MediaFile」删除 Metadata. 两个独立开关: `remove_missing_files` 删路径在磁盘上不存在的 MediaFile 索引行; `remove_unreferenced_resources` 删不被任何 Metadata / Actor 媒体 URL 字段引用的 Resource. 存活引用从 `poster_urls` / `thumb_urls` / `trailer_urls` / `extrafanart_urls` 与 `Actor.image_urls` 收集, 匹配规则见 [data-model.md](data-model.md) Resource 一节.

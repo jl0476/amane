@@ -144,6 +144,12 @@ payload 键缺失 = 继承, 键存在 = 覆盖; 禁止 JSON null, 可空字段�
 
 跨角色站点的内置站名仍被 section validator 拒绝; 插件 id 在解析期只做格式校验 (合法 namespaced id), 存在性 / 能力 / 启用性在显式写入期由 `validate_hot_settings` 的 strict 引用校验拒绝, 生命周期路径仅记录 warning (分层契约见 [plugins.md](plugins.md)). 发请求前仍按 `Actor.gender` 与站点性别覆盖再过滤 (见 [crawlers.md](crawlers.md)).
 
+## `actor_mapping` (Hot)
+
+演员名映射同步的开关与数据源: `enabled` 关闭时不拉取不同步; `jam` / `mdc` 各含 `enabled` 与 `url` (可覆盖默认地址). 同步周期不落配置, 走 schedules 系统 (`ACTOR_MAPPING_SYNC` routine), 见 [task-system.md](task-system.md).
+
+两源**均无开放许可**, 因此 amane 不内置、不分发映射数据 —— URL 只是「用户实例自己去哪拉」的默认地址. 默认值填的是社区仓库的 raw 地址, 用户可换成镜像或自建副本.
+
 ## `semantic` (Hot)
 
 只有 `auto_maintain`: 打开且视觉塔就绪时, 图片变化的条目立即增量重算且视觉塔常驻; 否则只删变动图片的旧向量, 等下次索引重建.
