@@ -946,6 +946,28 @@
         "description": "Push each actor to the media server after a successful scrape"
       }
     },
+    "actor_mapping": {
+      "label": "Actor name mapping",
+      "description": "Sync actor display names (zh-CN) from community mapping sources; data is fetched on your instance, not bundled",
+      "jam": {
+        "label": "Jav-Actors-Mapping source",
+        "$": {
+          "label": "Enabled",
+          "url": {
+            "label": "Fetch URL"
+          }
+        }
+      },
+      "mdc": {
+        "label": "MDC mapping_actor source",
+        "$": {
+          "label": "Enabled",
+          "url": {
+            "label": "Fetch URL"
+          }
+        }
+      }
+    },
     "plugins": {
       "enabled": {
         "label": "Enable plugin",

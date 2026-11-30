@@ -946,6 +946,28 @@
         "description": "演员刮削成功后自动推送到媒体服务器"
       }
     },
+    "actor_mapping": {
+      "label": "演员名映射",
+      "description": "从社区映射数据源自动同步演员展示名 (简中); 数据在用户实例上拉取, 不随 Amane 分发",
+      "jam": {
+        "label": "Jav-Actors-Mapping 源",
+        "$": {
+          "label": "启用",
+          "url": {
+            "label": "拉取地址"
+          }
+        }
+      },
+      "mdc": {
+        "label": "MDC 系 mapping_actor 源",
+        "$": {
+          "label": "启用",
+          "url": {
+            "label": "拉取地址"
+          }
+        }
+      }
+    },
     "plugins": {
       "enabled": {
         "label": "启用插件",

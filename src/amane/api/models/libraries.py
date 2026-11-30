@@ -16,7 +16,6 @@ from ...library import (
     resolve_ingest_cloud_path,
 )
 from ...organize.backend import SYNTAXES, template_backend
-from ...organize.verify import VerifyIssue
 from ...organize.path_templates import (
     EXTRAFANART_NAME_TEMPLATE_DEFAULT,
     EXTRAFANART_TEMPLATE_DEFAULT,
@@ -35,6 +34,7 @@ from ...organize.path_templates import (
 )
 from ...organize.strm_content import StrmContentTemplate
 from ...organize.template import PLACEHOLDER_DESCRIPTIONS, PluginPlaceholder
+from ...organize.verify import VerifyIssue
 from ...parsing import ContentType
 from ...utils.model import create_partial_model, subset_of
 

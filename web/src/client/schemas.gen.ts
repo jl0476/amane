@@ -158,6 +158,138 @@ export const ActorLocksRequestSchema = {
     description: '整体替换锁定字段集合.'
 } as const;
 
+export const ActorMappingConfigSchema = {
+    properties: {
+        enabled: {
+            type: 'boolean',
+            title: 'Enabled',
+            default: false
+        },
+        jam: {
+            $ref: '#/components/schemas/ActorMappingSourceConfig'
+        },
+        mdc: {
+            $ref: '#/components/schemas/ActorMappingSourceConfig'
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    title: 'ActorMappingConfig',
+    description: '演员名映射 (规格 actor-name-mapping): 双源自动同步, 展示名归一为简中.\n\n数据不内置 (源无许可): 启用后在用户实例上拉取 raw XML 调和落库.'
+} as const;
+
+export const ActorMappingSourceConfigSchema = {
+    properties: {
+        enabled: {
+            type: 'boolean',
+            title: 'Enabled',
+            default: true
+        },
+        url: {
+            type: 'string',
+            title: 'Url',
+            default: ''
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    title: 'ActorMappingSourceConfig',
+    description: '单个映射数据源: 拉取地址与启用开关.'
+} as const;
+
+export const ActorMappingSyncNoticeSchema = {
+    properties: {
+        kind: {
+            type: 'string',
+            title: 'Kind'
+        },
+        source: {
+            type: 'string',
+            title: 'Source',
+            default: ''
+        },
+        detail: {
+            type: 'string',
+            title: 'Detail',
+            default: ''
+        }
+    },
+    type: 'object',
+    required: [
+        'kind'
+    ],
+    title: 'ActorMappingSyncNotice',
+    description: '同步期的非阻断事件 (源拉取失败 / 展示名冲突跳过等).'
+} as const;
+
+export const ActorMappingSyncResultSchema = {
+    properties: {
+        type: {
+            type: 'string',
+            const: 'actor_mapping_sync',
+            title: 'Type',
+            default: 'actor_mapping_sync'
+        },
+        groups: {
+            type: 'integer',
+            title: 'Groups',
+            default: 0
+        },
+        skipped_no_hit: {
+            type: 'integer',
+            title: 'Skipped No Hit',
+            default: 0
+        },
+        skipped_ambiguous: {
+            type: 'integer',
+            title: 'Skipped Ambiguous',
+            default: 0
+        },
+        actors_renamed: {
+            type: 'integer',
+            title: 'Actors Renamed',
+            default: 0
+        },
+        aliases_added: {
+            type: 'integer',
+            title: 'Aliases Added',
+            default: 0
+        },
+        sources_synced: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Sources Synced',
+            default: []
+        },
+        notices: {
+            items: {
+                $ref: '#/components/schemas/ActorMappingSyncNotice'
+            },
+            type: 'array',
+            title: 'Notices',
+            default: []
+        }
+    },
+    type: 'object',
+    title: 'ActorMappingSyncResult'
+} as const;
+
+export const ActorMappingSyncSubmissionSchema = {
+    properties: {
+        type: {
+            type: 'string',
+            const: 'actor_mapping_sync',
+            title: 'Type',
+            default: 'actor_mapping_sync'
+        }
+    },
+    type: 'object',
+    title: 'ActorMappingSyncSubmission',
+    description: 'POST /api/tasks body 的演员名映射同步形态.'
+} as const;
+
 export const ActorPushResultSchema = {
     properties: {
         type: {
@@ -4031,6 +4163,20 @@ export const HotSettingsSchema = {
                     'thumb'
                 ],
                 style: 'default'
+            }
+        },
+        actor_mapping: {
+            $ref: '#/components/schemas/ActorMappingConfig',
+            default: {
+                enabled: false,
+                jam: {
+                    enabled: true,
+                    url: 'https://raw.githubusercontent.com/li-peifeng/Jav-Actors-Mapping/main/actor-mapping.xml'
+                },
+                mdc: {
+                    enabled: true,
+                    url: 'https://raw.githubusercontent.com/longyudev/mdcx-new/master/resources/mapping_table/mapping_actor.xml'
+                }
             }
         },
         notifications: {
@@ -8994,7 +9140,8 @@ export const RoutineTypeSchema = {
         'upscale',
         'r18_import',
         'rescrape',
-        'semantic_index'
+        'semantic_index',
+        'actor_mapping_sync'
     ],
     title: 'RoutineType'
 } as const;
@@ -9892,12 +10039,16 @@ export const ScheduleCreateRequestSchema = {
                 },
                 {
                     $ref: '#/components/schemas/SemanticIndexSubmission'
+                },
+                {
+                    $ref: '#/components/schemas/ActorMappingSyncSubmission'
                 }
             ],
             title: 'Submission',
             discriminator: {
                 propertyName: 'type',
                 mapping: {
+                    actor_mapping_sync: '#/components/schemas/ActorMappingSyncSubmission',
                     cleanup: '#/components/schemas/CleanupSubmission',
                     r18_import: '#/components/schemas/R18ImportSubmission',
                     rescrape: '#/components/schemas/RescrapeSubmission',
@@ -9977,12 +10128,16 @@ export const ScheduleResponseSchema = {
                 },
                 {
                     $ref: '#/components/schemas/SemanticIndexSubmission'
+                },
+                {
+                    $ref: '#/components/schemas/ActorMappingSyncSubmission'
                 }
             ],
             title: 'Payload',
             discriminator: {
                 propertyName: 'type',
                 mapping: {
+                    actor_mapping_sync: '#/components/schemas/ActorMappingSyncSubmission',
                     cleanup: '#/components/schemas/CleanupSubmission',
                     r18_import: '#/components/schemas/R18ImportSubmission',
                     rescrape: '#/components/schemas/RescrapeSubmission',
@@ -11410,11 +11565,15 @@ export const TaskBatchSubmitRequestSchema = {
                     },
                     {
                         $ref: '#/components/schemas/SemanticBenchmarkSubmission'
+                    },
+                    {
+                        $ref: '#/components/schemas/ActorMappingSyncSubmission'
                     }
                 ],
                 discriminator: {
                     propertyName: 'type',
                     mapping: {
+                        actor_mapping_sync: '#/components/schemas/ActorMappingSyncSubmission',
                         actor_push: '#/components/schemas/ActorPushSubmission',
                         actor_scrape: '#/components/schemas/ActorScrapeSubmission',
                         cleanup: '#/components/schemas/CleanupSubmission',
@@ -11963,6 +12122,9 @@ export const TaskResponseSchema = {
                             $ref: '#/components/schemas/CleanupResult'
                         },
                         {
+                            $ref: '#/components/schemas/ActorMappingSyncResult'
+                        },
+                        {
                             $ref: '#/components/schemas/UpscaleResult'
                         },
                         {
@@ -11987,6 +12149,7 @@ export const TaskResponseSchema = {
                     discriminator: {
                         propertyName: 'type',
                         mapping: {
+                            actor_mapping_sync: '#/components/schemas/ActorMappingSyncResult',
                             actor_push: '#/components/schemas/ActorPushResult',
                             actor_scrape: '#/components/schemas/ActorScrapeResult',
                             cleanup: '#/components/schemas/CleanupResult',
@@ -12059,7 +12222,8 @@ export const TaskTypeSchema = {
         'delete',
         'semantic_index',
         'semantic_benchmark',
-        'actor_push'
+        'actor_push',
+        'actor_mapping_sync'
     ],
     title: 'TaskType'
 } as const;

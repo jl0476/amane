@@ -23,7 +23,6 @@ from ...parsing.file_info import mosaic_nature
 from ...utils.model import to_resp
 from ..deps import ConfigDep, RepoDep, RuntimeDep
 from ..models import (
-    LibraryVerifyResponse,
     EffectiveConfigResponse,
     LibraryCreateRequest,
     LibraryListResponse,
@@ -31,6 +30,7 @@ from ..models import (
     LibraryOverridesResponse,
     LibraryResponse,
     LibraryUpdateRequest,
+    LibraryVerifyResponse,
     NamingPreviewRequest,
     NamingPreviewResponse,
     PathTemplateSchemaResponse,

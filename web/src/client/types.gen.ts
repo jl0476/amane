@@ -115,6 +115,108 @@ export type ActorLocksRequest = {
 };
 
 /**
+ * ActorMappingConfig
+ *
+ * 演员名映射 (规格 actor-name-mapping): 双源自动同步, 展示名归一为简中.
+ *
+ * 数据不内置 (源无许可): 启用后在用户实例上拉取 raw XML 调和落库.
+ */
+export type ActorMappingConfig = {
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    jam?: ActorMappingSourceConfig;
+    mdc?: ActorMappingSourceConfig;
+};
+
+/**
+ * ActorMappingSourceConfig
+ *
+ * 单个映射数据源: 拉取地址与启用开关.
+ */
+export type ActorMappingSourceConfig = {
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Url
+     */
+    url?: string;
+};
+
+/**
+ * ActorMappingSyncNotice
+ *
+ * 同步期的非阻断事件 (源拉取失败 / 展示名冲突跳过等).
+ */
+export type ActorMappingSyncNotice = {
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Source
+     */
+    source?: string;
+    /**
+     * Detail
+     */
+    detail?: string;
+};
+
+/**
+ * ActorMappingSyncResult
+ */
+export type ActorMappingSyncResult = {
+    /**
+     * Type
+     */
+    type?: 'actor_mapping_sync';
+    /**
+     * Groups
+     */
+    groups?: number;
+    /**
+     * Skipped No Hit
+     */
+    skipped_no_hit?: number;
+    /**
+     * Skipped Ambiguous
+     */
+    skipped_ambiguous?: number;
+    /**
+     * Actors Renamed
+     */
+    actors_renamed?: number;
+    /**
+     * Aliases Added
+     */
+    aliases_added?: number;
+    /**
+     * Sources Synced
+     */
+    sources_synced?: Array<string>;
+    /**
+     * Notices
+     */
+    notices?: Array<ActorMappingSyncNotice>;
+};
+
+/**
+ * ActorMappingSyncSubmission
+ *
+ * POST /api/tasks body 的演员名映射同步形态.
+ */
+export type ActorMappingSyncSubmission = {
+    /**
+     * Type
+     */
+    type?: 'actor_mapping_sync';
+};
+
+/**
  * ActorPushResult
  */
 export type ActorPushResult = {
@@ -2031,6 +2133,7 @@ export type HotSettings = {
     sr?: SrConfig;
     semantic?: SemanticConfig;
     watermark?: WatermarkConfig;
+    actor_mapping?: ActorMappingConfig;
     notifications?: NotificationsConfig;
     llm?: LlmConfig;
     r18?: R18Config;
@@ -4775,7 +4878,7 @@ export type RescrapeTarget = 'metadata' | 'actor';
 /**
  * RoutineType
  */
-export type RoutineType = 'cleanup' | 'upscale' | 'r18_import' | 'rescrape' | 'semantic_index';
+export type RoutineType = 'cleanup' | 'upscale' | 'r18_import' | 'rescrape' | 'semantic_index' | 'actor_mapping_sync';
 
 /**
  * RuleKind
@@ -5284,7 +5387,9 @@ export type ScheduleCreateRequest = {
         type: 'rescrape';
     } & RescrapeSubmission) | ({
         type: 'semantic_index';
-    } & SemanticIndexSubmission);
+    } & SemanticIndexSubmission) | ({
+        type: 'actor_mapping_sync';
+    } & ActorMappingSyncSubmission);
 };
 
 /**
@@ -5331,7 +5436,9 @@ export type ScheduleResponse = {
         type: 'rescrape';
     } & RescrapeSubmission) | ({
         type: 'semantic_index';
-    } & SemanticIndexSubmission);
+    } & SemanticIndexSubmission) | ({
+        type: 'actor_mapping_sync';
+    } & ActorMappingSyncSubmission);
     /**
      * Enabled
      */
@@ -6080,7 +6187,7 @@ export type TaskBatchSubmitRequest = {
     /**
      * Submissions
      */
-    submissions: Array<RefreshSubmission | OrganizeSubmission | ScanInvalidSubmission | DeleteSubmission | ScrapeSubmission | CleanupSubmission | UpscaleSubmission | R18ImportSubmission | ActorScrapeSubmission | ActorPushSubmission | RescrapeSubmission | SemanticIndexSubmission | SemanticBenchmarkSubmission>;
+    submissions: Array<RefreshSubmission | OrganizeSubmission | ScanInvalidSubmission | DeleteSubmission | ScrapeSubmission | CleanupSubmission | UpscaleSubmission | R18ImportSubmission | ActorScrapeSubmission | ActorPushSubmission | RescrapeSubmission | SemanticIndexSubmission | SemanticBenchmarkSubmission | ActorMappingSyncSubmission>;
 };
 
 /**
@@ -6378,6 +6485,8 @@ export type TaskResponse = {
     } & ScrapeResult) | ({
         type: 'cleanup';
     } & CleanupResult) | ({
+        type: 'actor_mapping_sync';
+    } & ActorMappingSyncResult) | ({
         type: 'upscale';
     } & UpscaleResult) | ({
         type: 'r18_import';
@@ -6407,7 +6516,7 @@ export type TaskStatus = 'queued' | 'running' | 'done' | 'failed';
 /**
  * TaskType
  */
-export type TaskType = 'scrape' | 'organize' | 'refresh' | 'cleanup' | 'upscale' | 'r18_import' | 'actor_scrape' | 'rescrape' | 'scan_invalid' | 'delete' | 'semantic_index' | 'semantic_benchmark' | 'actor_push';
+export type TaskType = 'scrape' | 'organize' | 'refresh' | 'cleanup' | 'upscale' | 'r18_import' | 'actor_scrape' | 'rescrape' | 'scan_invalid' | 'delete' | 'semantic_index' | 'semantic_benchmark' | 'actor_push' | 'actor_mapping_sync';
 
 /**
  * TaskVerifyResponse
@@ -10343,7 +10452,9 @@ export type SubmitTaskData = {
         type: 'semantic_index';
     } & SemanticIndexSubmission) | ({
         type: 'semantic_benchmark';
-    } & SemanticBenchmarkSubmission);
+    } & SemanticBenchmarkSubmission) | ({
+        type: 'actor_mapping_sync';
+    } & ActorMappingSyncSubmission);
     path?: never;
     query?: never;
     url: '/api/tasks';
