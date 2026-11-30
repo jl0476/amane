@@ -68,7 +68,6 @@ class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingS
             "actor mapping sync done",
             groups=stats.groups,
             renamed=stats.actors_renamed,
-            merged=stats.actors_merged,
             skipped_no_hit=stats.skipped_no_hit,
             skipped_ambiguous=stats.skipped_ambiguous,
             aliases_added=stats.aliases_added,
