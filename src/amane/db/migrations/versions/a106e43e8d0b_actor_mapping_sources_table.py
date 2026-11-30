@@ -11,7 +11,6 @@ import sqlalchemy as sa
 import sqlmodel
 from alembic import op
 
-
 # revision identifiers, used by Alembic.
 revision: str = 'a106e43e8d0b'
 down_revision: str | None = '88f0db10ad5a'

@@ -128,3 +128,33 @@ async def test_reconcile_is_idempotent(repo: Repository, session: AsyncSession) 
     assert stats.actors_renamed == 0
     assert stats.aliases_added == 0
     assert await _actors_of(repo, metadata_id) == before
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_scrape_side_readonly_normalization(repo: Repository, session: AsyncSession) -> None:
+    """读侧归一口径 (规格 §6): 映射同步落地后, 别名唯命中的名字改写为展示名;
+    歧义与无命中保持原文, 不建实体 (与 reconcile 的调和互不影响)."""
+    from amane.db.actor_lookup import lookup_actors_by_name
+
+    # 模拟同步已落地: Actor 展示名 = 简中, 日文原名在别名表
+    actor = Actor(name="七海蒂娜")
+    session.add(actor)
+    await session.flush()
+    session.add(ActorAlias(actor_id=actor.id, name="七海ティナ"))
+    session.add(ActorAlias(actor_id=actor.id, name="ティナ"))
+    await session.commit()
+
+    unique = await lookup_actors_by_name(session, "七海ティナ")
+    assert len(unique) == 1 and unique[0].name == "七海蒂娜"
+
+    unknown = await lookup_actors_by_name(session, "陌生演员")
+    assert unknown == []
+
+    # 歧义: 两个实体共享别名
+    other = Actor(name="蒂娜二号")
+    session.add(other)
+    await session.flush()
+    session.add(ActorAlias(actor_id=other.id, name="ティナ"))
+    await session.commit()
+    ambiguous = await lookup_actors_by_name(session, "ティナ")
+    assert len(ambiguous) == 2

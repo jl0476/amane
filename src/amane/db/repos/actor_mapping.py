@@ -13,7 +13,7 @@ class ActorMappingRepoMixin(RepositoryMixinBase):
         async with self._session() as session:
             stmt = select(ActorMappingSource)
             if enabled_only:
-                stmt = stmt.where(ActorMappingSource.enabled is True)  # noqa: E712
+                stmt = stmt.where(ActorMappingSource.enabled is True)
             result = await session.exec(stmt)
             return list(result.all())
 
