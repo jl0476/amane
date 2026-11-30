@@ -249,10 +249,20 @@ class ActorMappingSyncResult(BaseModel):
     """生效组数 (名字恰命中一个既有实体的)."""
     skipped_no_hit: int = 0
     skipped_ambiguous: int = 0
+    skipped_multi_group: int = 0
+    """同一实体被多个组命中而跳过的组数 (这几个组说的是不同的人)."""
     actors_renamed: int = 0
     aliases_added: int = 0
+    aliases_skipped: int = 0
+    """因该名字已属于别的实体而未挂上的别名数."""
+    skipped_name_conflict: int = 0
+    """展示名已被别的实体占用而跳过的组数 (两个人同名, 不自动合并)."""
+    metadata_rows_updated: int = 0
+    """真值列与投影表脱节而被校正的行数."""
     sources_synced: list[str] = []
     notices: list[ActorMappingSyncNotice] = []
+    notices_truncated: int = 0
+    """因超出上限而未随结果返回的通知数."""
 
 
 

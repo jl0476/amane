@@ -7,12 +7,19 @@ import structlog
 from ..actors.mapping import parse_and_merge_sources
 from ..config import ActorMappingConfig
 from ..db.models import ActorMappingSource
-from ..library.actor_mapping import reconcile_actor_names
+from ..library.actor_mapping import backfill_metadata_actors, build_display_name_map, reconcile_actor_names
 from ..net.http import WebClient
 from .models import ActorMappingSyncNotice, ActorMappingSyncPayload, ActorMappingSyncResult
 from .protocol import TaskHandler, TaskResult
 
 logger = structlog.get_logger(__name__)
+
+MAX_NOTICES = 50
+"""结果里随附的通知条数上限.
+
+两源合并期会产出数千条展示名冲突通知, 全部随结果落库会让任务结果膨胀到百 KB 级.
+超出部分只计数 (``notices_truncated``), 明细留在日志里.
+"""
 
 
 class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingSyncResult]):
@@ -55,13 +62,13 @@ class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingS
         )
         await self.report_progress(0, max(len(groups), 1), "reconcile")
 
-        stats = await self._reconcile(groups)
+        stats, backfilled = await self._reconcile(groups)
 
         for name, text in texts.items():
             source = sources[name]
             content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
             source.entries = sum(1 for g in groups if g.source == name)
-            source.notices = [n.model_dump() for n in notices if n.source == name]
+            source.notices = [n.model_dump() for n in notices if n.source == name][:MAX_NOTICES]
             await self._repo.mark_actor_mapping_synced(name, content_hash=content_hash, entries=source.entries)
 
         logger.info(
@@ -70,18 +77,31 @@ class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingS
             renamed=stats.actors_renamed,
             skipped_no_hit=stats.skipped_no_hit,
             skipped_ambiguous=stats.skipped_ambiguous,
+            skipped_multi_group=stats.skipped_multi_group,
             aliases_added=stats.aliases_added,
+            aliases_skipped=stats.aliases_skipped,
+            skipped_name_conflict=stats.skipped_name_conflict,
+            metadata_rows_updated=backfilled,
+            notices=len(notices),
         )
+        truncated = max(0, len(notices) - MAX_NOTICES)
+        if truncated:
+            logger.warning("actor mapping notices truncated", total=len(notices), kept=MAX_NOTICES)
         return TaskResult(
             True,
             result=ActorMappingSyncResult(
                 groups=stats.groups,
                 skipped_no_hit=stats.skipped_no_hit,
                 skipped_ambiguous=stats.skipped_ambiguous,
+                skipped_multi_group=stats.skipped_multi_group,
                 actors_renamed=stats.actors_renamed,
                 aliases_added=stats.aliases_added,
+                aliases_skipped=stats.aliases_skipped,
+                skipped_name_conflict=stats.skipped_name_conflict,
+                metadata_rows_updated=backfilled,
                 sources_synced=list(texts),
-                notices=notices,
+                notices=notices[:MAX_NOTICES],
+                notices_truncated=truncated,
             ),
         )
 
@@ -102,8 +122,9 @@ class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingS
                 await self._repo.upsert_actor_mapping_source(existing)
         return {s.name: s for s in await self._repo.list_actor_mapping_sources(enabled_only=True)}
 
-    async def _reconcile(self, groups):
+    async def _reconcile(self, groups) -> tuple[object, int]:
         async with self._repo._session() as session:
             stats = await reconcile_actor_names(session, groups)
             await session.commit()
-            return stats
+            backfilled = await backfill_metadata_actors(session, await build_display_name_map(session))
+            return stats, backfilled
