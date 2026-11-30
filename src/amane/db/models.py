@@ -53,6 +53,7 @@ class TaskType(StrEnum):
     SEMANTIC_INDEX = "semantic_index"
     SEMANTIC_BENCHMARK = "semantic_benchmark"
     ACTOR_PUSH = "actor_push"
+    ACTOR_MAPPING_SYNC = "actor_mapping_sync"
 
 
 class RoutineType(StrEnum):
@@ -61,6 +62,7 @@ class RoutineType(StrEnum):
     R18_IMPORT = "r18_import"
     RESCRAPE = "rescrape"
     SEMANTIC_INDEX = "semantic_index"
+    ACTOR_MAPPING_SYNC = "actor_mapping_sync"
 
 
 class TaskStatus(StrEnum):
@@ -766,6 +768,25 @@ class ActorAlias(SQLModel, table=True):
     position: int = Field(default=0)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
+
+
+
+class ActorMappingSource(SQLModel, table=True):
+    """演员名映射数据源的同步状态; 数据本体不落库, 落地态是 Actor/ActorAlias."""
+
+    __tablename__ = "actor_mapping_sources"  # type: ignore[assignment]
+
+    name: str = Field(primary_key=True)
+    """源标识 (jam / mdc), 同时是启用开关的载体."""
+    url: str = Field(nullable=False)
+    """raw 映射文件的拉取地址."""
+    enabled: bool = Field(default=False, nullable=False)
+    last_synced_at: datetime | None = None
+    content_hash: str | None = None
+    """上次同步内容的 hash; 相同则跳过调和."""
+    entries: int = Field(default=0, nullable=False)
+    notices: list[dict] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    """上次同步的 notice 清单 (冲突跳过等), 任务结果之外的第二份留痕."""
 
 
 class Director(SQLModel, table=True):
