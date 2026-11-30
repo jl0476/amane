@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from ..models import ActorMappingSource
 from .base import RepositoryMixinBase
@@ -13,7 +13,7 @@ class ActorMappingRepoMixin(RepositoryMixinBase):
         async with self._session() as session:
             stmt = select(ActorMappingSource)
             if enabled_only:
-                stmt = stmt.where(ActorMappingSource.enabled is True)
+                stmt = stmt.where(col(ActorMappingSource.enabled).is_(True))
             result = await session.exec(stmt)
             return list(result.all())
 
