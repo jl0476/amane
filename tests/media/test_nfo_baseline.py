@@ -40,8 +40,7 @@ GOLDEN = """\
     <name>Actor B</name>
     <type>Actor</type>
   </actor>
-  <rating>8.5</rating>
-  <criticrating>85</criticrating>
+  <rating>8.50</rating>
   <runtime>120</runtime>
   <series>Series Y</series>
   <set>

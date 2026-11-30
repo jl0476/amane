@@ -2,6 +2,7 @@ from .actor_name import split_actor_aliases
 from .file_info import (
     CONTENT_TYPE_VALUES,
     DEFINITION_VALUES,
+    LEGACY_DEFINITIONS,
     MOSAIC_NATURE_VALUES,
     MOSAIC_VALUES,
     VR_TAGS,
@@ -11,6 +12,7 @@ from .file_info import (
     FilePhaseSummary,
     Mosaic,
     MosaicNature,
+    canonical_definition,
     detect_cd,
     extract_number,
     file_phase_from_path,
@@ -39,6 +41,7 @@ from .rules import (
 __all__ = [
     "CONTENT_TYPE_VALUES",
     "DEFINITION_VALUES",
+    "LEGACY_DEFINITIONS",
     "MOSAIC_NATURE_VALUES",
     "MOSAIC_VALUES",
     "PATTERN_MAX_LENGTH",
@@ -55,6 +58,7 @@ __all__ = [
     "ParseRuleSpec",
     "RuleKind",
     "apply_rules",
+    "canonical_definition",
     "compile_rule_pattern",
     "detect_cd",
     "extract_number",

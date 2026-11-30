@@ -146,6 +146,11 @@ _UNCENSORED_PREFIXES = (
     "H0930-",
     "S2M",
     "MCB3D",
+    # メルシーボークー (Merci Beaucoup) 的发行型前缀. 该社作品以完全無修正发行, 与上面按系列列出的 Blu-ray / DVD 系列同源.
+    # MER 不收录: 该前缀同时是 メビウスエンターテイメント (MERCURY) 2003 年有码作品线, 且数量更多.
+    "MXX-",
+    "MCB-",
+    "MCBD-",
 )
 
 #: 前缀内含数字的有码番号前缀 (R18-292 的 R18). 只参与类型判定, 不参与番号抽取;
@@ -193,10 +198,12 @@ _ESCAPE_MARKERS = (
     "8K",
     # 数字分辨率须逐个列出. 未被剥除时其数字片段会被番号规则当作番号
     # (120115_318-mura-1080p → MURA-1080). 匹配要求两侧为分隔符, 故 1080p60 不受影响.
+    "4320P",
     "2160P",
     "1440P",
     "1080P",
     "720P",
+    "576P",
     "480P",
     "HD",
     "LR",
@@ -211,6 +218,15 @@ _ESCAPE_MARKERS = (
     "AAC",
     "XXX",
     "PRT",
+    # 帧率与位深同为「数字 + 字母」, 与数字分辨率同因: 不剥除时尾段会被无短横线素人规则
+    # 当作整段番号 (<番号>-60FPS-98T → 60FPS-98T). 匹配同样要求两侧为分隔符.
+    "10BIT",
+    "12BIT",
+    "16BIT",
+    "60FPS",
+    "30FPS",
+    "24FPS",
+    "120FPS",
 )
 
 _ROOT_PARTS = frozenset({"/", ".", ""})
@@ -233,22 +249,37 @@ MOSAIC_VALUES: tuple[Mosaic, ...] = tuple(Mosaic)
 MOSAIC_NATURE_VALUES: tuple[MosaicNature, ...] = tuple(MosaicNature)
 CONTENT_TYPE_VALUES: tuple[ContentType, ...] = tuple(ContentType)
 
-# 分辨率: 元组顺序即优先级; 2160p 归一为 4K.
+# 分辨率: 元组顺序即优先级, 同一档可有多条写法 (SD / 576P / 480P 同为 480, HD 与 720P 同为 720;
+# 576P 是 PAL 标清, 与 480P 同档). 档位名沿用已有词汇, 数字写法与 K 写法共存.
 # 匹配作用于 _normalize_markers 之后的 basename:
 # - 数字标记允许紧跟帧率 (1080p60); K/p 后不得再接字母 (4KS / HDTV 不命中)
 # - HD/SD 不得是番号前缀: HD-123 / HD_123 (下划线归一成点后同形) 不命中
 _DEFINITION_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("8K", re.compile(r"\b8K(?:\d+)?\b")),
+    ("8K", re.compile(r"\b4320P(?:\d+)?\b")),
     ("4K", re.compile(r"\b4K(?:\d+)?\b")),
     ("4K", re.compile(r"\b2160P(?:\d+)?\b")),
     ("1440p", re.compile(r"\b1440P(?:\d+)?\b")),
     ("1080p", re.compile(r"\b1080P(?:\d+)?\b")),
     ("720p", re.compile(r"\b720P(?:\d+)?\b")),
+    ("720p", re.compile(r"\bHD\b(?![.-]\d)")),
     ("480p", re.compile(r"\b480P(?:\d+)?\b")),
-    ("HD", re.compile(r"\bHD\b(?![.-]\d)")),
-    ("SD", re.compile(r"\bSD\b(?![.-]\d)")),
+    ("480p", re.compile(r"\b576P(?:\d+)?\b")),
+    ("480p", re.compile(r"\bSD\b(?![.-]\d)")),
 )
 DEFINITION_VALUES: tuple[str, ...] = tuple(dict.fromkeys(value for value, _ in _DEFINITION_MARKERS))
+
+#: 旧档位名 → 现档位: 读侧 (筛选参数、角标文件名) 仍接受, 写入只落 DEFINITION_VALUES.
+LEGACY_DEFINITIONS: dict[str, str] = {"SD": "480p", "HD": "720p"}
+
+_DEFINITION_BY_CASEFOLD: dict[str, str] = {value.casefold(): value for value in DEFINITION_VALUES} | {
+    alias.casefold(): value for alias, value in LEGACY_DEFINITIONS.items()
+}
+
+
+def canonical_definition(value: str) -> str | None:
+    """大小写不敏感地归一到现档位; 未知值返回 None."""
+    return _DEFINITION_BY_CASEFOLD.get(value.casefold())
 
 
 # ---------------------------------------------------------------------------
@@ -535,7 +566,7 @@ def _match(basename: str, escape_strings: list[str], *, generic: bool) -> tuple[
         hd = re.sub(r"[-_. ]+", "-", c)
         if m := re.search(r"HEYDOUGA-?(\d{2,4})-(\d{1,4})", hd):
             return f"HEYDOUGA-{m[1]}-{m[2]}", ContentType.UNCENSORED
-    if m := re.search(r"(H4610|C0930|H0930)-[A-Z]+\d{4,}", c):
+    if m := re.search(r"(H4610|C0930|H0930)-[A-Z]+\d{3,}", c):
         return m.group(), ContentType.UNCENSORED
     # kin8 归欧美链 (theporndb 为第一源); 该类型表示路由归属, 与马赛克标记正交.
     if m := re.search(r"KIN8(TENGOKU)?-?\d{3,}", c):
@@ -696,11 +727,12 @@ def _detect_subtitle(basename: str) -> bool:
 
 
 def _detect_mosaic(basename: str) -> Mosaic | None:
-    """basename 已大写. `CRACKED` / `-U` / `-UC` / `-LTX` 是破解; 多标记优先级见 docs/dev/data-model.md."""
+    """basename 已大写. 多标记优先级见 docs/dev/data-model.md."""
     if (
         re.search(r"破解|克破|CRACKED", basename)
         or re.search(r"-U(C)?(?![A-Z0-9])", basename)
-        or re.search(r"-LTX(?![A-Z0-9])", basename)
+        or re.search(r"[-_]LTX(?![A-Z0-9])", basename)
+        or re.search(r"(?<![A-Z0-9])RESTORED(?![A-Z0-9])", basename)
     ):
         return Mosaic.CRACKED
     if re.search(r"流出|LEAKED", basename):

@@ -236,7 +236,6 @@ NFO_DEFAULTS: list[tuple[str, object]] = [
     ("runtime", True),
     ("votes", False),
     ("score", True),
-    ("criticrating", True),
     ("country", False),
     ("mpaa", True),
     ("mpaa_value", "JP-18+"),

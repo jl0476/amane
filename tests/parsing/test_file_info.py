@@ -6,6 +6,7 @@ import pytest
 
 from amane.parsing import (
     ContentType,
+    canonical_definition,
     detect_cd,
     extract_number,
     infer_content_type,
@@ -76,14 +77,25 @@ CASES: list[object] = [
     _Case("SNIS-576-LTX.mp4", mosaic="cracked", number="SNIS-576"),
     _Case("IPX-750-LTX-4K.mp4", mosaic="cracked", definition="4K", number="IPX-750"),
     _Case("MIDV-123-LTX-C.mp4", has_subtitle=True, mosaic="cracked", number="MIDV-123"),
+    _Case("SNOS-461_restored_LTX_wm.mp4", mosaic="cracked", number="SNOS-461"),
+    _Case("IPX-811_ltx.mp4", mosaic="cracked", number="IPX-811"),
+    _Case("IPZZ-034-C_LTX_4K.mp4", has_subtitle=True, mosaic="cracked", definition="4K", number="IPZZ-034"),
+    _Case("SNOS-461_LTX2.mp4", number="SNOS-461"),
     _Case("MIDV-123-ltx.mp4", mosaic="cracked", number="MIDV-123"),
     _Case("LTX-123.mp4", number="LTX-123"),
+    _Case("SSIS-950.RESTORED.mp4", mosaic="cracked", number="SSIS-950"),
+    _Case("SSIS-950-restored.mp4", mosaic="cracked", number="SSIS-950"),
+    _Case("WAAA-288_restored_wm.mp4", mosaic="cracked", number="WAAA-288"),
+    _Case("SSIS-950_unrestored.mp4", number="SSIS-950"),
+    _Case("SSIS-950_restored2.mp4", number="SSIS-950"),
     _Case("HEYZO-123.mp4", number="HEYZO-123"),
     _Case("HEYZO-123-1080p.mp4", definition="1080p", number="HEYZO-123"),
     _Case("HEYZO-123-流出.mp4", mosaic="leaked", number="HEYZO-123"),
     _Case("HEYZO-123-U.mp4", mosaic="cracked", number="HEYZO-123"),
     # --- 分辨率: 点号 / 连字符 ---
     _Case("ABC-123.8K.mp4", definition="8K", number="ABC-123"),
+    _Case("ABC-123.4320P.mp4", definition="8K", number="ABC-123"),
+    _Case("ABC-123.4320p60.mp4", definition="8K", number="ABC-123"),
     _Case("ABC-123-4K.mp4", definition="4K", number="ABC-123"),
     _Case("ABC-123.2160p.mp4", definition="4K", number="ABC-123"),
     _Case("ABC-123.2160P.mp4", definition="4K", number="ABC-123"),
@@ -91,13 +103,17 @@ CASES: list[object] = [
     _Case("ABC-123.1080p.mp4", definition="1080p", number="ABC-123"),
     _Case("ABC-123-720p.mp4", definition="720p", number="ABC-123"),
     _Case("ABC-123.480p.mp4", definition="480p", number="ABC-123"),
-    _Case("ABC-123.HD.mp4", definition="HD", number="ABC-123"),
-    _Case("ABC-123.SD.mp4", definition="SD", number="ABC-123"),
+    _Case("ABC-123.576P.mp4", definition="480p", number="ABC-123"),
+    _Case("ABC-123.HD.mp4", definition="720p", number="ABC-123"),
+    _Case("ABC-123.SD.mp4", definition="480p", number="ABC-123"),
     # 多命中取最高
     _Case("ABC-123.1080p.HD.mp4", definition="1080p", number="ABC-123"),
     _Case("ABC-123.4K.2160p.mp4", definition="4K", number="ABC-123"),
     _Case("ABC-123.8K.HD.mp4", definition="8K", number="ABC-123"),
     _Case("ABC-123.720p.1080p.mp4", definition="1080p", number="ABC-123"),
+    # 同档的多种写法 (SD / 576P / 480P) 仍取最高
+    _Case("ABC-123.8K.4320P.mp4", definition="8K", number="ABC-123"),
+    _Case("ABC-123.SD.480p.mp4", definition="480p", number="ABC-123"),
     # 下划线分隔 (番号剥离已把 _ 当标记分隔符)
     _Case("MIDV-123_4K.mp4", definition="4K", number="MIDV-123"),
     _Case("MIDV-123_4K_无码.mp4", mosaic="uncensored", definition="4K", number="MIDV-123"),
@@ -116,13 +132,25 @@ CASES: list[object] = [
     # 帧率后缀仍识别分辨率
     _Case("ABC-123.1080p60.mp4", definition="1080p", number="ABC-123"),
     _Case("ABC-123.2160p30.mp4", definition="4K", number="ABC-123"),
+    # 帧率 / 位深标记整段剥除: 尾段不得被无短横线素人规则吸成番号
+    _Case("/media/ABC-123-60FPS-98T.mp4", number="ABC-123", content_type=ContentType.CENSORED),
+    _Case("/media/ABC-123-30fps-98T.mp4", number="ABC-123", content_type=ContentType.CENSORED),
+    _Case("/media/ABC-123.120FPS.98T.mp4", number="ABC-123", content_type=ContentType.CENSORED),
+    _Case("/media/ABC-123-10BIT-98T.mp4", number="ABC-123", content_type=ContentType.CENSORED),
+    _Case("/media/ABC-123-60FPS-1080p.mp4", definition="1080p", number="ABC-123", content_type=ContentType.CENSORED),
+    # 素人番号的数字前缀属于番号本身, 不得随标记剥除而丢失
+    _Case("/media/300MIUM-123-60FPS-98T.mp4", number="300MIUM-123", content_type=ContentType.AMATEUR),
+    _Case("/media/261ARA-423-30FPS-98T.mp4", number="261ARA-423", content_type=ContentType.AMATEUR),
+    # 标记是番号本身 (开头位置), 不剥除
+    _Case("/media/60FPS-98T.mp4", number="60FPS-98T", content_type=ContentType.AMATEUR),
+    _Case("/media/60FPS-98T-1080p.mp4", definition="1080p", number="60FPS-98T", content_type=ContentType.AMATEUR),
     # 分辨率数字不得被番号规则吸走: 无短横线的日期号 + 分辨率
     _Case("120115_318-mura-1080p.mp4", definition="1080p", number="120115_318"),
     _Case("120115_318-mura-720p.mp4", definition="720p", number="120115_318"),
     _Case("120115_318-mura-2160p.mp4", definition="4K", number="120115_318"),
     _Case("120115_318-mura-1440p.mp4", definition="1440p", number="120115_318"),
     _Case("120115_318-mura-480p.mp4", definition="480p", number="120115_318"),
-    _Case("112912_776-mura-whole1_hd.wmv", definition="HD", number="112912_776"),
+    _Case("112912_776-mura-whole1_hd.wmv", definition="720p", number="112912_776"),
     # 分集 + 分辨率
     _Case("MIDV-123-4K-CD1.mp4", cd=1, definition="4K", number="MIDV-123"),
     # --- 分辨率误报: 番号/编码里的字母数字不当作独立标记 ---
@@ -171,6 +199,9 @@ CASES: list[object] = [
     _Case("/media/FC2PPV1234567.mp4", number="FC2-1234567", content_type=ContentType.FC2),
     _Case("/media/HEYZO-1234.mp4", number="HEYZO-1234", content_type=ContentType.UNCENSORED),
     _Case("/media/H4610-ki221218.mp4", number="H4610-KI221218", content_type=ContentType.UNCENSORED),
+    # gol 系列只有三位序号, 与 ori / hitozuma / ki 等四位以上的系列同属站内写法
+    _Case("/media/H4610-gol207.mp4", number="H4610-GOL207", content_type=ContentType.UNCENSORED),
+    _Case("/media/H0930-gol143.mp4", number="H0930-GOL143", content_type=ContentType.UNCENSORED),
     # heydouga 的两段数字都属于番号; 省略短横线与 4K / 分集尾标不改变结果
     _Case(
         "/media/heydouga-4037-1002-4K.mp4",
@@ -201,6 +232,11 @@ CASES: list[object] = [
     _Case("/media/C0930-ki220519.mp4", number="C0930-KI220519", content_type=ContentType.UNCENSORED),
     _Case("/media/H0930-ki190101.mp4", number="H0930-KI190101", content_type=ContentType.UNCENSORED),
     _Case("/media/MCB3D-012.mp4", number="MCB3D-012", content_type=ContentType.UNCENSORED),
+    _Case("/media/MXX-13-1080p.mp4", definition="1080p", number="MXX-13", content_type=ContentType.UNCENSORED),
+    _Case("/media/[無碼]MCB-11.mp4", mosaic="uncensored", number="MCB-11", content_type=ContentType.UNCENSORED),
+    _Case("/media/MCBD-11-CD1.mp4", cd=1, number="MCBD-11", content_type=ContentType.UNCENSORED),
+    # 逐字前缀须连短横线相等, 同字母开头的其它厂牌番号仍是分类器的默认判定
+    _Case("/media/MERMAID-01.mp4", number="MERMAID-01", content_type=ContentType.CENSORED),
     # 纯数字后缀非站内写法 (该族后缀带字母段): 整段保留, 类型仍按无码前缀表
     _Case("/media/H4610-123.mp4", number="H4610-123", content_type=ContentType.UNCENSORED),
     # 单段 TH101 与短 FC2 同样非站内写法: 整段保留, 类型不从形态推断
@@ -326,7 +362,7 @@ CASES: list[object] = [
         content_type=ContentType.CENSORED,
     ),
     _Case("/media/SSIS-456 CD2.mp4", number="SSIS-456", content_type=ContentType.CENSORED),
-    _Case("/media/[HD]SSIS-456.mp4", definition="HD", number="SSIS-456", content_type=ContentType.CENSORED),
+    _Case("/media/[HD]SSIS-456.mp4", definition="720p", number="SSIS-456", content_type=ContentType.CENSORED),
     _Case(
         "/media/videos/MIDV-123-UC.mp4",
         has_subtitle=True,
@@ -425,6 +461,11 @@ INFER_CONTENT_TYPE_CASES: list[tuple[str, str | None, ContentType]] = [
     ("C0930-ki220519", None, ContentType.UNCENSORED),
     ("H0930-ki190101", None, ContentType.UNCENSORED),
     ("MCB3D-012", None, ContentType.UNCENSORED),
+    ("MCDV-30", None, ContentType.UNCENSORED),
+    ("MXX-13", None, ContentType.UNCENSORED),
+    ("MCB-11", None, ContentType.UNCENSORED),
+    ("MCBD-11", None, ContentType.UNCENSORED),
+    ("MERMAID-01", None, ContentType.CENSORED),
     ("FC2-123", None, ContentType.WESTERN),
     ("010115-001", None, ContentType.UNCENSORED),
     ("010115_001", None, ContentType.UNCENSORED),
@@ -477,6 +518,16 @@ UNCENSORED_CASES: list[tuple[str, bool]] = [
     ("DRG-123", True),
     ("DRGBD-045", True),
     ("SMDV-028", True),
+    # メルシーボークー 的发行前缀: 该社作品以完全無修正发行
+    # MER 不收录: 该前缀同时是有码作品线 (メビウス 2003), 数量更多, 维持默认的有码判定
+    ("MER-03", False),
+    ("MER-003", False),
+    ("MXX-13", True),
+    ("MCB-11", True),
+    ("MCBD-11", True),
+    # 前缀须连短横线一起相等: 同字母开头的其它厂牌番号不命中
+    ("MERMAID-01", False),
+    ("MCBRIDE-12", False),
     ("vixen.23.04.15", False),
     ("MIDV-123", False),
     ("SSIS-456", False),
@@ -610,3 +661,21 @@ VR_CASES: list[tuple[list[str], bool]] = [
 @pytest.mark.parametrize(("tags", "expected"), VR_CASES)
 def test_is_vr(tags: list[str], expected: bool) -> None:
     assert is_vr(tags) is expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("480p", "480p"),
+        ("480P", "480p"),
+        ("8k", "8K"),
+        ("SD", "480p"),
+        ("sd", "480p"),
+        ("Hd", "720p"),
+        ("2160P", None),
+        ("", None),
+        ("bogus", None),
+    ],
+)
+def test_canonical_definition(value: str, expected: str | None) -> None:
+    assert canonical_definition(value) == expected

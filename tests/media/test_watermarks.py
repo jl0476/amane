@@ -60,6 +60,15 @@ def test_user_file_wins(stem: str, tmp_path: Path) -> None:
     assert pixel == (0, 255, 0, 255)
 
 
+def test_missing_alias_file_falls_back_to_builtin(tmp_path: Path) -> None:
+    """用户目录里没有对应文件时仍取内置图, 不会因为查别名而落空."""
+    user_dir = tmp_path / "watermarks"
+    user_dir.mkdir()
+    img = load_stamp("480p", user_dir)
+    assert img is not None
+    assert img.getpixel((0, 0)) != (0, 255, 0, 255)
+
+
 def test_corrupt_user_falls_back(tmp_path: Path) -> None:
     user_dir = tmp_path / "watermarks"
     user_dir.mkdir()

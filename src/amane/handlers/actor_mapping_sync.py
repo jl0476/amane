@@ -112,9 +112,7 @@ class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingS
             existing = await self._repo.get_actor_mapping_source(name)
             if existing is None:
                 await self._repo.upsert_actor_mapping_source(
-                    ActorMappingSource(
-                        name=name, url=source_config.url, enabled=source_config.enabled
-                    )
+                    ActorMappingSource(name=name, url=source_config.url, enabled=source_config.enabled)
                 )
             elif existing.url != source_config.url or existing.enabled != source_config.enabled:
                 existing.url = source_config.url

@@ -717,6 +717,14 @@ export type AgentConfig = {
      */
     rate_limit?: number;
     /**
+     * Retry Initial S
+     */
+    retry_initial_s?: number;
+    /**
+     * Retry Max S
+     */
+    retry_max_s?: number;
+    /**
      * Sql Timeout Ms
      */
     sql_timeout_ms?: number;
@@ -842,7 +850,7 @@ export type AgentTraceResponse = {
     /**
      * Events
      */
-    events: Array<UserMessageRow | ReasoningDeltaRow | TextDeltaRow | ToolCallRow | ToolResultRow | RequestUsageRow | TurnUsageRow | ApprovalsRow | ErrorRow | CancelledRow>;
+    events: Array<UserMessageRow | ReasoningDeltaRow | TextDeltaRow | ToolCallRow | ToolResultRow | RequestUsageRow | TurnUsageRow | ApprovalsRow | RetriedRow | ErrorRow | CancelledRow>;
     /**
      * Turn Running
      */
@@ -3052,6 +3060,12 @@ export type MetadataBatchDeleteResponse = {
      * 不存在的 id 数量
      */
     missing: number;
+    /**
+     * Skipped
+     *
+     * 请求内重复的 id 数量; 已去重
+     */
+    skipped?: number;
 };
 
 /**
@@ -3104,6 +3118,12 @@ export type MetadataBatchScrapeResponse = {
      * 不存在的 id 数量
      */
     missing: number;
+    /**
+     * Skipped
+     *
+     * 请求内重复的 id 数量; 已去重
+     */
+    skipped?: number;
     /**
      * Task Ids
      *
@@ -3207,13 +3227,155 @@ export type MetadataDetailResponse = {
 export type MetadataField = 'title' | 'original_title' | 'plot' | 'original_plot' | 'actors' | 'directors' | 'tags' | 'series' | 'release' | 'runtime' | 'publisher' | 'studio' | 'poster_urls' | 'thumb_urls' | 'trailer_urls' | 'extrafanart' | 'score';
 
 /**
+ * MetadataListItem
+ *
+ * 列表与语义检索的条目: 不含 raw / field_sources, 详情才返回全量.
+ */
+export type MetadataListItem = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Number
+     */
+    number: string;
+    content_type: ContentType;
+    /**
+     * Title
+     */
+    title?: string | null;
+    /**
+     * Original Title
+     */
+    original_title?: string | null;
+    /**
+     * Actors
+     */
+    actors?: Array<string>;
+    /**
+     * Studio
+     */
+    studio?: string | null;
+    /**
+     * Publisher
+     */
+    publisher?: string | null;
+    /**
+     * Release
+     */
+    release?: string | null;
+    /**
+     * Runtime
+     */
+    runtime?: number | null;
+    /**
+     * Tags
+     */
+    tags?: Array<string>;
+    /**
+     * Series
+     */
+    series?: string | null;
+    /**
+     * Plot
+     */
+    plot?: string | null;
+    /**
+     * Original Plot
+     */
+    original_plot?: string | null;
+    /**
+     * Directors
+     */
+    directors?: Array<string>;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
+    /**
+     * Thumb Url
+     */
+    thumb_url?: string | null;
+    /**
+     * Trailer Url
+     */
+    trailer_url?: string | null;
+    /**
+     * Extrafanart
+     */
+    extrafanart?: Array<string>;
+    /**
+     * Score
+     */
+    score?: number | null;
+    /**
+     * Vr
+     */
+    vr?: boolean;
+    /**
+     * Poster Urls
+     */
+    poster_urls?: Array<string>;
+    /**
+     * Thumb Urls
+     */
+    thumb_urls?: Array<string>;
+    /**
+     * Trailer Urls
+     */
+    trailer_urls?: Array<string>;
+    /**
+     * Extrafanart Urls
+     */
+    extrafanart_urls?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Scores
+     */
+    scores?: {
+        [key: string]: number;
+    };
+    /**
+     * External Ids
+     */
+    external_ids?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Source Urls
+     */
+    source_urls?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Locked Fields
+     */
+    locked_fields?: Array<MetadataField>;
+    /**
+     * File Count
+     */
+    file_count?: number;
+    file_phase?: FilePhaseSummary;
+    /**
+     * Created At
+     */
+    created_at?: string | null;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+};
+
+/**
  * MetadataListResponse
  */
 export type MetadataListResponse = {
     /**
      * Items
      */
-    items: Array<MetadataResponse>;
+    items: Array<MetadataListItem>;
     /**
      * Total
      */
@@ -3354,6 +3516,8 @@ export type MetadataPartial = {
 
 /**
  * MetadataResponse
+ *
+ * 详情与单条写接口的全量条目: 在列表项之上补 raw / field_sources / 多语种与 website.
  */
 export type MetadataResponse = {
     /**
@@ -3474,6 +3638,23 @@ export type MetadataResponse = {
         [key: string]: unknown;
     };
     /**
+     * Locked Fields
+     */
+    locked_fields?: Array<MetadataField>;
+    /**
+     * File Count
+     */
+    file_count?: number;
+    file_phase?: FilePhaseSummary;
+    /**
+     * Created At
+     */
+    created_at?: string | null;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
+    /**
      * Field Sources
      */
     field_sources?: {
@@ -3495,23 +3676,6 @@ export type MetadataResponse = {
     raw?: {
         [key: string]: unknown;
     };
-    /**
-     * Locked Fields
-     */
-    locked_fields?: Array<MetadataField>;
-    /**
-     * File Count
-     */
-    file_count?: number;
-    file_phase?: FilePhaseSummary;
-    /**
-     * Created At
-     */
-    created_at?: string | null;
-    /**
-     * Updated At
-     */
-    updated_at?: string | null;
 };
 
 /**
@@ -3541,6 +3705,36 @@ export type MetadataUserTagsRequest = {
      * attach 为并入, detach 为移除; 两者均幂等
      */
     action: 'attach' | 'detach';
+};
+
+/**
+ * MetadataUserTagsResponse
+ */
+export type MetadataUserTagsResponse = {
+    /**
+     * Changed
+     *
+     * 至少一处挂载关系发生变更的条目数
+     */
+    changed: number;
+    /**
+     * Unchanged
+     *
+     * 已处于目标态、未修改的条目数
+     */
+    unchanged: number;
+    /**
+     * Missing
+     *
+     * 不存在的条目 id 数
+     */
+    missing: number;
+    /**
+     * Skipped
+     *
+     * 请求内重复的条目 id 数量; 已去重
+     */
+    skipped?: number;
 };
 
 /**
@@ -3859,10 +4053,6 @@ export type NfoConfig = {
      * Score
      */
     score?: boolean;
-    /**
-     * Criticrating
-     */
-    criticrating?: boolean;
     /**
      * Country
      */
@@ -4896,6 +5086,40 @@ export type RescrapeSubmission = {
 export type RescrapeTarget = 'metadata' | 'actor';
 
 /**
+ * RetriedRow
+ *
+ * 一次失败请求的重试记录; 成功的那次不留行.
+ *
+ * 重试可能持续很久, 既不加行也不报错时页面只有转圈, 分不清是卡住还是在等.
+ */
+export type RetriedRow = {
+    /**
+     * Seq
+     */
+    seq?: number | null;
+    /**
+     * At
+     */
+    at?: string;
+    /**
+     * Type
+     */
+    type: 'retried';
+    /**
+     * Attempt
+     */
+    attempt: number;
+    /**
+     * Delay Ms
+     */
+    delay_ms: number;
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
  * RoutineType
  */
 export type RoutineType = 'cleanup' | 'upscale' | 'r18_import' | 'rescrape' | 'semantic_index' | 'actor_mapping_sync';
@@ -5579,19 +5803,19 @@ export type ScrapingConfig = {
      * Content Routes
      */
     content_routes?: {
-        [key in ContentType]?: Array<'airav' | 'avbase' | 'avsox' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'giga' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'official' | 'prestige' | 'r18dev' | 'theporndb' | 'xcity'>;
+        [key in ContentType]?: Array<'10musume' | '1pondo' | 'airav' | 'avbase' | 'avsox' | 'c0930' | 'caribbeancom' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'giga' | 'h0930' | 'h4610' | 'heyzo' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'muramura' | 'official' | 'pacopacomama' | 'prestige' | 'r18dev' | 'theporndb' | 'xcity'>;
     };
     /**
      * Field Priority
      */
     field_priority?: {
-        [key in MetadataField]?: Array<'airav' | 'avbase' | 'avsox' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'giga' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'official' | 'prestige' | 'r18dev' | 'theporndb' | 'xcity'>;
+        [key in MetadataField]?: Array<'10musume' | '1pondo' | 'airav' | 'avbase' | 'avsox' | 'c0930' | 'caribbeancom' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'giga' | 'h0930' | 'h4610' | 'heyzo' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'muramura' | 'official' | 'pacopacomama' | 'prestige' | 'r18dev' | 'theporndb' | 'xcity'>;
     };
     /**
      * Field Blacklist
      */
     field_blacklist?: {
-        [key in MetadataField]?: Array<'airav' | 'avbase' | 'avsox' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'giga' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'official' | 'prestige' | 'r18dev' | 'theporndb' | 'xcity'>;
+        [key in MetadataField]?: Array<'10musume' | '1pondo' | 'airav' | 'avbase' | 'avsox' | 'c0930' | 'caribbeancom' | 'dahlia' | 'dmm' | 'faleno' | 'fc2' | 'fc2club' | 'fc2ppvdb' | 'freejavbt' | 'getchu' | 'giga' | 'h0930' | 'h4610' | 'heyzo' | 'iqqtv' | 'jav321' | 'javbus' | 'javdb' | 'javlibrary' | 'kin8' | 'mgstage' | 'muramura' | 'official' | 'pacopacomama' | 'prestige' | 'r18dev' | 'theporndb' | 'xcity'>;
     };
     /**
      * Field Language
@@ -5827,7 +6051,7 @@ export type SemanticDiagnosticsResponse = {
 /**
  * SemanticHitInfo
  *
- * 语义检索的命中图片: 与列表项按 id 对应, 不扩展 ``MetadataResponse`` 本身.
+ * 语义检索的命中图片: 与列表项按 id 对应, 不扩展列表项模型本身.
  */
 export type SemanticHitInfo = {
     /**
@@ -6878,6 +7102,10 @@ export type UserMessageRow = {
      * Text
      */
     text: string;
+    /**
+     * Message Id
+     */
+    message_id?: string | null;
 };
 
 /**
@@ -7493,7 +7721,7 @@ export type ListMediaData = {
         /**
          * Definition
          *
-         * Filter by definition (8K/4K/1080p/…)
+         * Filter by definition (8K/4K/1440p/1080p/720p/480p; SD/HD aliases)
          */
         definition?: string | null;
         /**
@@ -7792,7 +8020,7 @@ export type ListMetadataData = {
         /**
          * Definition
          *
-         * Filter by linked file definition (8K/4K/1080p/…)
+         * Filter by linked file definition (8K/4K/1440p/1080p/720p/480p; SD/HD aliases)
          */
         definition?: string | null;
         /**
@@ -7899,7 +8127,7 @@ export type BatchMetadataUserTagsResponses = {
     /**
      * Successful Response
      */
-    200: UserTagLinksResponse;
+    200: MetadataUserTagsResponse;
 };
 
 export type BatchMetadataUserTagsResponse = BatchMetadataUserTagsResponses[keyof BatchMetadataUserTagsResponses];
@@ -9407,7 +9635,12 @@ export type DeleteFacetData = {
          */
         facet_id: number;
     };
-    query?: never;
+    query?: {
+        /**
+         * Add Rule
+         */
+        add_rule?: boolean;
+    };
     url: '/api/facets/{kind}/{facet_id}';
 };
 

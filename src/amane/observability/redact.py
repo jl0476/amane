@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from sqlalchemy.engine.url import make_url
 
 from ..net.redact import redact_proxy as net_redact_proxy
+from ..net.redact import redact_proxy_marked as net_redact_proxy_marked
 from .models import REDACTION_PLACEHOLDER
 
 # scrape 回放只需这些 section; watcher/worker/logging/sr 对解析无贡献
@@ -51,6 +52,9 @@ def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:
                     return True
     llm = hot_dump.get("llm")
     if isinstance(llm, dict) and llm.get("api_key"):
+        return True
+    agent = hot_dump.get("agent")
+    if isinstance(agent, dict) and agent.get("api_key"):
         return True
     media_server = hot_dump.get("media_server")
     if isinstance(media_server, dict) and media_server.get("api_key"):
@@ -97,7 +101,7 @@ def redact_hot(data: dict[str, Any]) -> dict[str, Any]:
                     site_cfg["api_token"] = REDACTION_PLACEHOLDER
                 # 站点代理的 userinfo 里常是口令, 与全局代理同样处理.
                 if site_cfg.get("proxy"):
-                    site_cfg["proxy"] = redact_proxy(str(site_cfg["proxy"]))
+                    site_cfg["proxy"] = net_redact_proxy_marked(str(site_cfg["proxy"]))
 
     llm = out.get("llm")
     if isinstance(llm, dict) and llm.get("api_key"):
@@ -107,9 +111,13 @@ def redact_hot(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(media_server, dict) and media_server.get("api_key"):
         media_server["api_key"] = REDACTION_PLACEHOLDER
 
+    agent = out.get("agent")
+    if isinstance(agent, dict) and agent.get("api_key"):
+        agent["api_key"] = REDACTION_PLACEHOLDER
+
     network = out.get("network")
     if isinstance(network, dict) and network.get("proxy"):
-        network["proxy"] = redact_proxy(str(network["proxy"]))
+        network["proxy"] = net_redact_proxy_marked(str(network["proxy"]))
 
     r18 = out.get("r18")
     if isinstance(r18, dict):
@@ -139,7 +147,8 @@ def redact_hot(data: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-_SECRET_KEY_PARTS = ("api_key", "apikey", "token", "secret", "password", "cookie", "credential", "dsn")
+# proxy 也在此列: 代理地址带 userinfo 时本身就是凭据.
+_SECRET_KEY_PARTS = ("api_key", "apikey", "token", "secret", "password", "cookie", "credential", "dsn", "proxy")
 
 
 def _is_secret_key(key: object) -> bool:

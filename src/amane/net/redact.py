@@ -39,8 +39,33 @@ def redact_proxy(proxy: str) -> str:
     except ValueError:
         return REDACTION_PLACEHOLDER
     if not host:
+        # "http://user:pass@" 这类输入 host 解析为空但 userinfo 仍可能带凭据, 原样返回等于把口令交出去.
         return REDACTION_PLACEHOLDER
-    netloc = host if port is None else f"{host}:{port}"
+    # netloc 保真重组: hostname 属性会剥掉 IPv6 的方括号, 直接用 host 拼会产出非法地址
+    # ("socks5://::1:1080"). 剥 userinfo 只取 "@" 之后的 authority, 其余形态原样保留.
+    userinfo, sep, authority = parts.netloc.rpartition("@")
+    if not (sep and userinfo):
+        return proxy
+    return urlunsplit((parts.scheme, authority, parts.path, parts.query, parts.fragment))
+
+
+def redact_proxy_marked(proxy: str) -> str:
+    """同 :func:`redact_proxy`, 但 userinfo 位置保留占位符: 配置导出的读者需要看出「这里有凭据被抹了」.
+
+    剥掉 userinfo 会得到另一个合法地址, 读 config.hot.json 的人会以为那就是原配置; 占位形式
+    只用于只读展示, 不回写配置.
+    """
+    try:
+        parts = urlsplit(proxy)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return REDACTION_PLACEHOLDER
+    if not host:
+        return REDACTION_PLACEHOLDER
+    userinfo, sep, _ = parts.netloc.rpartition("@")
+    marked = f"{REDACTION_PLACEHOLDER}@" if sep and userinfo else ""
+    netloc = marked + (host if port is None else f"{host}:{port}")
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 

@@ -2,6 +2,8 @@
 
 文件名与 FileInfo 相位对齐 (全小写): subtitle / uncensored / cracked / leaked,
 以及分辨率 `definition.casefold()` (内置覆盖 DEFINITION_VALUES 的每一档).
+档位名先归一, 旧名 (`sd` / `hd`) 仍可作 stem 或文件名: 用户目录整层优先, 层内先规范名再别名,
+因此只替换了 `sd.png` 的用户不会被内置的 `480p.png` 抢先生效.
 缺文件则跳过该枚, 不回退文字. 有码 / VR / 3D 无对应相位, 不内置.
 
 查找链 (custom_folder 非 None 时完全替代 — 其余各级不参与):
@@ -30,6 +32,7 @@ logger = structlog.get_logger()
 
 USER_DIRNAME = "watermarks"
 DEFAULT_STYLE = BUILTIN_WATERMARK_STYLE
+
 
 _STEM_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789")
 

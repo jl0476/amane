@@ -140,7 +140,7 @@ payload 键缺失 = 继承, 键存在 = 覆盖; 禁止 JSON null, 可空字段�
 - **`download_images`**: 是否经 ResourceStore 缓存头像 (URL 仍为远端 locator).
 - **`auto_scrape`**: 影片刮削成功后自动链式入队该片演员的 `ACTOR_SCRAPE` 任务; 见 [task-system.md](task-system.md).
 - **`auto_push`**: 演员刮削成功后链式入队该演员的 `ACTOR_PUSH`; `media_server` 未配置时静默跳过, 推送失败不回溯父任务.
-- **`gfriends_repo`**: gFriends 仓库 URL, Filetree 缓存在 `data_dir`.
+- **`gfriends_repo`**: gFriends 仓库 URL, Filetree 缓存与 ETag 记录都位于 `data_dir`.
 
 跨角色站点的内置站名仍被 section validator 拒绝; 插件 id 在解析期只做格式校验 (合法 namespaced id), 存在性 / 能力 / 启用性在显式写入期由 `validate_hot_settings` 的 strict 引用校验拒绝, 生命周期路径仅记录 warning (分层契约见 [plugins.md](plugins.md)). 发请求前仍按 `Actor.gender` 与站点性别覆盖再过滤 (见 [crawlers.md](crawlers.md)).
 

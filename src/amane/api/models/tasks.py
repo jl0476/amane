@@ -138,7 +138,7 @@ class TaskBatchAction(StrEnum):
 
 class TaskBatchRequest(BaseModel):
     action: TaskBatchAction
-    task_ids: list[int] | None = Field(default=None, min_length=1)
+    task_ids: list[int] | None = Field(default=None, min_length=1, max_length=1000)
     """按 ID 操作; 与 status/type 互斥."""
     status: list[TaskStatus] | None = Field(default=None, min_length=1)
     """与列表查询同形; 未传则不限. 与 task_ids 互斥."""
@@ -352,6 +352,7 @@ class TaskBatchSubmitResponse(BaseModel):
     """与同请求内前面某条语义重复 (同番号同文件 / 同演员) 而丢弃的条数."""
     task_ids: list[int]
     """与请求同序, 已去掉被丢弃的条目."""
+
 
 class TaskVerifyResponse(BaseModel):
     """GET /api/tasks/{id}/verify: 整理任务产物的定向巡检报告 (只读)."""

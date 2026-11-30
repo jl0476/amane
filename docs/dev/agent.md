@@ -22,6 +22,8 @@
 
 写操作工具按域分组为 `Capability`, 清单在 `src/amane/agent/capabilities.py`, 内置助理与外部派发共用同一份 (两侧必须一致, 只登记一处才不会漂移). **不做延迟载入**: 每个请求都声明全部工具. 兼容端点 (DeepSeek 等) 没有「声明了但不开放」的通道, 逐次载入只能通过修改 `tools` 实现, 而工具定义渲染在 system 之后、对话之前, 每载入一次即重读整段对话前缀; 全量声明的固定前缀恒定不变, 首轮即命中缓存. 不经由 HTTP 自调用. `AgentDeps.bridge` 提供库路径边界 / watcher / 取消运行中任务 / 语义检索 / 识别词提供者回调.
 
+`agent/tool_schema.py::ToolSchemaCapability` 收敛发给上游的工具定义, 挂在 `runtime.py::build_agent` 的 `capabilities`. pydantic-ai 逐工具推断 strict, 同一请求里混有 strict 与非 strict 工具会被部分中转站判为非法请求; 故统一 `strict=False`, 不置 `True` (strict 下带默认值的参数必须进 `required`, 会把可选参数变成必填). 取值为 `False` 的 `additionalProperties` 一并删除 — 多余字段由 pydantic 本地校验拒绝, `true` 与子 schema 表达开放结构则保留.
+
 | `id` | 覆盖 |
 |------|------|
 | `metadata-ops` | 修改字段、字段锁、合并、user tag、刮削入队、删除 |
@@ -58,7 +60,7 @@ MANUAL 写入会把所改字段并入锁集合 (见 [data-model.md](data-model.m
 
 `actor-ops` 的别名工具对应别名模型 (见 [data-model.md](data-model.md) 演员身份): 别名是一对多行, `resolve_actor_name` 多命中即歧义, 应交由用户决定; `set_actor_display_name` 与 `facet-identity.rename_facet(kind=actor)` 等价, 二者任一即可, 不允许重复调用. `PATCH /config` **不**暴露为工具.
 
-`feed-ops` 只通过 `FeedService.poll_one` 触发远程拉取; 新条目是否入队 SCRAPE 由 Feed 的 `auto_enqueue` 决定, Agent 不在工具内解析 RSS 或直接运行刮削. 删除源或删除条目历史须批准. 条目 `scrape` 沿用该 Feed 当前配置, 语义见 [feeds.md](feeds.md).
+`feed-ops` 的 `create_feed` 允许 `name` 留空, 首次成功拉取会写入源自带标题 (`scheduler/feeds.py`), 该约束只写在工具描述里: 字段说明与工具描述都注入模型, 同一约束不写两处. 它只通过 `FeedService.poll_one` 触发远程拉取; 新条目是否入队 SCRAPE 由 Feed 的 `auto_enqueue` 决定, Agent 不在工具内解析 RSS 或直接运行刮削. 删除源或删除条目历史须批准. 条目 `scrape` 沿用该 Feed 当前配置, 语义见 [feeds.md](feeds.md).
 
 `schedule-ops` 创建时只接受 `RoutineSubmission`; 更新只允许 `name` / `cron` / `enabled`, 任务类型或 payload 变化须删除后重建. `trigger_schedule` 只把 `next_run` 设为当前时间, 实际 Task 由 `CronScheduler` 下一次 tick 创建, 不是同步执行.
 
@@ -84,9 +86,11 @@ MANUAL 写入会把所改字段并入锁集合 (见 [data-model.md](data-model.m
 | **AG-UI** | `POST /agent/sessions/{id}/agui` 启动后台回合并订阅; `GET .../agui/events` 只跟随回放行; `POST .../agui/cancel` 终止 |
 | `/ws` | 任务日志等广播 — **不**承载对话 |
 
-回合在服务端运行完毕: **客户端断连不取消**, 只有显式 `cancel` 才终止任务并落 `cancelled` 行. 事件先落盘再分发给订阅者; 每条 AG-UI 事件同时展开为回放行, 页面据此重建气泡 (协议本身没有历史回放), 模型上下文只认 `messages.json`. 行是**已成形的展示事实** (协议里的参数增量、结果配对、未决中断都在后端定形), 页面只按到达顺序折叠; 联合经 OpenAPI 生成前端类型, 改行模型即在前端编译期暴露. 页面重挂载 (刷新 / 切页) 后本地流已断, 由 `GET .../agui/events?after_seq=` 续上: 它只跟随回放行 (**不**启动回合, 故进行中的回合也不 409), 发的是回放行本身而非 POST 通道的 AG-UI 投影, 流关闭即回合已结束; 页面发起的回合同样跟随它 (展示只认回放行), 此时订阅可能赶在服务端登记回合之前打开而空转即返, 由客户端在回合未收尾时重开接上.
+回合在服务端运行完毕: **客户端断连不取消**, 只有显式 `cancel` 才终止任务并落 `cancelled` 行. 取消与失败一样要在此时把 `messages.json` 落到已产出的部分 (失败经适配器收成 `RUN_ERROR` 事件而非抛出, 故在收到该事件时落盘) (`RunCancelled` 的取消态挂在异常上, 未产出结果的工具调用已补成中断回执): 页面已把这段展示给用户, 历史缺一截就会让下一轮凭空少掉前文. 事件先落盘再分发给订阅者; 每条 AG-UI 事件同时展开为回放行, 页面据此重建气泡 (协议本身没有历史回放), 模型上下文只认 `messages.json`. 行是**已成形的展示事实** (协议里的参数增量、结果配对、未决中断都在后端定形), 页面只按到达顺序折叠; 联合经 OpenAPI 生成前端类型, 改行模型即在前端编译期暴露. 页面重挂载 (刷新 / 切页) 后本地流已断, 由 `GET .../agui/events?after_seq=` 续上: 它只跟随回放行 (**不**启动回合, 故进行中的回合也不 409), 发的是回放行本身而非 POST 通道的 AG-UI 投影, 流关闭即回合已结束; 页面发起的回合同样跟随它 (展示只认回放行), 此时订阅可能赶在服务端登记回合之前打开而空转即返, 由客户端在回合未收尾时重开接上.
 
-审批的待批态由 `approvals` 行给出: 三条可控终止路径 (正常结束 / 取消 / 失败) 各发一条快照, **空列表即已无未决** (后条覆盖前条), 页面把它写进消息 metadata 供 runtime 恢复审批入口. `RUN_FINISHED.usage` 由端点补 — 协议有这个字段而官方适配器不填; 客户端解析器会丢弃该字段, 页面从回放行取同一份数据. 用量分两级成行, 都在其事实发生时写入, 不允许推迟到回合收尾: 逐请求的 `request_usage` 随该次响应完成即写 (位于这次响应的正文与工具调用之后、工具执行之前), 回合的 `turn_usage` 随 `RUN_FINISHED` 写; 耗时为该次请求与其响应的时间戳之差. 客户端重放整段会话时, 服务端按**用户输入**切分并裁掉已入库的部分 — 工具回合在两侧的消息分组不同, 逐条比对全部消息必然错位.
+正文里内嵌的 `<think>` 由 `agent/reasoning.py` 在**读**回放行时改道为 `reasoning_delta`: SDK 只在整段增量恰好等于开始标签时才切 ThinkingPart, 标签与正文粘在同一段 token 里就整段落进正文, 用户直接看到思维链. 读时切分让已落盘的历史会话无需重跑就恢复正常, `events.jsonl` 与 `messages.json` 都不动 — 改模型上下文会让送回模型的历史与模型产出不一致. `/trace` 与跟随端点共用同一个改写器, 直播与刷新因此同形. 被标签切开的正文按段号分块 (`{message_id}#{段}`), 段号进 id 才不会让思维链之后的正文并回前一段; 没有标签时恒为第 0 段, 行逐字节不变.
+
+审批的待批态由 `approvals` 行给出: 三条可控终止路径 (正常结束 / 取消 / 失败) 各发一条快照, **空列表即已无未决** (后条覆盖前条), 页面把它写进消息 metadata 供 runtime 恢复审批入口. `RUN_FINISHED.usage` 由端点补 — 协议有这个字段而官方适配器不填; 客户端解析器会丢弃该字段, 页面从回放行取同一份数据. 用量分两级成行, 都在其事实发生时写入, 不允许推迟到回合收尾: 逐请求的 `request_usage` 随该次响应完成即写 (位于这次响应的正文与工具调用之后、工具执行之前), 回合的 `turn_usage` 随 `RUN_FINISHED` 写; 耗时为该次请求与其响应的时间戳之差. 客户端重放整段会话时, 服务端按**用户输入 id** 切分并裁掉已入库的部分 — 取消 / 失败的回合只在回放行留输入、不进 `messages.json`, 按条数比对必然错位并把旧输入再跑一轮; 工具回合在两侧的消息分组也不同, 逐条比对全部消息同样错位. 页面重建时沿用该 id, 重放才认得出同一条输入; 早于该字段写入的日志退回按文本序比对.
 
 ## Saved Query
 

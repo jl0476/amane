@@ -170,9 +170,7 @@ async def build_display_name_map(session) -> dict[str, str]:
         if actor.id is None:
             continue
         display_names[actor.name] = actor.id
-        for row in (
-            await session.exec(select(ActorAlias.name).where(ActorAlias.actor_id == actor.id))
-        ).all():
+        for row in (await session.exec(select(ActorAlias.name).where(ActorAlias.actor_id == actor.id))).all():
             name_owners.setdefault(row, set()).add(actor.id)
     out: dict[str, str] = {}
     for name, ids in name_owners.items():

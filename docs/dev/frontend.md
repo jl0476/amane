@@ -64,11 +64,11 @@
 
 ## 海报栅格
 
-片库 grid 短边锚定 (`layout="adaptive"`, 行切分见 `lib/media/adaptive.ts`), 演员墙与分类详情列宽相等. 两者都靠图片加载后的自然尺寸取比例: 缓存在 `lib/media/poster-image.ts`, 键是卡片实际请求的地址, 跨路由复用, 首屏混合比例的页面因此只重排一次. `ProxyImage` 的每个渲染分支都必须转发 `onLoad` / `onError`, 否则拿不到比例, 失败也不退化为番号占位.
+片库 grid 短边锚定 (`layout="adaptive"`, 行切分见 `lib/media/adaptive.ts`), 演员墙与分类详情列宽相等. 两者都按图片加载后的自然尺寸取比例, 缓存在 `lib/media/poster-image.ts`, 键是卡片实际请求的地址, 跨路由复用, 首屏混合比例的页面因此只重排一次. 自适应栅格另需复用上次测得的容器宽度: 行切分依赖它, 首帧没有行就没有高度, 路由回退的滚动恢复会被限制为列表顶部; 片库、演员墙、演员作品与分类详情的 infinite query 另以 `lib/infinite-list.ts` 的 `BROWSE_GC_TIME` 保留已加载页, 库默认的 5 分钟过期后同样只剩第一页. `ProxyImage` 的每个渲染分支都必须转发 `onLoad` / `onError`, 否则拿不到比例, 失败也不退化为番号占位. 四个浏览栅格的哨兵按一屏预取 (`GRID_PREFETCH_MARGIN`), 并在每页到达后重建观察器: 交叉状态不变时观察器不再回调, 追加一页后哨兵仍在预取区内就会停在底部不再取页.
 
 ## 窄屏
 
-**视口高度统一经 `--amane-vh`**: 默认 `100vh`, 入口检测到 `dvh` 时替换成 `100dvh`. 禁止在样式或组件属性里写死 `dvh` — Chromium < 108 的 WebView 会整条丢弃含它的声明; 第三方样式 (Mantine) 里的 `dvh` 由构建期替换成同一变量.
+**视口高度统一经 `--amane-vh`**: 默认 `100vh`, 入口检测到 `dvh` 时替换成 `100dvh`. 禁止在样式或组件属性里写死 `dvh` — Chromium < 108 的 WebView 会整条丢弃含它的声明; 第三方样式 (Mantine) 里的 `dvh` 由构建期替换成同一变量. 浮层另取 `--amane-vv-top` / `--amane-vvh` (入口按 `visualViewport.offsetTop` 与 `height` 实时写入; 主题里 Drawer 的定位容器上沿与高度即取它们): 软键盘只缩小视觉视口, 布局视口是否跟着缩、是否被上推由内核决定, 贴布局视口绝对定位的浮层会随键盘跳动, 或在键盘上方留出与上推量同高的空白.
 
 **CSS 数学表达式只能经 `style` 写入**, 禁止作为 Mantine 样式属性的值: 样式属性把字符串中的裸数字视为像素并除以 16 转成 rem, 于是 `calc()` 内出现长度相乘, 该声明在计算时判为无效并退回初始值. 只有以 `calc(` / `clamp(` 开头的字符串原样透传.
 
@@ -80,7 +80,7 @@
 
 ## Schema 表单
 
-Settings、任务提交、定时创建、metadata 编辑共用 `components/schema-form/`: Pydantic → OpenAPI → FieldRouter; `x-*` 清单见 `schema/types.ts`, 字段控件细节见该目录与字段注释.
+Settings、任务提交、定时创建、metadata 编辑共用 `components/schema-form/`: Pydantic → OpenAPI → FieldRouter; `x-*` 清单见 `schema/types.ts`, 字段控件细节见该目录与字段注释. 数值字段不设 `min` / `max` / `step`: 越界值由表单校验在字段下方提示, 控件既不钳位也不提供微调箭头, 这是既定形态而非遗漏的参数.
 
 `SchemaForm` 双模式 `patch` (dirty 门控, 只提交 diff) / `create` (完整值); dirty 保存条用 `affix` 固定于视口底, 编辑弹窗里必须抬到 Modal 之上. 空值编码统一经 `schema-form/encode.ts` (按 Create / 列 schema 判空), `x-frozen-keys` 必须保留全部 key; 不允许对着 PATCH partial schema 编码, 手写 Library / Feed 表单经同一个编码器出 body. 任务与定时提交用 `DiscriminatedSchemaForm`; 短枚举共用 `EnumToggle`, 定时 cron 用 `CronPicker` (产出 5-field, 与后端 croniter 一致).
 
@@ -88,7 +88,7 @@ Settings、任务提交、定时创建、metadata 编辑共用 `components/schem
 
 `/` 的实现边界见 [agent.md](agent.md). 前端四点: 对话经 AG-UI (`@ag-ui/client` + `@assistant-ui/react-ag-ui`), 不经 hey-api 也不经 `/ws`, 且 `@ag-ui/client` 必须停留在 0.0.x —— react-ag-ui 的 peer 依赖为 `^0.0.59`, 1.x 调整了 `Message` 内容部件的类型, 与之不兼容; 请求统一经由 `lib/api-token.ts` 的 `apiFetch` (纯透传, 只把 401 转成登录门); 读 assistant-ui 线程状态的 hook (`useAuiState` / `useAgUi*`) 须在 `AssistantRuntimeProvider` 之内 — 持有 provider 的那个组件读不到, 要另起子组件; 展示只认回放行 — `lib/agent/trace.ts::foldTrace` 的产物直接渲染, 本页发起的回合也跟随 `.../agui/events` (从 `after_seq` 接上, 回合未收尾时重开), 运行时的消息虽同步同一份 fold 但不参与渲染, 因此直播与刷新同形, 决不允许另建一份消息状态.
 
-渲染侧的流式提示按「回合是否在跑」推导, 不来自部件状态, 且只给末条消息: 末段正文带光标, 未拿到回执的工具卡片与仍在产出的活动块显示转圈. 活动块 (一段连续的思考与工具调用) 一律收起, 不设条数阈值; 正文不入块 — 夹在工具与思考之间的回复因此照常显示, 活动被正文切成若干块, 块内的思考段与工具调用各自成条 (标题分别给首行摘要与工具名). 块标题给块内计数与产出状态 (思考中 / 工具运行中), 收束后按回放行的 `at` 给块内耗时 (不足一秒报 `<1s`), 含未决审批时强制展开. 用量与回合总计都是该轮消息里的部件, 保留在各轮轮末.
+渲染侧的流式提示按「回合是否在跑」推导, 不来自部件状态, 且只给末条消息: 末段正文带光标, 未拿到回执的工具卡片与仍在产出的活动块显示转圈. 活动块 (一段连续的思考、工具调用与重试) 一律收起, 不设条数阈值; 正文不入块 — 夹在工具与思考之间的回复因此照常显示, 活动被正文切成若干块, 块内的各类内容各自成条, 可单独展开 (思考给首行摘要, 工具给名字, 重试给次数与等待时长). 块标题给块内计数与产出状态 (思考中 / 工具运行中), 收束后按回放行的 `at` 给块内耗时 (不足一秒报 `<1s`), 含未决审批时强制展开. 原始错误只在重试条展开后出现. 用量与回合总计都是该轮消息里的部件, 保留在各轮轮末.
 
 ## 实时与状态
 

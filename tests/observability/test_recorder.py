@@ -385,4 +385,4 @@ def test_build_record_zip_strips_site_proxy_password(tmp_path: Path, task: Task)
         raw = zf.read("task-42/config.hot.json")
         assert b"SITE-SECRET-PW" not in raw
         cfg = json.loads(raw)
-        assert cfg["scraping"]["site_config"]["dmm"]["proxy"] == "http://site.proxy.example.com:3128"
+        assert cfg["scraping"]["site_config"]["dmm"]["proxy"] == "http://***@site.proxy.example.com:3128"

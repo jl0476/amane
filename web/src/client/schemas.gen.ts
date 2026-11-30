@@ -961,6 +961,7 @@ export const ActorUserTagsRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Ids',
             description: '演员 ID 列表'
@@ -970,6 +971,7 @@ export const ActorUserTagsRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'User Tag Ids',
             description: '用户标签 ID 列表'
@@ -1133,6 +1135,20 @@ export const AgentConfigSchema = {
             minimum: 0.1,
             title: 'Rate Limit',
             default: 2
+        },
+        retry_initial_s: {
+            type: 'number',
+            maximum: 60,
+            minimum: 0.1,
+            title: 'Retry Initial S',
+            default: 1
+        },
+        retry_max_s: {
+            type: 'number',
+            maximum: 600,
+            minimum: 1,
+            title: 'Retry Max S',
+            default: 60
         },
         sql_timeout_ms: {
             type: 'integer',
@@ -1377,6 +1393,9 @@ export const AgentTraceResponseSchema = {
                         $ref: '#/components/schemas/ApprovalsRow'
                     },
                     {
+                        $ref: '#/components/schemas/RetriedRow'
+                    },
+                    {
                         $ref: '#/components/schemas/ErrorRow'
                     },
                     {
@@ -1391,6 +1410,7 @@ export const AgentTraceResponseSchema = {
                         error: '#/components/schemas/ErrorRow',
                         reasoning_delta: '#/components/schemas/ReasoningDeltaRow',
                         request_usage: '#/components/schemas/RequestUsageRow',
+                        retried: '#/components/schemas/RetriedRow',
                         text_delta: '#/components/schemas/TextDeltaRow',
                         tool_call: '#/components/schemas/ToolCallRow',
                         tool_result: '#/components/schemas/ToolResultRow',
@@ -2533,6 +2553,7 @@ export const FacetBatchRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Facet Ids',
             description: '分类 ID 列表'
@@ -2626,6 +2647,7 @@ export const FacetMergeRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Source Ids',
             description: '待合并的来源 facet id 列表'
@@ -2900,6 +2922,7 @@ export const FeedItemBatchRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Ids'
         }
@@ -3602,7 +3625,16 @@ export const HotSettingsSchema = {
                         'javdb',
                         'javbus',
                         'avsox',
-                        'freejavbt'
+                        'freejavbt',
+                        '1pondo',
+                        'caribbeancom',
+                        '10musume',
+                        'pacopacomama',
+                        'muramura',
+                        'h4610',
+                        'c0930',
+                        'h0930',
+                        'heyzo'
                     ],
                     western: [
                         'theporndb',
@@ -3623,6 +3655,32 @@ export const HotSettingsSchema = {
                     title: 'zh_cn'
                 },
                 site_config: {
+                    '10musume': {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
+                    '1pondo': {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
                     airav: {
                         cookie: {},
                         cooldown_seconds: 0,
@@ -3650,6 +3708,32 @@ export const HotSettingsSchema = {
                         use_proxy: true
                     },
                     avsox: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
+                    c0930: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
+                    caribbeancom: {
                         cookie: {},
                         cooldown_seconds: 0,
                         languages: [
@@ -3792,6 +3876,45 @@ export const HotSettingsSchema = {
                         use_browser: 'auto',
                         use_proxy: true
                     },
+                    h0930: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
+                    h4610: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
+                    heyzo: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
                     iqqtv: {
                         cookie: {},
                         cooldown_seconds: 0,
@@ -3896,7 +4019,33 @@ export const HotSettingsSchema = {
                         use_browser: 'auto',
                         use_proxy: true
                     },
+                    muramura: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
                     official: {
+                        cookie: {},
+                        cooldown_seconds: 0,
+                        languages: [
+                            'zh',
+                            'ja',
+                            'en'
+                        ],
+                        official_routes: {},
+                        rate_limit: 2,
+                        use_browser: 'auto',
+                        use_proxy: true
+                    },
+                    pacopacomama: {
                         cookie: {},
                         cooldown_seconds: 0,
                         languages: [
@@ -4029,7 +4178,6 @@ export const HotSettingsSchema = {
                 runtime: true,
                 votes: false,
                 score: true,
-                criticrating: true,
                 country: false,
                 mpaa: true,
                 mpaa_value: 'JP-18+',
@@ -4117,6 +4265,8 @@ export const HotSettingsSchema = {
                 model: 'gpt-4o-mini',
                 max_tokens: 128000,
                 rate_limit: 2,
+                retry_initial_s: 1,
+                retry_max_s: 60,
                 sql_timeout_ms: 5000,
                 result_cache_ttl_s: 3600,
                 result_cache_max_entries: 64,
@@ -6061,6 +6211,12 @@ export const MetadataBatchDeleteResponseSchema = {
             type: 'integer',
             title: 'Missing',
             description: '不存在的 id 数量'
+        },
+        skipped: {
+            type: 'integer',
+            title: 'Skipped',
+            description: '请求内重复的 id 数量; 已去重',
+            default: 0
         }
     },
     type: 'object',
@@ -6078,6 +6234,7 @@ export const MetadataBatchIdsRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Ids',
             description: 'Metadata ID 列表'
@@ -6097,6 +6254,7 @@ export const MetadataBatchScrapeRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Ids',
             description: 'Metadata ID 列表'
@@ -6140,6 +6298,12 @@ export const MetadataBatchScrapeResponseSchema = {
             type: 'integer',
             title: 'Missing',
             description: '不存在的 id 数量'
+        },
+        skipped: {
+            type: 'integer',
+            title: 'Skipped',
+            description: '请求内重复的 id 数量; 已去重',
+            default: 0
         },
         task_ids: {
             items: {
@@ -6345,11 +6509,305 @@ export const MetadataFieldSchema = {
     title: 'MetadataField'
 } as const;
 
+export const MetadataListItemSchema = {
+    properties: {
+        id: {
+            type: 'integer',
+            title: 'Id'
+        },
+        number: {
+            type: 'string',
+            title: 'Number'
+        },
+        content_type: {
+            $ref: '#/components/schemas/ContentType'
+        },
+        title: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Title'
+        },
+        original_title: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Original Title'
+        },
+        actors: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Actors',
+            default: []
+        },
+        studio: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Studio'
+        },
+        publisher: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Publisher'
+        },
+        release: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Release'
+        },
+        runtime: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Runtime'
+        },
+        tags: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Tags',
+            default: []
+        },
+        series: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Series'
+        },
+        plot: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Plot'
+        },
+        original_plot: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Original Plot'
+        },
+        directors: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Directors',
+            default: []
+        },
+        poster_url: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Poster Url'
+        },
+        thumb_url: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Thumb Url'
+        },
+        trailer_url: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Trailer Url'
+        },
+        extrafanart: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Extrafanart',
+            default: []
+        },
+        score: {
+            anyOf: [
+                {
+                    type: 'number'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Score'
+        },
+        vr: {
+            type: 'boolean',
+            title: 'Vr',
+            default: false
+        },
+        poster_urls: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Poster Urls',
+            default: []
+        },
+        thumb_urls: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Thumb Urls',
+            default: []
+        },
+        trailer_urls: {
+            items: {
+                type: 'string'
+            },
+            type: 'array',
+            title: 'Trailer Urls',
+            default: []
+        },
+        extrafanart_urls: {
+            additionalProperties: true,
+            type: 'object',
+            title: 'Extrafanart Urls',
+            default: {}
+        },
+        scores: {
+            additionalProperties: {
+                type: 'number'
+            },
+            type: 'object',
+            title: 'Scores',
+            default: {}
+        },
+        external_ids: {
+            additionalProperties: true,
+            type: 'object',
+            title: 'External Ids',
+            default: {}
+        },
+        source_urls: {
+            additionalProperties: true,
+            type: 'object',
+            title: 'Source Urls',
+            default: {}
+        },
+        locked_fields: {
+            items: {
+                $ref: '#/components/schemas/MetadataField'
+            },
+            type: 'array',
+            title: 'Locked Fields',
+            default: []
+        },
+        file_count: {
+            type: 'integer',
+            title: 'File Count',
+            default: 0
+        },
+        file_phase: {
+            $ref: '#/components/schemas/FilePhaseSummary'
+        },
+        created_at: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Created At'
+        },
+        updated_at: {
+            anyOf: [
+                {
+                    type: 'string',
+                    format: 'date-time'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Updated At'
+        }
+    },
+    type: 'object',
+    required: [
+        'id',
+        'number',
+        'content_type'
+    ],
+    title: 'MetadataListItem',
+    description: '列表与语义检索的条目: 不含 raw / field_sources, 详情才返回全量.'
+} as const;
+
 export const MetadataListResponseSchema = {
     properties: {
         items: {
             items: {
-                $ref: '#/components/schemas/MetadataResponse'
+                $ref: '#/components/schemas/MetadataListItem'
             },
             type: 'array',
             title: 'Items'
@@ -6402,6 +6860,7 @@ export const MetadataMergeEntriesRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Source Ids',
             description: '待合并的 Metadata ID 列表; 按顺序补入 raw 快照'
@@ -6918,35 +7377,6 @@ export const MetadataResponseSchema = {
             title: 'Source Urls',
             default: {}
         },
-        field_sources: {
-            additionalProperties: true,
-            type: 'object',
-            title: 'Field Sources',
-            default: {}
-        },
-        field_languages: {
-            additionalProperties: true,
-            type: 'object',
-            title: 'Field Languages',
-            default: {}
-        },
-        website: {
-            anyOf: [
-                {
-                    type: 'string'
-                },
-                {
-                    type: 'null'
-                }
-            ],
-            title: 'Website'
-        },
-        raw: {
-            additionalProperties: true,
-            type: 'object',
-            title: 'Raw',
-            default: {}
-        },
         locked_fields: {
             items: {
                 $ref: '#/components/schemas/MetadataField'
@@ -6986,6 +7416,35 @@ export const MetadataResponseSchema = {
                 }
             ],
             title: 'Updated At'
+        },
+        field_sources: {
+            additionalProperties: true,
+            type: 'object',
+            title: 'Field Sources',
+            default: {}
+        },
+        field_languages: {
+            additionalProperties: true,
+            type: 'object',
+            title: 'Field Languages',
+            default: {}
+        },
+        website: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Website'
+        },
+        raw: {
+            additionalProperties: true,
+            type: 'object',
+            title: 'Raw',
+            default: {}
         }
     },
     type: 'object',
@@ -6994,7 +7453,8 @@ export const MetadataResponseSchema = {
         'number',
         'content_type'
     ],
-    title: 'MetadataResponse'
+    title: 'MetadataResponse',
+    description: '详情与单条写接口的全量条目: 在列表项之上补 raw / field_sources / 多语种与 website.'
 } as const;
 
 export const MetadataSortFieldSchema = {
@@ -7019,6 +7479,7 @@ export const MetadataUserTagsRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Ids',
             description: 'Metadata ID 列表'
@@ -7028,6 +7489,7 @@ export const MetadataUserTagsRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'User Tag Ids',
             description: '用户标签 ID 列表'
@@ -7049,6 +7511,39 @@ export const MetadataUserTagsRequestSchema = {
         'action'
     ],
     title: 'MetadataUserTagsRequest'
+} as const;
+
+export const MetadataUserTagsResponseSchema = {
+    properties: {
+        changed: {
+            type: 'integer',
+            title: 'Changed',
+            description: '至少一处挂载关系发生变更的条目数'
+        },
+        unchanged: {
+            type: 'integer',
+            title: 'Unchanged',
+            description: '已处于目标态、未修改的条目数'
+        },
+        missing: {
+            type: 'integer',
+            title: 'Missing',
+            description: '不存在的条目 id 数'
+        },
+        skipped: {
+            type: 'integer',
+            title: 'Skipped',
+            description: '请求内重复的条目 id 数量; 已去重',
+            default: 0
+        }
+    },
+    type: 'object',
+    required: [
+        'changed',
+        'unchanged',
+        'missing'
+    ],
+    title: 'MetadataUserTagsResponse'
 } as const;
 
 export const MosaicSchema = {
@@ -7564,11 +8059,6 @@ export const NfoConfigSchema = {
         score: {
             type: 'boolean',
             title: 'Score',
-            default: true
-        },
-        criticrating: {
-            type: 'boolean',
-            title: 'Criticrating',
             default: true
         },
         country: {
@@ -9158,6 +9648,53 @@ export const RescrapeTargetSchema = {
     description: '滚动补刮选取的实体种类. 每个已选项各自选取 limit 条.'
 } as const;
 
+export const RetriedRowSchema = {
+    properties: {
+        seq: {
+            anyOf: [
+                {
+                    type: 'integer'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Seq'
+        },
+        at: {
+            type: 'string',
+            title: 'At'
+        },
+        type: {
+            type: 'string',
+            const: 'retried',
+            title: 'Type'
+        },
+        attempt: {
+            type: 'integer',
+            title: 'Attempt'
+        },
+        delay_ms: {
+            type: 'integer',
+            title: 'Delay Ms'
+        },
+        reason: {
+            type: 'string',
+            title: 'Reason'
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+        'type',
+        'attempt',
+        'delay_ms',
+        'reason'
+    ],
+    title: 'RetriedRow',
+    description: '一次失败请求的重试记录; 成功的那次不留行.\n\n重试可能持续很久, 既不加行也不报错时页面只有转圈, 分不清是卡住还是在等.'
+} as const;
+
 export const RoutineTypeSchema = {
     type: 'string',
     enum: [
@@ -10400,9 +10937,13 @@ export const ScrapingConfigSchema = {
                 items: {
                     type: 'string',
                     enum: [
+                        '10musume',
+                        '1pondo',
                         'airav',
                         'avbase',
                         'avsox',
+                        'c0930',
+                        'caribbeancom',
                         'dahlia',
                         'dmm',
                         'faleno',
@@ -10412,6 +10953,9 @@ export const ScrapingConfigSchema = {
                         'freejavbt',
                         'getchu',
                         'giga',
+                        'h0930',
+                        'h4610',
+                        'heyzo',
                         'iqqtv',
                         'jav321',
                         'javbus',
@@ -10419,7 +10963,9 @@ export const ScrapingConfigSchema = {
                         'javlibrary',
                         'kin8',
                         'mgstage',
+                        'muramura',
                         'official',
+                        'pacopacomama',
                         'prestige',
                         'r18dev',
                         'theporndb',
@@ -10441,9 +10987,13 @@ export const ScrapingConfigSchema = {
                 items: {
                     type: 'string',
                     enum: [
+                        '10musume',
+                        '1pondo',
                         'airav',
                         'avbase',
                         'avsox',
+                        'c0930',
+                        'caribbeancom',
                         'dahlia',
                         'dmm',
                         'faleno',
@@ -10453,6 +11003,9 @@ export const ScrapingConfigSchema = {
                         'freejavbt',
                         'getchu',
                         'giga',
+                        'h0930',
+                        'h4610',
+                        'heyzo',
                         'iqqtv',
                         'jav321',
                         'javbus',
@@ -10460,7 +11013,9 @@ export const ScrapingConfigSchema = {
                         'javlibrary',
                         'kin8',
                         'mgstage',
+                        'muramura',
                         'official',
+                        'pacopacomama',
                         'prestige',
                         'r18dev',
                         'theporndb',
@@ -10482,9 +11037,13 @@ export const ScrapingConfigSchema = {
                 items: {
                     type: 'string',
                     enum: [
+                        '10musume',
+                        '1pondo',
                         'airav',
                         'avbase',
                         'avsox',
+                        'c0930',
+                        'caribbeancom',
                         'dahlia',
                         'dmm',
                         'faleno',
@@ -10494,6 +11053,9 @@ export const ScrapingConfigSchema = {
                         'freejavbt',
                         'getchu',
                         'giga',
+                        'h0930',
+                        'h4610',
+                        'heyzo',
                         'iqqtv',
                         'jav321',
                         'javbus',
@@ -10501,7 +11063,9 @@ export const ScrapingConfigSchema = {
                         'javlibrary',
                         'kin8',
                         'mgstage',
+                        'muramura',
                         'official',
+                        'pacopacomama',
                         'prestige',
                         'r18dev',
                         'theporndb',
@@ -10595,6 +11159,7 @@ export const SelectionRequestSchema = {
                 type: 'integer'
             },
             type: 'array',
+            maxItems: 1000,
             minItems: 1,
             title: 'Media File Ids',
             description: '选中的媒体文件 ID; 必须属于该库'
@@ -10901,7 +11466,7 @@ export const SemanticHitInfoSchema = {
         'similarity'
     ],
     title: 'SemanticHitInfo',
-    description: '语义检索的命中图片: 与列表项按 id 对应, 不扩展 ``MetadataResponse`` 本身.'
+    description: '语义检索的命中图片: 与列表项按 id 对应, 不扩展列表项模型本身.'
 } as const;
 
 export const SemanticIndexResultSchema = {
@@ -11467,6 +12032,7 @@ export const TaskBatchRequestSchema = {
                         type: 'integer'
                     },
                     type: 'array',
+                    maxItems: 1000,
                     minItems: 1
                 },
                 {
@@ -12739,6 +13305,17 @@ export const UserMessageRowSchema = {
         text: {
             type: 'string',
             title: 'Text'
+        },
+        message_id: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Message Id'
         }
     },
     additionalProperties: false,

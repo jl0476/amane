@@ -133,7 +133,7 @@ def probe_size(path: Path) -> tuple[int, int] | None:
 
 
 def should_crop_poster(
-    thumb_size: tuple[int, int] | None, candidate_size: tuple[int, int] | None, *, skip_ratio: float = 0.9
+    thumb_size: tuple[int, int] | None, candidate_size: tuple[int, int] | None, *, skip_ratio: float
 ) -> bool:
     """只依据尺寸与阈值判定. 无 thumb 尺寸则 False. 无 poster 候选则 True.
 
@@ -169,8 +169,8 @@ def crop_poster(
     thumb_path: Path,
     poster_path: Path,
     *,
-    poster_ratio: float = _DEFAULT_POSTER_RATIO,
-    jpeg_quality: int = _DEFAULT_JPEG_QUALITY,
+    poster_ratio: float,
+    jpeg_quality: int,
 ) -> bool:
     """海报取封面右侧, 宽度 = height × poster_ratio."""
     try:
@@ -200,7 +200,7 @@ def crop_box(
     box: tuple[int, int, int, int],
     *,
     rotation: CropRotation = 0,
-    jpeg_quality: int = _DEFAULT_JPEG_QUALITY,
+    jpeg_quality: int,
 ) -> bool:
     """先按 EXIF 转正、再顺时针旋转, 最后裁切; 框相对旋转后的图像 (见 ``validate_crop_box``)."""
     try:

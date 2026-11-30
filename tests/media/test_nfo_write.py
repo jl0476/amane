@@ -45,7 +45,9 @@ async def test_write_nfo_has_required_fields(tmp_path: Path, metadata: Metadata)
     assert "<studio>Studio X</studio>" in content
     assert "<genre>Drama</genre>" in content
     assert "<director>Director Z</director>" in content
-    assert "<rating>85.0</rating>" in content
+    assert "<rating>85.00</rating>" in content
+    # 项目没有影评人评分来源, 不写 <criticrating>.
+    assert "<criticrating>" not in content
     # 系列使用规范嵌套: <set><name>…</name></set>
     assert "<series>Series Y</series>" in content
     assert "<set>" in content
@@ -110,8 +112,7 @@ SWITCH_CASES: list[tuple[str, NfoOptions, list[str]]] = [
     ("year", NfoOptions(year=False), ["<year>2026</year>"]),
     ("num", NfoOptions(num=False), ["<num>MIDV-123</num>"]),
     ("runtime", NfoOptions(runtime=False), ["<runtime>120</runtime>"]),
-    ("score", NfoOptions(score=False), ["<rating>8.5</rating>"]),
-    ("criticrating", NfoOptions(criticrating=False), ["<criticrating>85</criticrating>"]),
+    ("score", NfoOptions(score=False), ["<rating>8.50</rating>"]),
     ("mpaa", NfoOptions(mpaa=False), ["<mpaa>JP-18+</mpaa>"]),
     ("series", NfoOptions(series=False), ["<series>Series Y</series>"]),
     ("set", NfoOptions(set=False), ["<set>", "<name>Series Y</name>", "</set>"]),
@@ -194,7 +195,6 @@ async def test_all_element_switches_off_writes_skeleton(tmp_path: Path) -> None:
         num=False,
         runtime=False,
         score=False,
-        criticrating=False,
         mpaa=False,
         series=False,
         set=False,

@@ -7,6 +7,7 @@
 
 import asyncio
 import hashlib
+import re
 import shutil
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -40,6 +41,10 @@ RESOURCE_URL_PREFIX = "/api/resources"
 TMP_MARK = ".amane-tmp-"
 """独占临时名标记, 后接任务标识; 与 organize/overwrite.py 的落位临时同一纪律, 便于事后清理."""
 
+# 剧照按站点整批下载, 每张写回记录都要借一条连接. 不设上限时一个几十张的站点会占满连接池
+# (默认 5 + 10), 同进程的整理 / 刮削随后在取连接这一步排队超时. 见 docs/dev/database.md.
+EXTRAFANART_CONCURRENCY = 4
+
 # 上游把已下架资源重定向到 200 的占位图 (DMM 的 now_printing, up-timely 的 noimage) 时不能算获取成功:
 # 否则该 URL 会被判为可用并前置, 前端最终显示占位图本身.
 _PLACEHOLDER_PATH_MARKERS: tuple[str, ...] = ("/now_printing/", "/noimage.")
@@ -58,6 +63,25 @@ SRC_VERSION_KEY = "srcv"
 
 _CONTENT_BOUND_META_KEYS: tuple[str, ...] = (PENDING_KEY, "sr")
 """与记录自身字节绑定的标记: 字节被替换后一律失效 (超分标记等)."""
+
+
+def unscaled_size(record: Resource, path: Path) -> tuple[int, int] | None:
+    """判裁切用的尺寸: 超分就地放大盘上字节, 按记录的倍率除回超分前的尺寸.
+
+    只量盘上那份会让超分过的图在下次物化时按放大后的高度比较, 有缓存时阈值失效. 超分输出是
+    精确整数倍, 除回与当初记下等价, 且对升级前就已超分的行同样成立.
+
+    倍率缺失或非正、盘上读不出尺寸、除回得 0, 一律退回量盘上那份.
+    """
+    size = probe_size(path)
+    if size is None:
+        return None
+    sr = (record.meta or {}).get("sr")
+    scale = sr.get("scale") if isinstance(sr, dict) else None
+    if not isinstance(scale, int) or scale <= 0:
+        return size
+    reduced = (size[0] // scale, size[1] // scale)
+    return reduced if reduced[0] > 0 and reduced[1] > 0 else size
 
 
 def _is_placeholder_url(url: str) -> bool:
@@ -125,6 +149,12 @@ def internal_url_hash(url: str) -> str | None:
 
 def _url_hash(url: str) -> str:
     return hashlib.sha256(url.encode()).hexdigest()[:16]
+
+
+URL_HASH_PATTERN = r"^[0-9a-f]{16}$"
+"""资源 hash 的形状, 与 ``_url_hash`` 一致; 路由按它约束路径参数, 查询按它拒绝越出分片的输入."""
+
+_URL_HASH_RE = re.compile(URL_HASH_PATTERN)
 
 
 def derived_locator(src_url: str, op: str, args: str) -> str:
@@ -244,7 +274,7 @@ class ResourceStore:
         return self._base_dir / h[:2] / f"{h}{suffix}"
 
     def _relative_path(self, full_path: Path) -> str:
-        # 必须用 POSIX 分隔符; 否则 Windows 反斜杠路径与 LIKE '{h[:2]}/{h}.%' 匹配不到.
+        # 必须用 POSIX 分隔符; 否则 Windows 反斜杠路径与 GLOB '{h[:2]}/{h}.*' 匹配不到.
         return full_path.relative_to(self._base_dir).as_posix()
 
     def full_path(self, resource: Resource) -> Path:
@@ -510,17 +540,26 @@ class ResourceStore:
             return list(result.all())
 
     async def get_by_url_hash(self, url_hash: str) -> tuple[Resource, Path] | None:
-        # 文件名即 _url_hash(url); 按前缀匹配定位, 无需在 DB 存 hash 列.
-        pattern = f"{url_hash[:2]}/{url_hash}.%"
-        stmt = select(Resource).where(col(Resource.file_path).like(pattern))
-        record = await self._heal_record(stmt)
-        if record is None:
+        """按 hash 定位资源; 文件名即 ``_url_hash(url)``, 无需在 DB 存 hash 列.
+
+        形状不符的输入直接当作不存在: GLOB 的 ``*`` / ``?`` / ``[`` 与大小写都会让匹配越出该 hash 的
+        分片, 命中别的资源的文件.
+        """
+        if _URL_HASH_RE.fullmatch(url_hash) is None:
             return None
-        # 自愈可能改写路径 (派生资源待提交的路径与记录当前路径不同): 按自愈后的路径返回.
-        full_path = self._base_dir / record.file_path
-        if not full_path.exists():
-            return None
-        return record, full_path
+        async with self._session():
+            # GLOB 区分大小写且前缀是字面量, 命中 ix_resources_file_path 的范围查找; LIKE 不区分大小写,
+            # 普通 B-tree 索引用不上.
+            pattern = f"{url_hash[:2]}/{url_hash}.*"
+            stmt = select(Resource).where(col(Resource.file_path).op("GLOB")(pattern))
+            record = await self._heal_record(stmt)
+            if record is None:
+                return None
+            # 自愈可能改写路径 (派生资源待提交的路径与记录当前路径不同): 按自愈后的路径返回.
+            full_path = self._base_dir / record.file_path
+            if not full_path.exists():
+                return None
+            return record, full_path
 
     @staticmethod
     def url_hash(url: str) -> str:
@@ -1004,11 +1043,16 @@ class ResourceStore:
         for site in priority:
             if site not in urls_by_site:
                 continue
-            results = await asyncio.gather(*[self.acquire(u, client) for u in urls_by_site[site]])
+            gate = asyncio.Semaphore(EXTRAFANART_CONCURRENCY)
+            results = await asyncio.gather(*[self._gated_acquire(gate, u, client) for u in urls_by_site[site]])
             paths = [p for p in results if p is not None]
             if paths:
                 return paths
         return []
+
+    async def _gated_acquire(self, gate: asyncio.Semaphore, url: str, client: WebClient) -> Path | None:
+        async with gate:
+            return await self.acquire(url, client)
 
     async def acquire_extrafanart_with_urls(
         self,
@@ -1026,7 +1070,8 @@ class ResourceStore:
             if site not in urls_by_site:
                 continue
             urls = urls_by_site[site]
-            results = await asyncio.gather(*[self.acquire(u, client) for u in urls])
+            gate = asyncio.Semaphore(EXTRAFANART_CONCURRENCY)
+            results = await asyncio.gather(*[self._gated_acquire(gate, u, client) for u in urls])
             landed = [(u, p) for u, p in zip(urls, results, strict=True) if p is not None]
             if landed:
                 return [p for _, p in landed], [u for u, _ in landed]

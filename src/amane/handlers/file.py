@@ -49,6 +49,7 @@ from ..organize import (
     current_task_id,
     discover_subtitles,
     execute_organize,
+    is_rebuildable_pointer,
     overwrite_target,
     place_subtitles,
     recover_organize_journals,
@@ -235,6 +236,7 @@ async def execute_file_operations(
         return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=f"源文件不存在: {media_file.path}")
 
     # 目标被别的文件占用时立即返回: 不下载图片, 不写附属文件, 不改库内任何路径.
+    # 目标是可重建的 .strm 指针时继续, 由 execute_organize 换掉旧内容.
     # 读不出目标状态时同样立即返回, 但记为失败而不是冲突.
     # 目标路径必须与 execute_organize 同一算法: 模板写死扩展名时, 模板渲染结果与真实目标不同.
     dest = video_dest(paths.video.parent, paths.video.stem, source_path)
@@ -268,7 +270,11 @@ async def execute_file_operations(
         recovered = await recover_organize_journals(repo, target_path=str(landing))
         logger.info("organize journal in-place recovery finished", dest=str(landing), rows=recovered)
     check = await target_state(source_path, landing)
-    if check.state is TargetState.OCCUPIED and not overwrite_video:
+    if (
+        check.state is TargetState.OCCUPIED
+        and not overwrite_video
+        and not await is_rebuildable_pointer(source_path, landing)
+    ):
         logger.warning("organize target occupied", source=str(source_path), dest=str(landing))
         return FileOperationsResult(outcome=PlaceOutcome.CONFLICT, conflict_target=landing)
     if check.state is TargetState.UNKNOWN:
@@ -283,7 +289,11 @@ async def execute_file_operations(
 
     # 覆写协议: 前置检查是该预检的延伸 — 目标必须是库内视频文件且不同于源 (OCCUPIED 已排除同文件).
     overwrite_result: OverwriteResult | None = None
-    if check.state is TargetState.OCCUPIED:
+    if check.state is TargetState.OCCUPIED and await is_rebuildable_pointer(source_path, landing):
+        # 可重建指针 (.strm): 不走覆写协议 — 指针只写一行播放地址, 不承载用户数据,
+        # 直接覆盖写即可; 协议的换名/恢复对它无意义, 而且测试与直跑场景都未必有 repo 上下文.
+        pass
+    elif check.state is TargetState.OCCUPIED:
         precondition = _overwrite_precondition(landing, library)
         if precondition is not None:
             return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=precondition)
@@ -659,7 +669,9 @@ async def commit_organized_media_file(
 ) -> None:
     """整理后的路径仍在本库内才改 path; 已离开本库且源路径不在磁盘上则删行.
 
-    目标路径已被另一行占用时删本行; 占用行缺少刮削字段则从本行补上.
+    目标路径已被另一行占用时删本行, 占用行缺少刮削字段则从本行补上. 占用判定经
+    ``update_media_file_path`` 与写入同处一个事务: 同一批里的两行落到同一目标时, 后一行
+    拿到占用行而不是 UNIQUE 失败, 整理不会整体中断.
     """
     if media.id is None:
         return
@@ -669,13 +681,13 @@ async def commit_organized_media_file(
             await repo.delete_media_file(media.id)
         return
 
-    occupant = await repo.get_media_file_by_path(str(placed))
-    if occupant is None or occupant.id == media.id:
-        updated = await repo.update_media_file(media.id, path=str(placed))
-        if updated is not None and library is not None:
-            await refresh_external_subtitle(repo, updated, library)
+    write = await repo.update_media_file_path(media.id, str(placed))
+    if write.updated is not None:
+        if library is not None:
+            await refresh_external_subtitle(repo, write.updated, library)
         return
-    if occupant.id is None:
+    occupant = write.occupant
+    if occupant is None or occupant.id is None:
         return
     occupant_updates: MediaFileUpdates = {}
     if occupant.metadata_id is None and media.metadata_id is not None:
@@ -782,35 +794,23 @@ async def _resolve_locator_args(poster_urls: Sequence[str], store: ResourceStore
     return locator_args
 
 
-def _copy_into_library(src: Path, dst: Path) -> None:
-    """复制到媒体库, 元数据复制失败不算失败.
+def _write_into_library(source: Path, target: Path) -> None:
+    """按新文件落盘库内产物: 模式位与 ACL 由目标目录决定, 不继承源文件.
 
-    成功路径保持 copy2 的全部行为 (Windows 的 CopyFile2 与其余平台的 copyfile + copystat).
-    网盘 / FUSE 挂载 (CloudDrive2 等) 常对 utime、chmod 返回 EPERM: copy2 在内容写入之后
-    抛错, 而元数据缺失不影响产物可用, 不应让整个整理任务失败.
-    内容失败时记录两次尝试的原文, 并原样抛出回退那次的错误.
+    源在 data 目录, 那里通常只授予容器用户访问; 带上源的元数据会把这张 ACL 搬进媒体库,
+    媒体服务器因此读不到产物. 先删掉旧产物再新建, 目标已存在时同样按新文件重写, 重跑整理
+    即可修好旧产物.
+
+    不写临时文件再改名: 网盘挂载 (rclone 等) 对刚写入、尚未提交的对象不支持改名, 而写入
+    本身成功, 改名返回 EIO 会让整个整理任务中断. 目录不可写时删除与写入先后失败, 按失败
+    上报.
     """
     try:
-        shutil.copy2(src, dst)
-        return
-    except OSError as first:
-        # 内容可能已经写好, 重拷一次以区分内容失败与元数据失败: 内容失败会在此再次抛出.
-        try:
-            shutil.copyfile(src, dst)
-        except OSError as second:
-            # 回退复制经 CRT 打开文件, Win32 码会被压成 EINVAL, 两次的原文都要留下.
-            logger.error(
-                "library copy failed",
-                src=str(src),
-                dst=str(dst),
-                copy2_error=str(first),
-                copyfile_error=str(second),
-            )
-            raise
-    try:
-        shutil.copystat(src, dst)
+        target.unlink(missing_ok=True)
+        shutil.copyfile(source, target)
     except OSError as exc:
-        logger.debug("copy metadata skipped", src=str(src), dst=str(dst), error=str(exc))
+        logger.error("library write failed", source=str(source), target=str(target), error=str(exc))
+        raise
 
 
 @dataclass(frozen=True)
@@ -864,9 +864,9 @@ def _place_library_images(
             skipped += 1
         else:
             paths.thumb.parent.mkdir(parents=True, exist_ok=True)
-            _copy_into_library(thumb_local, paths.thumb)
+            _write_into_library(thumb_local, paths.thumb)
             paths.fanart.parent.mkdir(parents=True, exist_ok=True)
-            _copy_into_library(thumb_local, paths.fanart)
+            _write_into_library(thumb_local, paths.fanart)
             written += [paths.thumb, paths.fanart]
             thumb_written = True
 
@@ -875,7 +875,7 @@ def _place_library_images(
             skipped += 1
         elif poster_local is not None:
             paths.poster.parent.mkdir(parents=True, exist_ok=True)
-            _copy_into_library(poster_local, paths.poster)
+            _write_into_library(poster_local, paths.poster)
             written.append(paths.poster)
             poster_written = True
         elif thumb_local is not None and config is not None and config.scraping.crop_poster:
@@ -917,7 +917,7 @@ def _place_library_images(
             skipped += 1
         else:
             paths.trailer.parent.mkdir(parents=True, exist_ok=True)
-            _copy_into_library(trailer_local, paths.trailer)
+            _write_into_library(trailer_local, paths.trailer)
             written.append(paths.trailer)
 
     extrafanart_written: list[Path] = []
@@ -928,7 +928,7 @@ def _place_library_images(
             if not overwrite_image and target.exists():
                 skipped += 1
                 continue
-            _copy_into_library(p, target)
+            _write_into_library(p, target)
             extrafanart_written.append(target)
             written.append(target)
 

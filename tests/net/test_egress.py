@@ -10,6 +10,7 @@ from amane.net.egress import (
     proxy_accepted_by_httpx,
     proxy_host_accepted,
 )
+from amane.net.egress import EgressPolicy, is_internal_address
 from amane.net.errors import EgressRejected, RequestError
 
 
@@ -473,3 +474,5 @@ class TestProxyHostPercentEncoding:
         后者的写法在 httpx2 将来把冒号带进别的形态的 ``raw_host`` 时会**静默放行**.
         """
         assert _is_ipv6_literal(host) is expected
+
+

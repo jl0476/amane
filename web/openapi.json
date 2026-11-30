@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Amane API",
-    "version": "0.26.0"
+    "version": "0.30.0"
   },
   "paths": {
     "/api/health": {
@@ -588,10 +588,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by definition (8K/4K/1080p/…)",
+              "description": "Filter by definition (8K/4K/1440p/1080p/720p/480p; SD/HD aliases)",
               "title": "Definition"
             },
-            "description": "Filter by definition (8K/4K/1080p/…)"
+            "description": "Filter by definition (8K/4K/1440p/1080p/720p/480p; SD/HD aliases)"
           },
           {
             "name": "content_type",
@@ -1248,10 +1248,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by linked file definition (8K/4K/1080p/…)",
+              "description": "Filter by linked file definition (8K/4K/1440p/1080p/720p/480p; SD/HD aliases)",
               "title": "Definition"
             },
-            "description": "Filter by linked file definition (8K/4K/1080p/…)"
+            "description": "Filter by linked file definition (8K/4K/1440p/1080p/720p/480p; SD/HD aliases)"
           },
           {
             "name": "content_type",
@@ -1320,7 +1320,7 @@
           "metadata"
         ],
         "summary": "Batch Delete Metadata",
-        "description": "级联行为与单条删除一致.",
+        "description": "级联行为与单条删除一致; 重复 id 去重后只处理一次.",
         "operationId": "batch_delete_metadata",
         "requestBody": {
           "content": {
@@ -1362,7 +1362,7 @@
           "metadata"
         ],
         "summary": "Batch Scrape Metadata",
-        "description": "以各自 number 重新刮削.",
+        "description": "以各自 number 重新刮削; 重复 id 去重后只提交一次.",
         "operationId": "batch_scrape_metadata",
         "requestBody": {
           "content": {
@@ -1422,7 +1422,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UserTagLinksResponse"
+                  "$ref": "#/components/schemas/MetadataUserTagsResponse"
                 }
               }
             }
@@ -4170,7 +4170,7 @@
           "facets"
         ],
         "summary": "Delete Facet",
-        "description": "删除分类. 爬取侧写入剔除规则并从 Metadata 真值移除; user_tag 硬删.",
+        "description": "删除分类并从 Metadata 真值移除该名字.\n\n``add_rule`` 为真时另写剔除规则, 名字不会在下次刮削时复活; 否则只删实体, 由用户显式选择.\nuser_tag 硬删, 不进规则表.",
         "operationId": "delete_facet",
         "parameters": [
           {
@@ -4188,6 +4188,16 @@
             "schema": {
               "type": "integer",
               "title": "Facet Id"
+            }
+          },
+          {
+            "name": "add_rule",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Add Rule"
             }
           }
         ],
@@ -4955,6 +4965,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
               "title": "Url Hash"
             }
           }
@@ -8609,6 +8620,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "description": "演员 ID 列表"
@@ -8618,6 +8630,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "User Tag Ids",
             "description": "用户标签 ID 列表"
@@ -8778,6 +8791,20 @@
             "minimum": 0.1,
             "title": "Rate Limit",
             "default": 2.0
+          },
+          "retry_initial_s": {
+            "type": "number",
+            "maximum": 60.0,
+            "minimum": 0.1,
+            "title": "Retry Initial S",
+            "default": 1.0
+          },
+          "retry_max_s": {
+            "type": "number",
+            "maximum": 600.0,
+            "minimum": 1.0,
+            "title": "Retry Max S",
+            "default": 60.0
           },
           "sql_timeout_ms": {
             "type": "integer",
@@ -9013,6 +9040,9 @@
                   "$ref": "#/components/schemas/ApprovalsRow"
                 },
                 {
+                  "$ref": "#/components/schemas/RetriedRow"
+                },
+                {
                   "$ref": "#/components/schemas/ErrorRow"
                 },
                 {
@@ -9027,6 +9057,7 @@
                   "error": "#/components/schemas/ErrorRow",
                   "reasoning_delta": "#/components/schemas/ReasoningDeltaRow",
                   "request_usage": "#/components/schemas/RequestUsageRow",
+                  "retried": "#/components/schemas/RetriedRow",
                   "text_delta": "#/components/schemas/TextDeltaRow",
                   "tool_call": "#/components/schemas/ToolCallRow",
                   "tool_result": "#/components/schemas/ToolResultRow",
@@ -10130,6 +10161,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Facet Ids",
             "description": "分类 ID 列表"
@@ -10219,6 +10251,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Source Ids",
             "description": "待合并的来源 facet id 列表"
@@ -10484,6 +10517,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids"
           }
@@ -11171,7 +11205,16 @@
                   "javdb",
                   "javbus",
                   "avsox",
-                  "freejavbt"
+                  "freejavbt",
+                  "1pondo",
+                  "caribbeancom",
+                  "10musume",
+                  "pacopacomama",
+                  "muramura",
+                  "h4610",
+                  "c0930",
+                  "h0930",
+                  "heyzo"
                 ],
                 "western": [
                   "theporndb",
@@ -11192,6 +11235,32 @@
                 "title": "zh_cn"
               },
               "site_config": {
+                "10musume": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
+                "1pondo": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
                 "airav": {
                   "cookie": {},
                   "cooldown_seconds": 0.0,
@@ -11219,6 +11288,32 @@
                   "use_proxy": true
                 },
                 "avsox": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
+                "c0930": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
+                "caribbeancom": {
                   "cookie": {},
                   "cooldown_seconds": 0.0,
                   "languages": [
@@ -11361,6 +11456,45 @@
                   "use_browser": "auto",
                   "use_proxy": true
                 },
+                "h0930": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
+                "h4610": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
+                "heyzo": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
                 "iqqtv": {
                   "cookie": {},
                   "cooldown_seconds": 0.0,
@@ -11465,7 +11599,33 @@
                   "use_browser": "auto",
                   "use_proxy": true
                 },
+                "muramura": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
                 "official": {
+                  "cookie": {},
+                  "cooldown_seconds": 0.0,
+                  "languages": [
+                    "zh",
+                    "ja",
+                    "en"
+                  ],
+                  "official_routes": {},
+                  "rate_limit": 2.0,
+                  "use_browser": "auto",
+                  "use_proxy": true
+                },
+                "pacopacomama": {
                   "cookie": {},
                   "cooldown_seconds": 0.0,
                   "languages": [
@@ -11598,7 +11758,6 @@
               "runtime": true,
               "votes": false,
               "score": true,
-              "criticrating": true,
               "country": false,
               "mpaa": true,
               "mpaa_value": "JP-18+",
@@ -11686,6 +11845,8 @@
               "model": "gpt-4o-mini",
               "max_tokens": 128000,
               "rate_limit": 2.0,
+              "retry_initial_s": 1.0,
+              "retry_max_s": 60.0,
               "sql_timeout_ms": 5000,
               "result_cache_ttl_s": 3600,
               "result_cache_max_entries": 64,
@@ -13599,6 +13760,12 @@
             "type": "integer",
             "title": "Missing",
             "description": "不存在的 id 数量"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped",
+            "description": "请求内重复的 id 数量; 已去重",
+            "default": 0
           }
         },
         "type": "object",
@@ -13615,6 +13782,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "description": "Metadata ID 列表"
@@ -13633,6 +13801,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "description": "Metadata ID 列表"
@@ -13675,6 +13844,12 @@
             "type": "integer",
             "title": "Missing",
             "description": "不存在的 id 数量"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped",
+            "description": "请求内重复的 id 数量; 已去重",
+            "default": 0
           },
           "task_ids": {
             "items": {
@@ -13876,11 +14051,304 @@
         ],
         "title": "MetadataField"
       },
+      "MetadataListItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "original_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Title"
+          },
+          "actors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actors",
+            "default": []
+          },
+          "studio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Studio"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags",
+            "default": []
+          },
+          "series": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series"
+          },
+          "plot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plot"
+          },
+          "original_plot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Plot"
+          },
+          "directors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Directors",
+            "default": []
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
+          "thumb_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb Url"
+          },
+          "trailer_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trailer Url"
+          },
+          "extrafanart": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Extrafanart",
+            "default": []
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "vr": {
+            "type": "boolean",
+            "title": "Vr",
+            "default": false
+          },
+          "poster_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Poster Urls",
+            "default": []
+          },
+          "thumb_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Thumb Urls",
+            "default": []
+          },
+          "trailer_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trailer Urls",
+            "default": []
+          },
+          "extrafanart_urls": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Extrafanart Urls",
+            "default": {}
+          },
+          "scores": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Scores",
+            "default": {}
+          },
+          "external_ids": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "External Ids",
+            "default": {}
+          },
+          "source_urls": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Source Urls",
+            "default": {}
+          },
+          "locked_fields": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataField"
+            },
+            "type": "array",
+            "title": "Locked Fields",
+            "default": []
+          },
+          "file_count": {
+            "type": "integer",
+            "title": "File Count",
+            "default": 0
+          },
+          "file_phase": {
+            "$ref": "#/components/schemas/FilePhaseSummary"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "content_type"
+        ],
+        "title": "MetadataListItem",
+        "description": "列表与语义检索的条目: 不含 raw / field_sources, 详情才返回全量."
+      },
       "MetadataListResponse": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/MetadataResponse"
+              "$ref": "#/components/schemas/MetadataListItem"
             },
             "type": "array",
             "title": "Items"
@@ -13931,6 +14399,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Source Ids",
             "description": "待合并的 Metadata ID 列表; 按顺序补入 raw 快照"
@@ -14445,35 +14914,6 @@
             "title": "Source Urls",
             "default": {}
           },
-          "field_sources": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Field Sources",
-            "default": {}
-          },
-          "field_languages": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Field Languages",
-            "default": {}
-          },
-          "website": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Website"
-          },
-          "raw": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Raw",
-            "default": {}
-          },
           "locked_fields": {
             "items": {
               "$ref": "#/components/schemas/MetadataField"
@@ -14513,6 +14953,35 @@
               }
             ],
             "title": "Updated At"
+          },
+          "field_sources": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Field Sources",
+            "default": {}
+          },
+          "field_languages": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Field Languages",
+            "default": {}
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          },
+          "raw": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Raw",
+            "default": {}
           }
         },
         "type": "object",
@@ -14521,7 +14990,8 @@
           "number",
           "content_type"
         ],
-        "title": "MetadataResponse"
+        "title": "MetadataResponse",
+        "description": "详情与单条写接口的全量条目: 在列表项之上补 raw / field_sources / 多语种与 website."
       },
       "MetadataSortField": {
         "type": "string",
@@ -14544,6 +15014,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "description": "Metadata ID 列表"
@@ -14553,6 +15024,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "User Tag Ids",
             "description": "用户标签 ID 列表"
@@ -14574,6 +15046,38 @@
           "action"
         ],
         "title": "MetadataUserTagsRequest"
+      },
+      "MetadataUserTagsResponse": {
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "title": "Changed",
+            "description": "至少一处挂载关系发生变更的条目数"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged",
+            "description": "已处于目标态、未修改的条目数"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "不存在的条目 id 数"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped",
+            "description": "请求内重复的条目 id 数量; 已去重",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed",
+          "unchanged",
+          "missing"
+        ],
+        "title": "MetadataUserTagsResponse"
       },
       "Mosaic": {
         "type": "string",
@@ -15082,11 +15586,6 @@
           "score": {
             "type": "boolean",
             "title": "Score",
-            "default": true
-          },
-          "criticrating": {
-            "type": "boolean",
-            "title": "Criticrating",
             "default": true
           },
           "country": {
@@ -16636,6 +17135,52 @@
         "title": "RescrapeTarget",
         "description": "滚动补刮选取的实体种类. 每个已选项各自选取 limit 条."
       },
+      "RetriedRow": {
+        "properties": {
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "type": {
+            "type": "string",
+            "const": "retried",
+            "title": "Type"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt"
+          },
+          "delay_ms": {
+            "type": "integer",
+            "title": "Delay Ms"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "attempt",
+          "delay_ms",
+          "reason"
+        ],
+        "title": "RetriedRow",
+        "description": "一次失败请求的重试记录; 成功的那次不留行.\n\n重试可能持续很久, 既不加行也不报错时页面只有转圈, 分不清是卡住还是在等."
+      },
       "RoutineType": {
         "type": "string",
         "enum": [
@@ -17850,9 +18395,13 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "10musume",
+                  "1pondo",
                   "airav",
                   "avbase",
                   "avsox",
+                  "c0930",
+                  "caribbeancom",
                   "dahlia",
                   "dmm",
                   "faleno",
@@ -17862,6 +18411,9 @@
                   "freejavbt",
                   "getchu",
                   "giga",
+                  "h0930",
+                  "h4610",
+                  "heyzo",
                   "iqqtv",
                   "jav321",
                   "javbus",
@@ -17869,7 +18421,9 @@
                   "javlibrary",
                   "kin8",
                   "mgstage",
+                  "muramura",
                   "official",
+                  "pacopacomama",
                   "prestige",
                   "r18dev",
                   "theporndb",
@@ -17891,9 +18445,13 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "10musume",
+                  "1pondo",
                   "airav",
                   "avbase",
                   "avsox",
+                  "c0930",
+                  "caribbeancom",
                   "dahlia",
                   "dmm",
                   "faleno",
@@ -17903,6 +18461,9 @@
                   "freejavbt",
                   "getchu",
                   "giga",
+                  "h0930",
+                  "h4610",
+                  "heyzo",
                   "iqqtv",
                   "jav321",
                   "javbus",
@@ -17910,7 +18471,9 @@
                   "javlibrary",
                   "kin8",
                   "mgstage",
+                  "muramura",
                   "official",
+                  "pacopacomama",
                   "prestige",
                   "r18dev",
                   "theporndb",
@@ -17932,9 +18495,13 @@
               "items": {
                 "type": "string",
                 "enum": [
+                  "10musume",
+                  "1pondo",
                   "airav",
                   "avbase",
                   "avsox",
+                  "c0930",
+                  "caribbeancom",
                   "dahlia",
                   "dmm",
                   "faleno",
@@ -17944,6 +18511,9 @@
                   "freejavbt",
                   "getchu",
                   "giga",
+                  "h0930",
+                  "h4610",
+                  "heyzo",
                   "iqqtv",
                   "jav321",
                   "javbus",
@@ -17951,7 +18521,9 @@
                   "javlibrary",
                   "kin8",
                   "mgstage",
+                  "muramura",
                   "official",
+                  "pacopacomama",
                   "prestige",
                   "r18dev",
                   "theporndb",
@@ -18043,6 +18615,7 @@
               "type": "integer"
             },
             "type": "array",
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Media File Ids",
             "description": "选中的媒体文件 ID; 必须属于该库"
@@ -18343,7 +18916,7 @@
           "similarity"
         ],
         "title": "SemanticHitInfo",
-        "description": "语义检索的命中图片: 与列表项按 id 对应, 不扩展 ``MetadataResponse`` 本身."
+        "description": "语义检索的命中图片: 与列表项按 id 对应, 不扩展列表项模型本身."
       },
       "SemanticIndexResult": {
         "properties": {
@@ -18894,6 +19467,7 @@
                   "type": "integer"
                 },
                 "type": "array",
+                "maxItems": 1000,
                 "minItems": 1
               },
               {
@@ -20137,6 +20711,17 @@
           "text": {
             "type": "string",
             "title": "Text"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
           }
         },
         "additionalProperties": false,

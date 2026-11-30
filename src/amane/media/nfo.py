@@ -206,7 +206,6 @@ class NfoOptions(BaseModel):
     runtime: bool = True
     votes: bool = False
     score: bool = True
-    criticrating: bool = True
     country: bool = False
     mpaa: bool = True
     mpaa_value: str = "JP-18+"
@@ -359,11 +358,9 @@ async def write_nfo(
                 code.write("    <type>Actor</type>\n")
                 code.write("  </actor>\n")
 
-        if metadata.score is not None:
-            if options.score:
-                code.write(f"  <rating>{metadata.score}</rating>\n")
-            if options.criticrating:
-                code.write(f"  <criticrating>{int(metadata.score * 10)}</criticrating>\n")
+        if options.score and metadata.score is not None:
+            # scores 已归一到十分制, 保留两位小数. 项目没有影评人评分来源, 不写 <criticrating>.
+            code.write(f"  <rating>{metadata.score:.2f}</rating>\n")
 
         if options.runtime and metadata.runtime is not None:
             code.write(f"  <runtime>{metadata.runtime}</runtime>\n")

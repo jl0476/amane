@@ -110,6 +110,8 @@ class CronScheduler:
             case RoutineType.SEMANTIC_INDEX:
                 await self._repo.create_task(TaskType.SEMANTIC_INDEX, SemanticIndexPayload.model_validate(payload))
             case RoutineType.ACTOR_MAPPING_SYNC:
-                await self._repo.create_task(TaskType.ACTOR_MAPPING_SYNC, ActorMappingSyncPayload.model_validate(payload))
+                await self._repo.create_task(
+                    TaskType.ACTOR_MAPPING_SYNC, ActorMappingSyncPayload.model_validate(payload)
+                )
             case _:
                 logger.warning("unknown task type", task_type=task_type)

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from ..config import DownloadableResource
+from ..config import DownloadableResource, MetadataConfig
 from ..enums import CropStrategy
 from ..parsing import ContentType
 from ..sr import get_preset_meta, run_SR
@@ -32,10 +32,12 @@ from .images import (
     rotated_size,
     validate_crop_box,
 )
-from .resource_store import RESOURCE_URL_PREFIX
+from .resource_store import RESOURCE_URL_PREFIX, unscaled_size
+
+_DEFAULT_METADATA_CFG = MetadataConfig()
 
 if TYPE_CHECKING:
-    from ..config import HotSettings, MetadataConfig, SrConfig
+    from ..config import HotSettings, SrConfig
     from ..db.models import Resource
     from ..net.http import WebClient
     from .resource_store import ResourceStore
@@ -74,6 +76,15 @@ def _localize_succeeded(urls: list[str], succeeded: set[str], store: ResourceSto
 def _success_first(urls: list[str], succeeded: set[str]) -> list[str]:
     # 成功者保序前置, 失败者保序置于尾部. succeeded 为空时幂等返回原序.
     return [u for u in urls if u in succeeded] + [u for u in urls if u not in succeeded]
+
+
+async def _acquire_first(urls: list[str], store: ResourceStore, client: WebClient) -> tuple[str | None, Path | None]:
+    """按序尝试候选, 命中即停. 候选是同一张图的回退链, 逐个下载只会把它在 Resource 里存成多份."""
+    for url in urls:
+        local = await store.acquire(url, client)
+        if local:
+            return url, local
+    return None, None
 
 
 def _winner_first(urls: list[str], succeeded: set[str], winner: str | None) -> list[str]:
@@ -121,6 +132,48 @@ async def _maybe_upscale(
     await store.upscale_in_place(resource, sr_args_dict(config.sr), producer)
 
 
+async def _sizes_unscaled(store: ResourceStore, locator: str | None, local: Path | None) -> tuple[int, int] | None:
+    """取判裁切用的尺寸: 超分过的资源按记下的原始尺寸, 否则当场量盘上那份."""
+    if locator is None or local is None:
+        return None
+    resource = await store.get_by_url(locator)
+    if resource is None:
+        return probe_size(local)
+    return unscaled_size(resource, local)
+
+
+async def _tall_poster_candidate(
+    urls: list[str],
+    store: ResourceStore,
+    client: WebClient,
+    *,
+    thumb_height: int,
+    skip_ratio: float,
+    current: tuple[str | None, tuple[int, int] | None],
+) -> tuple[str | None, tuple[int, int] | None]:
+    """首位候选不够高时按优先级继续找, 命中即停, 返回选中的候选与尺寸.
+
+    判据与 ``should_crop_poster`` 同一口径: 候选高度相对封面高度达到 ``skip_ratio`` 就不必裁切.
+    返回 ``(url, size)``; 全部偏矮时返回原本的 ``current``, 由调用方裁切.
+    """
+    winner, size = current
+    if thumb_height <= 0:
+        return winner, size
+    if size is not None and size[1] / thumb_height >= skip_ratio:
+        return winner, size
+    # winner 为 None 时 _acquire_first 已经把整张表试过一遍, 再走一遍只会让死链的请求数翻倍.
+    if winner is None:
+        return winner, size
+    for url in urls[urls.index(winner) + 1 :]:
+        local = await store.acquire(url, client)
+        if local is None:
+            continue
+        candidate = await _sizes_unscaled(store, url, local)
+        if candidate is not None and candidate[1] / thumb_height >= skip_ratio:
+            return url, candidate
+    return winner, size
+
+
 async def materialize_images(
     poster_urls: list[str],
     thumb_urls: list[str],
@@ -131,14 +184,14 @@ async def materialize_images(
     data_dir: Path,
     *,
     content_type: ContentType,
-    metadata_cfg: MetadataConfig,
+    metadata_cfg: MetadataConfig = _DEFAULT_METADATA_CFG,
     extrafanart_urls: dict[str, list[str]] | None = None,
     behind_scenes: list[str] | None = None,
     detector_builder: DetectorBuilder | None = None,
 ) -> MaterializedImages:
     """仅下载集合内的类型; 未选中的保留聚合 URL.
 
-    死 URL 保序置于尾部, 供来源恢复后重试.
+    候选按序尝试, 命中即停; 未命中的候选保序留在尾部, 供来源恢复后重试.
     extrafanart 仅下载到 Resource, 站点分组结构不重排.
     幕后图 (规格 §3.5): 全局开关 ``metadata_cfg.extra_fanarts_behind_scenes`` 开启时并入 extrafanart
     物化集合; 关闭时仅持久化 URL, 整理期按库开关现场获取.
@@ -154,11 +207,14 @@ async def materialize_images(
     crop_enabled = config.scraping.crop_poster
     quality = metadata_cfg.thumb_download_strategy == "quality"
 
-    # 下载 thumb.
+    # 下载 thumb. 裁切判据用超分前的尺寸: 超分就地放大盘上字节, 拿放大后的高度比会把来源海报一概判矮.
     thumb_ok: set[str] = set()
     thumb_local: Path | None = None
     thumb_src: str | None = None
     thumb_winner: str | None = None
+    poster_ok: set[str] = set()
+    poster_candidate_local: Path | None = None
+    poster_winner: str | None = None
     if DownloadableResource.thumb in kinds:
         if quality:
             best = await store.acquire_best(thumb_urls, client, task_token="materialize")
@@ -181,10 +237,11 @@ async def materialize_images(
                             await _maybe_upscale(store, res, config, data_dir)
 
     # 下载 poster; 候选偏矮则从 thumb 裁剪.
-    poster_ok: set[str] = set()
+    poster_winner: str | None = None
     poster_candidate_local: Path | None = None
     poster_winner: str | None = None
     result_poster_urls = list(poster_urls)
+    cand_size: tuple[int, int] | None = None
     if DownloadableResource.poster in kinds:
         if quality:
             best = await store.acquire_best(poster_urls, client, task_token="materialize")
@@ -200,6 +257,27 @@ async def materialize_images(
                     if poster_candidate_local is None:
                         poster_candidate_local = local
                         poster_winner = url
+            # 首位偏矮时按优先级继续找够高的候选 (字段优先级只决定尝试顺序, 不保证首位最高);
+            # 继续尝试中落盘的候选同样计入成功集合, 供 URL 分区.
+            if poster_winner is not None and thumb_src is not None:
+                thumb_size = await _sizes_unscaled(store, thumb_src, thumb_local)
+                if thumb_size is not None:
+                    winner_url, _winner_size = await _tall_poster_candidate(
+                        poster_urls,
+                        store,
+                        client,
+                        thumb_height=thumb_size[1],
+                        skip_ratio=config.scraping.poster_crop_skip_ratio,
+                        current=(
+                            poster_winner,
+                            await _sizes_unscaled(store, poster_winner, poster_candidate_local),
+                        ),
+                    )
+                    if winner_url != poster_winner:
+                        # 换了更够高的候选: 本地路径重新 resolve (缓存命中, 无网络开销).
+                        poster_winner = winner_url
+                        poster_candidate_local = await store.acquire(poster_winner, client)
+                        poster_ok.add(poster_winner)
 
         cand_size = probe_size(poster_candidate_local) if poster_candidate_local else None
 
@@ -316,8 +394,7 @@ async def materialize_images(
     trailer_ok: set[str] = set()
     if DownloadableResource.trailer in kinds:
         for url in trailer_urls:
-            local = await store.acquire(url, client)
-            if local:
+            if await store.acquire(url, client) is not None:
                 trailer_ok.add(url)
 
     # 下载剧照: 按站点优先级, 有结果即停.

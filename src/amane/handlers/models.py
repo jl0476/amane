@@ -265,7 +265,6 @@ class ActorMappingSyncResult(BaseModel):
     """因超出上限而未随结果返回的通知数."""
 
 
-
 class ScanInvalidPayload(LibraryScanBase):
     """只读遍历 path 范围内的无效文件与空目录, 产出清单. path 缺省为库根."""
 
