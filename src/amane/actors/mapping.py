@@ -25,6 +25,8 @@ class MappingNoticeKind(StrEnum):
     """该组与高优先级源冲突 (共享名字但展示名不同), 整组跳过."""
     BAD_ENTRY = "bad_entry"
     """组内条目缺关键字段 (zh_cn 为空等), 单条跳过."""
+    GENERIC_SKIPPED = "generic_skipped"
+    """条目是占位名 (不知名的某人), 不归一到具体的人."""
 
 
 class MappingNotice(BaseModel):
@@ -45,6 +47,26 @@ class MappingGroup(BaseModel):
 
 def _norm(name: str) -> str:
     return name.strip().casefold()
+
+
+#: 占位名: 指代「不知名的男优/素人」而非某个人.
+#: 源里作为个别条目的别名出现 (如 jam 的 ``【男優】``、mdc 的 ``未知男优``),
+#: 归一时会把几十个不同的人塞进同一个实体 —— 通用名不是某个人的别名, 只作占位.
+GENERIC_NAME_MARKERS: tuple[str, ...] = (
+    "【男優】",
+    "未知男優",
+    "未知男优",
+    "未知女優",
+    "unknown actor",
+    "unknown actress",
+)
+"""占位名标记; 名字里含任一标记即视为通用名 (简繁两种写法都收)."""
+
+
+def is_generic_name(name: str) -> bool:
+    """该名字是否为「不知名的某人」占位, 而非某个具体的人."""
+    lowered = _norm(name)
+    return any(_norm(marker) in lowered for marker in GENERIC_NAME_MARKERS)
 
 
 def _aliases_of(keyword: str | None, display: list[str]) -> list[str]:
@@ -73,14 +95,18 @@ def parse_mapping_xml(xml_text: str, source: str) -> tuple[list[MappingGroup], l
         if not zh_cn:
             notices.append(MappingNotice(kind=MappingNoticeKind.BAD_ENTRY, source=source, detail="zh_cn 为空"))
             continue
+        if is_generic_name(zh_cn):
+            notices.append(MappingNotice(kind=MappingNoticeKind.GENERIC_SKIPPED, source=source, detail=zh_cn))
+            continue
         zh_tw = (entry.get("zh_tw") or "").strip() or None
         jp = (entry.get("jp") or "").strip() or None
         display = [n for n in (zh_cn, zh_tw, jp) if n]
+        aliases = [name for name in _aliases_of(entry.get("keyword"), display) if not is_generic_name(name)]
         group = MappingGroup(
             zh_cn=zh_cn,
             zh_tw=zh_tw,
             jp=jp,
-            aliases=_aliases_of(entry.get("keyword"), display),
+            aliases=aliases,
             source=source,
         )
         groups.append(group)

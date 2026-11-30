@@ -4,6 +4,7 @@ import pytest
 
 from amane.actors.mapping import (
     MappingNoticeKind,
+    is_generic_name,
     merge_mapping_sources,
     parse_mapping_xml,
 )
@@ -81,7 +82,11 @@ def test_merge_mdc_only_group_appended() -> None:
 
 
 def test_parse_real_sample_scale() -> None:
-    """真实全量样本 (若本地缓存存在): 两源可解析且规模与取证一致 (27,986 / 5,351 组)."""
+    """真实全量样本 (若本地缓存存在): 两源可解析且规模与取证一致.
+
+    jam 27,986 条全量; mdc 5,351 条里有 1 条展示名是占位名 (``未知男优``),
+    按通用名规则跳过 → 剩 5,350 组.
+    """
     from pathlib import Path
 
     jam_file = Path("/dev/shm/jam-mapping.xml")
@@ -91,4 +96,54 @@ def test_parse_real_sample_scale() -> None:
     jam, _ = parse_mapping_xml(jam_file.read_text(encoding="utf-8"), "jam")
     mdc, _ = parse_mapping_xml(mdc_file.read_text(encoding="utf-8"), "mdc")
     assert len(jam) == 27986
-    assert len(mdc) == 5351
+    assert len(mdc) == 5350
+
+
+def test_parse_drops_generic_aliases() -> None:
+    """占位名 (不知名的某人) 不作为某个人的别名落库.
+
+    源里 ``【男優】`` 出现在几十个条目的别名中; 归一时挂上去等于宣称这些
+    条目同属一人, 把几十个不同的人并进同一个实体.
+    """
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<actor-mapping>
+  <actor>
+    <a zh_cn="北山シロ" zh_tw="北山シロ" jp="北山シロ" keyword="北山シロ,Shiro Kitayama,【男優】" />
+    <a zh_cn="阿部智広" zh_tw="阿部智広" jp="阿部智広" keyword="阿部智広,【男優】" />
+  </actor>
+</actor-mapping>
+"""
+    groups, notices = parse_mapping_xml(xml, "jam")
+    assert [n.kind for n in notices] == []
+    assert groups[0].aliases == ["Shiro Kitayama"]
+    assert groups[1].aliases == []
+
+
+def test_parse_skips_generic_entry() -> None:
+    """展示名本身是占位名的条目整条跳过 (它不指任何具体的人)."""
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<actor-mapping>
+  <actor>
+    <a zh_cn="未知男优" zh_tw="未知男優" jp="未知男優" keyword="未知男优" />
+    <a zh_cn="七海蒂娜" zh_tw="七海蒂娜" jp="七海ティナ" keyword="七海ティナ" />
+  </actor>
+</actor-mapping>
+"""
+    groups, notices = parse_mapping_xml(xml, "jam")
+    assert [g.zh_cn for g in groups] == ["七海蒂娜"]
+    assert [n.kind for n in notices] == [MappingNoticeKind.GENERIC_SKIPPED]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("【男優】", True),
+        ("未知男优", True),
+        ("未知女優", True),
+        ("未知男優（ confundido）", True),
+        ("七海ティナ", False),
+        ("有沢唯", False),
+    ],
+)
+def test_is_generic_name(name: str, expected: bool) -> None:
+    assert is_generic_name(name) is expected
