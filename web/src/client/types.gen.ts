@@ -187,6 +187,10 @@ export type ActorMappingSyncResult = {
      */
     skipped_ambiguous?: number;
     /**
+     * Skipped Multi Group
+     */
+    skipped_multi_group?: number;
+    /**
      * Actors Renamed
      */
     actors_renamed?: number;
@@ -195,6 +199,18 @@ export type ActorMappingSyncResult = {
      */
     aliases_added?: number;
     /**
+     * Aliases Skipped
+     */
+    aliases_skipped?: number;
+    /**
+     * Skipped Name Conflict
+     */
+    skipped_name_conflict?: number;
+    /**
+     * Metadata Rows Updated
+     */
+    metadata_rows_updated?: number;
+    /**
      * Sources Synced
      */
     sources_synced?: Array<string>;
@@ -202,6 +218,10 @@ export type ActorMappingSyncResult = {
      * Notices
      */
     notices?: Array<ActorMappingSyncNotice>;
+    /**
+     * Notices Truncated
+     */
+    notices_truncated?: number;
 };
 
 /**

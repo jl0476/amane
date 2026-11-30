@@ -245,6 +245,11 @@ export const ActorMappingSyncResultSchema = {
             title: 'Skipped Ambiguous',
             default: 0
         },
+        skipped_multi_group: {
+            type: 'integer',
+            title: 'Skipped Multi Group',
+            default: 0
+        },
         actors_renamed: {
             type: 'integer',
             title: 'Actors Renamed',
@@ -253,6 +258,21 @@ export const ActorMappingSyncResultSchema = {
         aliases_added: {
             type: 'integer',
             title: 'Aliases Added',
+            default: 0
+        },
+        aliases_skipped: {
+            type: 'integer',
+            title: 'Aliases Skipped',
+            default: 0
+        },
+        skipped_name_conflict: {
+            type: 'integer',
+            title: 'Skipped Name Conflict',
+            default: 0
+        },
+        metadata_rows_updated: {
+            type: 'integer',
+            title: 'Metadata Rows Updated',
             default: 0
         },
         sources_synced: {
@@ -270,6 +290,11 @@ export const ActorMappingSyncResultSchema = {
             type: 'array',
             title: 'Notices',
             default: []
+        },
+        notices_truncated: {
+            type: 'integer',
+            title: 'Notices Truncated',
+            default: 0
         }
     },
     type: 'object',
