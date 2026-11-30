@@ -80,6 +80,9 @@ function summaryParts(payload: SchedulePayload, t: Translate): string[] {
           ? t("tasks:submit.r18_import.force.label")
           : t("schedules:payload.r18_import.skipUnchanged"),
       ];
+    case "actor_mapping_sync":
+      // 该任务无条目级参数: 源与开关在设置页, 这里没有可展示的内容.
+      return [];
     case "semantic_index": {
       const parts = [
         payload.force
@@ -162,6 +165,9 @@ function factRows(payload: SchedulePayload, t: Translate): { label: string; valu
           value: yesNo(t, payload.force ?? false),
         },
       ];
+    case "actor_mapping_sync":
+      // 该任务无条目级参数: 源与开关在设置页, 这里没有可展示的事实.
+      return [];
     case "semantic_index":
       return [
         {

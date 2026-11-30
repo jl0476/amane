@@ -98,6 +98,7 @@ export const TASK_TYPES = exhaustiveTuple<TaskType>()(
   "semantic_index",
   "semantic_benchmark",
   "actor_push",
+  "actor_mapping_sync",
 );
 
 export const DOWNLOADABLE_RESOURCES = exhaustiveTuple<DownloadableResource>()(
@@ -140,6 +141,7 @@ export const ROUTINE_TYPES = exhaustiveTuple<RoutineType>()(
   "r18_import",
   "rescrape",
   "semantic_index",
+  "actor_mapping_sync",
 );
 
 export const FACET_KINDS = exhaustiveTuple<FacetKind>()(
@@ -200,6 +202,7 @@ export const MANUAL_TASK_TYPES = exhaustiveTuple<ManualTaskType>()(
   "rescrape",
   "semantic_index",
   "actor_push",
+  "actor_mapping_sync",
 );
 
 /** 刮削站点结果分组顺序. */

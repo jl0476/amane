@@ -80,7 +80,8 @@
     "delete": "Delete",
     "semantic_index": "Semantic index",
     "semantic_benchmark": "Benchmark",
-    "actor_push": "Push actors"
+    "actor_push": "Push actors",
+    "actor_mapping_sync": "Actor name mapping sync"
   },
   "logView": {
     "empty": "No logs",
@@ -168,7 +169,17 @@
     "actorPushNotFound": "Not found {{value}}",
     "actorPushNoImage": "No image {{value}}",
     "actorPushMissing": "Missing actors {{value}}",
-    "actorPushFailed": "Failed {{value}}"
+    "actorPushFailed": "Failed {{value}}",
+    "actorMappingGroups": "Groups {{value}}",
+    "actorMappingRenamed": "Renamed {{value}}",
+    "actorMappingAliases": "Aliases {{value}}",
+    "actorMappingNoHit": "No hit {{value}}",
+    "actorMappingAmbiguous": "Ambiguous {{value}}",
+    "actorMappingMultiGroup": "Multi-group {{value}}",
+    "actorMappingAliasesSkipped": "Aliases skipped {{value}}",
+    "actorMappingNameConflict": "Name conflict {{value}}",
+    "actorMappingRowsUpdated": "Rows fixed {{value}}",
+    "actorMappingNoticesTruncated": "{{value}} more notices not shown"
   },
   "status": {
     "queued": "Queued",
@@ -192,7 +203,8 @@
       "delete": "Delete",
       "semantic_index": "Semantic index",
       "semantic_benchmark": "Benchmark",
-      "actor_push": "Push actors"
+      "actor_push": "Push actors",
+    "actor_mapping_sync": "Actor name mapping sync"
     },
     "cleanup": {
       "remove_missing_files": {

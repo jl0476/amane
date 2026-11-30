@@ -81,6 +81,8 @@ function resultBranch(result: TaskResult, failed: boolean): ReactNode {
       return <BenchmarkFigures result={result} />;
     case "actor_push":
       return <ActorPushSummary result={result} />;
+    case "actor_mapping_sync":
+      return <ActorMappingSyncSummary result={result} />;
     case "refresh":
     case "cleanup":
     case "upscale":
@@ -163,6 +165,64 @@ function ActorPushSummary({ result }: { result: Extract<TaskResult, { type: "act
           {failure}
         </Text>
       ))}
+    </Stack>
+  );
+}
+
+function ActorMappingSyncSummary({
+  result,
+}: {
+  result: Extract<TaskResult, { type: "actor_mapping_sync" }>;
+}) {
+  const { t } = useTranslation("tasks");
+  return (
+    <Stack gap="xs">
+      <Group gap="xs">
+        <Badge variant="light" color="blue">
+          {t("result.actorMappingGroups", { value: result.groups ?? 0 })}
+        </Badge>
+        <Badge variant="light" color="teal">
+          {t("result.actorMappingRenamed", { value: result.actors_renamed ?? 0 })}
+        </Badge>
+        <Badge variant="light" color="teal">
+          {t("result.actorMappingAliases", { value: result.aliases_added ?? 0 })}
+        </Badge>
+        {(result.skipped_no_hit ?? 0) > 0 && (
+          <Badge variant="light" color="gray">
+            {t("result.actorMappingNoHit", { value: result.skipped_no_hit ?? 0 })}
+          </Badge>
+        )}
+        {(result.skipped_ambiguous ?? 0) > 0 && (
+          <Badge variant="light" color="yellow">
+            {t("result.actorMappingAmbiguous", { value: result.skipped_ambiguous ?? 0 })}
+          </Badge>
+        )}
+        {(result.skipped_multi_group ?? 0) > 0 && (
+          <Badge variant="light" color="yellow">
+            {t("result.actorMappingMultiGroup", { value: result.skipped_multi_group ?? 0 })}
+          </Badge>
+        )}
+        {(result.aliases_skipped ?? 0) > 0 && (
+          <Badge variant="light" color="gray">
+            {t("result.actorMappingAliasesSkipped", { value: result.aliases_skipped ?? 0 })}
+          </Badge>
+        )}
+        {(result.skipped_name_conflict ?? 0) > 0 && (
+          <Badge variant="light" color="yellow">
+            {t("result.actorMappingNameConflict", { value: result.skipped_name_conflict ?? 0 })}
+          </Badge>
+        )}
+        {(result.metadata_rows_updated ?? 0) > 0 && (
+          <Badge variant="light" color="teal">
+            {t("result.actorMappingRowsUpdated", { value: result.metadata_rows_updated ?? 0 })}
+          </Badge>
+        )}
+      </Group>
+      {(result.notices_truncated ?? 0) > 0 && (
+        <Text size="sm" c="dimmed">
+          {t("result.actorMappingNoticesTruncated", { value: result.notices_truncated ?? 0 })}
+        </Text>
+      )}
     </Stack>
   );
 }

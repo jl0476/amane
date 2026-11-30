@@ -949,22 +949,26 @@
     "actor_mapping": {
       "label": "演员名映射",
       "description": "从社区映射数据源自动同步演员展示名 (简中); 数据在用户实例上拉取, 不随 Amane 分发",
+      "enabled": {
+        "label": "启用",
+        "description": "打开后按周期从启用的数据源拉取并调和演员展示名"
+      },
       "jam": {
         "label": "Jav-Actors-Mapping 源",
-        "$": {
-          "label": "启用",
-          "url": {
-            "label": "拉取地址"
-          }
+        "enabled": {
+          "label": "启用"
+        },
+        "url": {
+          "label": "拉取地址"
         }
       },
       "mdc": {
         "label": "MDC 系 mapping_actor 源",
-        "$": {
-          "label": "启用",
-          "url": {
-            "label": "拉取地址"
-          }
+        "enabled": {
+          "label": "启用"
+        },
+        "url": {
+          "label": "拉取地址"
         }
       }
     },

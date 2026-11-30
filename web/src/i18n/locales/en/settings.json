@@ -949,22 +949,26 @@
     "actor_mapping": {
       "label": "Actor name mapping",
       "description": "Sync actor display names (zh-CN) from community mapping sources; data is fetched on your instance, not bundled",
+      "enabled": {
+        "label": "Enabled",
+        "description": "Fetch from the enabled sources on schedule and normalize actor display names"
+      },
       "jam": {
         "label": "Jav-Actors-Mapping source",
-        "$": {
-          "label": "Enabled",
-          "url": {
-            "label": "Fetch URL"
-          }
+        "enabled": {
+          "label": "Enabled"
+        },
+        "url": {
+          "label": "Fetch URL"
         }
       },
       "mdc": {
         "label": "MDC mapping_actor source",
-        "$": {
-          "label": "Enabled",
-          "url": {
-            "label": "Fetch URL"
-          }
+        "enabled": {
+          "label": "Enabled"
+        },
+        "url": {
+          "label": "Fetch URL"
         }
       }
     },
