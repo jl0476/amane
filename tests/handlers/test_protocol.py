@@ -14,6 +14,8 @@ from pydantic import BaseModel
 
 from amane.handlers import models as handler_models
 from amane.handlers.models import (
+    ActorMappingSyncNotice,
+    ActorMappingSyncResult,
     ActorPushResult,
     ActorScrapeResult,
     CleanupResult,
@@ -102,6 +104,25 @@ RESULT_CASES = [
     pytest.param(SemanticIndexResult(scanned=10, indexed=8, skipped=1, missing=1, failed=0), id="semantic_index"),
     pytest.param(R18ImportResult(imported=True, etag=None), id="r18_import"),
     pytest.param(RescrapeResult(submitted=5, metadata=3, actors=2), id="rescrape"),
+    pytest.param(
+        ActorMappingSyncResult(
+            groups=466,
+            skipped_no_hit=27634,
+            skipped_ambiguous=154,
+            skipped_multi_group=94,
+            actors_renamed=147,
+            aliases_added=159,
+            aliases_skipped=3,
+            skipped_name_conflict=1,
+            metadata_rows_updated=12,
+            sources_synced=["jam", "mdc"],
+            notices=[
+                ActorMappingSyncNotice(kind="conflict_skipped", source="mdc", detail="枫卡莲 ≠ 枫可怜"),
+            ],
+            notices_truncated=2143,
+        ),
+        id="actor_mapping_sync",
+    ),
     pytest.param(
         ScanInvalidResult(
             inventory_id="abc123",
