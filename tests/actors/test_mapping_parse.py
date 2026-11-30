@@ -138,12 +138,35 @@ def test_parse_skips_generic_entry() -> None:
     ("name", "expected"),
     [
         ("【男優】", True),
+        ("【同名異人】", True),
+        ("同名別人", True),
+        ("数据错误", True),
         ("未知男优", True),
         ("未知女優", True),
         ("未知男優（ confundido）", True),
+        # 【誤認注意】标的是「同名可能认错」, 指的仍是真人, 不算占位
+        ("みお【誤認注意】", False),
+        ("はなちゃん【誤認注意】", False),
         ("七海ティナ", False),
         ("有沢唯", False),
     ],
 )
 def test_is_generic_name(name: str, expected: bool) -> None:
     assert is_generic_name(name) is expected
+
+
+def test_parse_drops_same_name_different_person_alias() -> None:
+    """``【同名異人】`` 被 86 个组共用 —— 挂上去等于宣称这 86 个人同属一人.
+
+    该别名指「可能另一个人」, 不是某个人的别名, 解析期即剔除.
+    """
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+<actor>
+  <a zh_cn="仓本堇" zh_tw="倉本堇" jp="倉本堇" keyword="仓本堇,【同名異人】" href="a" />
+  <a zh_cn="あいか" zh_tw="あいか" jp="あいか" keyword="あいか,【同名異人】" href="b" />
+</actor>
+"""
+    groups, notices = parse_mapping_xml(xml, "mdc")
+    assert notices == []
+    assert groups[0].aliases == []
+    assert groups[1].aliases == []
