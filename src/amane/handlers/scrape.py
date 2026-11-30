@@ -6,6 +6,7 @@ from structlog.contextvars import bind_contextvars
 from ..aggregate import SCALAR_FIELDS, AggregatedMetadata, CrawlerLike, FieldLanguage, aggregate, compile_priority
 from ..crawlers.models import SearchQuery
 from ..crawlers.site_roles import builtin_descriptors
+from ..db.actor_lookup import lookup_actors_by_name
 from ..db.models import TaskType
 from ..enums import ActorGender, MetadataField
 from ..media import materialize_images
@@ -187,7 +188,14 @@ class ScrapeHandler(TaskHandler[ScrapePayload, ScrapeResult]):
         await self.report_progress(len(SCALAR_FIELDS) + 1, progress_total, "materialize")
 
         # 写库并关联 MediaFile. Metadata.actors 仍是展示名; 性别写入 Actor 空位.
+        # 演员名映射 (规格 actor-name-mapping §6): 映射表里命中唯一的名字改写为展示名,
+        # 歧义 / 无命中保持原文 —— 读侧口径, 不建实体.
         cast = result.metadata.actors
+        async with self._repo._session() as session:
+            for item in cast:
+                candidates = await lookup_actors_by_name(session, item.name)
+                if len(candidates) == 1:
+                    item.name = candidates[0].name
         meta = await self._repo.upsert_metadata(
             number=payload.number,
             content_type=payload.content_type,

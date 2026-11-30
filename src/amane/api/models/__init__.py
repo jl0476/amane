@@ -41,13 +41,13 @@ from .feeds import (
 from .health import HealthResponse
 from .libraries import (
     EffectiveConfigResponse,
-    LibraryVerifyResponse,
     LibraryCreateRequest,
     LibraryListResponse,
     LibraryOverrideResponse,
     LibraryOverridesResponse,
     LibraryResponse,
     LibraryUpdateRequest,
+    LibraryVerifyResponse,
     NamingPreviewRequest,
     NamingPreviewResponse,
     OptionalPathTemplateDefaults,
@@ -110,6 +110,7 @@ from .schedules import ScheduleCreateRequest, ScheduleListResponse, ScheduleResp
 from .semantic import SemanticDiagnosticsResponse, SemanticModelCounts, SemanticStatusResponse
 from .system import DesktopResponse, ReleaseResponse
 from .tasks import (
+    ActorMappingSyncSubmission,
     ActorPushSubmission,
     ActorScrapeSubmission,
     CleanupSubmission,
@@ -135,8 +136,8 @@ from .tasks import (
     TaskListItem,
     TaskListResponse,
     TaskResponse,
-    TaskVerifyResponse,
     TaskSubmission,
+    TaskVerifyResponse,
     TaskWorkerResponse,
     UpscaleSubmission,
 )
@@ -149,6 +150,7 @@ __all__ = [
     "ActorGenderBatchResponse",
     "ActorListResponse",
     "ActorLocksRequest",
+    "ActorMappingSyncSubmission",
     "ActorPushSubmission",
     "ActorResponse",
     "ActorScrapeRequest",
@@ -173,7 +175,6 @@ __all__ = [
     "DeleteSubmission",
     "DesktopResponse",
     "EffectiveConfigResponse",
-    "LibraryVerifyResponse",
     "FacetBatchAction",
     "FacetBatchRequest",
     "FacetBatchResponse",
@@ -200,6 +201,7 @@ __all__ = [
     "LibraryOverridesResponse",
     "LibraryResponse",
     "LibraryUpdateRequest",
+    "LibraryVerifyResponse",
     "MediaBatchDeleteRequest",
     "MediaBatchDeleteResponse",
     "MediaFileResponse",
@@ -262,8 +264,8 @@ __all__ = [
     "TaskListItem",
     "TaskListResponse",
     "TaskResponse",
-    "TaskVerifyResponse",
     "TaskSubmission",
+    "TaskVerifyResponse",
     "TaskWorkerResponse",
     "UpscaleSubmission",
     "UserTagLinksResponse",

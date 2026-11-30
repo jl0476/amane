@@ -77,7 +77,7 @@ def _check_nfo_refs(nfo_path: Path) -> list[VerifyIssue]:
     """NFO 图片元素引用的文件按 NFO 同目录解析; 引用缺失逐条报告."""
     try:
         root = ElementTree.fromstring(nfo_path.read_text(encoding="utf-8"))
-    except (OSError, ElementTree.ParseError):
+    except OSError, ElementTree.ParseError:
         return [VerifyIssue(kind=VerifyIssueKind.NFO_UNPARSEABLE, path=str(nfo_path))]
     issues: list[VerifyIssue] = []
     for tag in _NFO_REF_TAGS:
@@ -110,9 +110,11 @@ def scan_library_dirs(
     """
     issues: list[VerifyIssue] = []
     scanned = 0
-    for path in registered_paths:
-        if not Path(path).exists():
-            issues.append(VerifyIssue(kind=VerifyIssueKind.DB_PATH_MISSING, path=path))
+    issues.extend(
+        VerifyIssue(kind=VerifyIssueKind.DB_PATH_MISSING, path=path)
+        for path in registered_paths
+        if not Path(path).exists()
+    )
     for d in sorted(root.rglob("*")):
         if not d.is_dir() or d.name.startswith("."):
             continue
@@ -174,9 +176,11 @@ def verify_task_dirs(
         nfo = next((e for e in entries if e.is_file() and e.suffix.lower() == ".nfo"), None)
         if nfo is not None:
             issues.extend(_check_nfo_refs(nfo))
-        for path in registered_paths:
-            if Path(path).parent == d and not Path(path).exists():
-                issues.append(VerifyIssue(kind=VerifyIssueKind.DB_PATH_MISSING, path=path))
+        issues.extend(
+            VerifyIssue(kind=VerifyIssueKind.DB_PATH_MISSING, path=path)
+            for path in registered_paths
+            if Path(path).parent == d and not Path(path).exists()
+        )
         if len(issues) >= VERIFY_ISSUE_LIMIT:
             break
     return issues, scanned

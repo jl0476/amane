@@ -1,5 +1,7 @@
 from .manager import (
     SAFE_DIRS_ALLOW_ALL,
+    ActorMappingConfig,
+    ActorMappingSourceConfig,
     ActorScrapingConfig,
     AdditionalTagsConfig,
     AgentConfig,
@@ -38,6 +40,8 @@ from .overrides import (
 __all__ = [
     "SAFE_DIRS_ALLOW_ALL",
     "SECTION_MODELS",
+    "ActorMappingConfig",
+    "ActorMappingSourceConfig",
     "ActorScrapingConfig",
     "AdditionalTagsConfig",
     "AgentConfig",

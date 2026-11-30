@@ -20,6 +20,7 @@ from ..db.models import TaskType
 from ..db.parse_rules import ParseRuleProvider
 from ..enums import BrowserBackendName, BrowserMode, SiteName
 from ..handlers import (
+    ActorMappingSyncHandler,
     ActorPushHandler,
     ActorScrapeHandler,
     CleanupHandler,
@@ -661,6 +662,9 @@ def build_handlers(
         TaskType.SCAN_INVALID: ScanInvalidHandler(repo, hot, inventory_store),
         TaskType.DELETE: DeleteHandler(repo, inventory_store, hot, library_locks=library_locks),
         TaskType.CLEANUP: CleanupHandler(repo=repo, resource_store=resource_store),
+        TaskType.ACTOR_MAPPING_SYNC: ActorMappingSyncHandler(
+            repo=repo, web_client=web_client, actor_mapping_config=hot.actor_mapping
+        ),
         TaskType.UPSCALE: UpscaleHandler(resource_store, hot),
         TaskType.RESCRAPE: RescrapeHandler(repo),
         TaskType.SEMANTIC_INDEX: SemanticIndexHandler(semantic),

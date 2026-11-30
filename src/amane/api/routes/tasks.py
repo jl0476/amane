@@ -1,4 +1,5 @@
 from collections.abc import Iterator, Sequence
+from pathlib import Path
 from typing import Annotated
 
 import structlog
@@ -10,11 +11,12 @@ from ...app.runtime import AppRuntime
 from ...db import MediaFile, Repository
 from ...db.models import SortOrder, Task, TaskSortField, TaskStatus, TaskType
 from ...handlers import ActorScrapePayload, ScrapePayload
+from ...handlers.models import OrganizeResult
 from ...observability import TaskLogPage, build_record_zip, read_task_log
+from ...organize.verify import verify_task_dirs
 from ...utils.model import to_resp
 from ..deps import ConfigDep, RepoDep, RuntimeDep
 from ..models import (
-    TaskVerifyResponse,
     ActorScrapeSubmission,
     ScrapeSubmission,
     TaskBatchSubmitRequest,
@@ -26,13 +28,11 @@ from ..models import (
     TaskListResponse,
     TaskResponse,
     TaskSubmission,
+    TaskVerifyResponse,
 )
-from ...handlers.models import OrganizeResult
-from ...organize.verify import verify_task_dirs
 from ..models.tasks import TaskBatchRequest, TaskBatchResponse, TaskWorkerResponse
 from ..support.task_batch import execute_task_batch
 from ..support.task_resolve import resolve_submission
-from pathlib import Path
 
 logger = structlog.get_logger()
 

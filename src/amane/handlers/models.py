@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 from starlette.status import HTTP_403_FORBIDDEN
 
 from ..db import Library, MediaFileStatus, Repository
-from ..organize.verify import VerifyIssue
 from ..db.embeddings import EmbeddingKind
 from ..db.models import TaskType
 from ..enums import DownloadableResource
 from ..observability.models import OrganizeConflict, SiteOutcomeRecord
+from ..organize.verify import VerifyIssue
 from ..parsing import ContentType, infer_content_type
 from ..utils.path import is_descendant, is_resolved_path, resolved_path
 
@@ -226,6 +226,34 @@ class OrganizeResult(BaseModel):
 
 
 # --- SCAN INVALID ---
+
+
+class ActorMappingSyncPayload(BaseModel):
+    """演员名映射同步: 拉取启用的数据源 → 调和落库. 无条目级参数."""
+
+    type: Literal[TaskType.ACTOR_MAPPING_SYNC] = TaskType.ACTOR_MAPPING_SYNC
+
+
+class ActorMappingSyncNotice(BaseModel):
+    """同步期的非阻断事件 (源拉取失败 / 展示名冲突跳过等)."""
+
+    kind: str
+    source: str = ""
+    detail: str = ""
+
+
+class ActorMappingSyncResult(BaseModel):
+    type: Literal[TaskType.ACTOR_MAPPING_SYNC] = TaskType.ACTOR_MAPPING_SYNC
+
+    groups: int = 0
+    """生效组数 (名字恰命中一个既有实体的)."""
+    skipped_no_hit: int = 0
+    skipped_ambiguous: int = 0
+    actors_renamed: int = 0
+    aliases_added: int = 0
+    sources_synced: list[str] = []
+    notices: list[ActorMappingSyncNotice] = []
+
 
 
 class ScanInvalidPayload(LibraryScanBase):

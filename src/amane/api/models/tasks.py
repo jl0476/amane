@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_valid
 from ...db import MediaFile, Repository, TaskStatus, TaskType
 from ...db.embeddings import EmbeddingKind
 from ...handlers import (
+    ActorMappingSyncPayload,
+    ActorMappingSyncResult,
     ActorPushPayload,
     ActorPushResult,
     ActorScrapeResult,
@@ -34,8 +36,8 @@ from ...handlers import (
     UpscalePayload,
     UpscaleResult,
 )
-from ...parsing import ContentType, ParseRuleSet, infer_content_type, parse_file_info
 from ...organize.verify import VerifyIssue
+from ...parsing import ContentType, ParseRuleSet, infer_content_type, parse_file_info
 
 RulesFor = Callable[[int], Awaitable[ParseRuleSet]]
 """按库取识别词集的提供者 (``AppRuntime.parse_rules_for``); 任务请求解析注入用."""
@@ -57,6 +59,7 @@ TaskResultPayload = Annotated[
     | DeleteResult
     | ScrapeResult
     | CleanupResult
+    | ActorMappingSyncResult
     | UpscaleResult
     | R18ImportResult
     | ActorScrapeResult
@@ -256,6 +259,10 @@ class ScrapeSubmission(ScrapeRequest):
     type: Literal["scrape"]
 
 
+class ActorMappingSyncSubmission(ActorMappingSyncPayload):
+    """POST /api/tasks body 的演员名映射同步形态."""
+
+
 class CleanupSubmission(CleanupPayload):
     type: Literal["cleanup"]
 
@@ -312,13 +319,19 @@ TaskSubmission = Annotated[
     | ActorPushSubmission
     | RescrapeSubmission
     | SemanticIndexSubmission
-    | SemanticBenchmarkSubmission,
+    | SemanticBenchmarkSubmission
+    | ActorMappingSyncSubmission,
     Field(discriminator="type"),
 ]
 
 
 RoutineSubmission = Annotated[
-    CleanupSubmission | UpscaleSubmission | R18ImportSubmission | RescrapeSubmission | SemanticIndexSubmission,
+    CleanupSubmission
+    | UpscaleSubmission
+    | R18ImportSubmission
+    | RescrapeSubmission
+    | SemanticIndexSubmission
+    | ActorMappingSyncSubmission,
     Field(discriminator="type"),
 ]
 

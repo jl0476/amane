@@ -1180,6 +1180,37 @@ class NamingConfig(BaseModel):
         return value
 
 
+class ActorMappingSourceConfig(BaseModel):
+    """单个映射数据源: 拉取地址与启用开关."""
+
+    model_config = {"extra": "forbid"}
+
+    enabled: bool = True
+    url: str = ""
+
+
+class ActorMappingConfig(BaseModel):
+    """演员名映射 (规格 actor-name-mapping): 双源自动同步, 展示名归一为简中.
+
+    数据不内置 (源无许可): 启用后在用户实例上拉取 raw XML 调和落库.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    enabled: bool = False
+
+    jam: ActorMappingSourceConfig = Field(
+        default_factory=lambda: ActorMappingSourceConfig(
+            url="https://raw.githubusercontent.com/li-peifeng/Jav-Actors-Mapping/main/actor-mapping.xml"
+        )
+    )
+    mdc: ActorMappingSourceConfig = Field(
+        default_factory=lambda: ActorMappingSourceConfig(
+            url="https://raw.githubusercontent.com/longyudev/mdcx-new/master/resources/mapping_table/mapping_actor.xml"
+        )
+    )
+
+
 class AdditionalTagsConfig(BaseModel):
     """NFO 的动态附加标签 (对齐 MDC 的 additional_tags): 每类一个开关, 打开时写 NFO 那一刻按来源现算.
 
@@ -1388,6 +1419,7 @@ class HotSettings(BaseModel):
     sr: SrConfig = SrConfig()
     semantic: SemanticConfig = SemanticConfig()
     watermark: WatermarkConfig = WatermarkConfig()
+    actor_mapping: ActorMappingConfig = ActorMappingConfig()
     notifications: NotificationsConfig = NotificationsConfig()
     llm: LLMConfig = LLMConfig()
     r18: R18Config = R18Config()

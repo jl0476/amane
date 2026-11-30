@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, assert_never
 
 from ...db.models import TaskType
 from ...handlers import (
+    ActorMappingSyncPayload,
     ActorPushPayload,
     ActorScrapePayload,
     CleanupPayload,
@@ -19,6 +20,7 @@ from ...handlers import (
     UpscalePayload,
 )
 from ..models import (
+    ActorMappingSyncSubmission,
     ActorPushSubmission,
     ActorScrapeSubmission,
     CleanupSubmission,
@@ -79,6 +81,8 @@ async def resolve_submission(
                 remove_missing_files=req.remove_missing_files,
                 remove_unreferenced_resources=req.remove_unreferenced_resources,
             )
+        case ActorMappingSyncSubmission():
+            return TaskType.ACTOR_MAPPING_SYNC, ActorMappingSyncPayload()
         case UpscaleSubmission():
             return TaskType.UPSCALE, UpscalePayload(
                 max_dim_threshold=req.max_dim_threshold, max_bytes_threshold=req.max_bytes_threshold, limit=req.limit

@@ -328,6 +328,8 @@ class TestTaskResult:
                         }
                     ],
                     "overwritten": 0,
+                    "verify_issues": [],
+                    "organized_dirs": [],
                 },
             ),
             (
