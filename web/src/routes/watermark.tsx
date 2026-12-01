@@ -141,7 +141,8 @@ function WatermarkPage() {
   const sampleOptions = (samples?.items ?? [])
     .filter((item) => (item.thumb_urls?.length ?? 0) > 0 || (item.poster_urls?.length ?? 0) > 0)
     .map((item) => ({
-      value: item.thumb_urls?.[0] ?? item.poster_urls![0]!,
+      // 预览源优先 poster (干净原图): thumb 已叠过水印, 叠加预览会双重水印.
+      value: item.poster_urls?.[0] ?? item.thumb_urls![0]!,
       label: item.number ?? String(item.id),
     }));
   const effectiveSourceUrl = sourceUrl ?? sampleOptions[0]?.value ?? null;
