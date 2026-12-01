@@ -134,6 +134,9 @@ class BrowserPool:
             return None, RequestFailure(kind=FailureKind.UNEXPECTED, message="browser backend disabled")
         if self._closed:
             return None, RequestFailure(kind=FailureKind.UNEXPECTED, message="browser pool closed")
+        # 渲染走的是哪个后端 (cdp / patchright / ...) 必须在日志可辨 —— 否则 prefer/escalate
+        # 只说"走了浏览器", 远端无痕的 cdp 短命 tab 无法与本地后端区分.
+        logger.info("browser render", url=url, scope=scope, backend=name.value)
         instance = self._instances.get(name)
         if instance is None:
             instance = self._create(name)
