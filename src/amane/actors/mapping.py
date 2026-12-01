@@ -162,7 +162,7 @@ def merge_mapping_sources(
                 )
             )
             continue
-        known = {_norm(n) for n in (target.zh_cn, target.zh_tw, target.jp, *target.aliases)}
+        known = {_norm(n) for n in (target.zh_cn, target.zh_tw, target.jp, *target.aliases) if n}
         for name in (*group.aliases, group.jp, group.zh_tw):
             if name and _norm(name) not in known:
                 target.aliases.append(name)

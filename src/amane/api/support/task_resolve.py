@@ -55,6 +55,7 @@ ResolvedPayload = (
     | RescrapePayload
     | SemanticIndexPayload
     | SemanticBenchmarkPayload
+    | ActorMappingSyncPayload
 )
 
 

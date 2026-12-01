@@ -4,10 +4,15 @@ import hashlib
 
 import structlog
 
-from ..actors.mapping import parse_and_merge_sources
+from ..actors.mapping import MappingGroup, parse_and_merge_sources
 from ..config import ActorMappingConfig
 from ..db.models import ActorMappingSource
-from ..library.actor_mapping import backfill_metadata_actors, build_display_name_map, reconcile_actor_names
+from ..library.actor_mapping import (
+    ReconcileStats,
+    backfill_metadata_actors,
+    build_display_name_map,
+    reconcile_actor_names,
+)
 from ..net.http import WebClient
 from .models import ActorMappingSyncNotice, ActorMappingSyncPayload, ActorMappingSyncResult
 from .protocol import TaskHandler, TaskResult
@@ -120,7 +125,7 @@ class ActorMappingSyncHandler(TaskHandler[ActorMappingSyncPayload, ActorMappingS
                 await self._repo.upsert_actor_mapping_source(existing)
         return {s.name: s for s in await self._repo.list_actor_mapping_sources(enabled_only=True)}
 
-    async def _reconcile(self, groups) -> tuple[object, int]:
+    async def _reconcile(self, groups: list[MappingGroup]) -> tuple[ReconcileStats, int]:
         async with self._repo._session() as session:
             stats = await reconcile_actor_names(session, groups)
             await session.commit()

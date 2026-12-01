@@ -18,7 +18,7 @@
 
 from dataclasses import dataclass
 
-from sqlmodel import select
+from sqlmodel import col, select
 
 from ..actors.mapping import MappingGroup
 from ..db.models import Actor, ActorAlias, Metadata, MetadataActor
@@ -202,9 +202,9 @@ async def backfill_metadata_actors(session, name_map: dict[str, str]) -> int:
         links = (
             await session.exec(
                 select(Actor.name)
-                .join(MetadataActor, MetadataActor.actor_id == Actor.id)
+                .join(MetadataActor)  # actor_id 的 FK -> actors.id, ON 子句按外键自动推导
                 .where(MetadataActor.metadata_id == meta_id)
-                .order_by(MetadataActor.position)
+                .order_by(col(MetadataActor.position))
             )
         ).all()
         seen: list[str] = []

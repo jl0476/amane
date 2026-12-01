@@ -142,6 +142,7 @@ async def test_reconcile_multi_group_actor_is_not_renamed_back_and_forth(
     actor = Actor(name="有泽唯")
     session.add(actor)
     await session.flush()
+    assert actor.id is not None  # flush 后必有主键
     session.add(ActorAlias(actor_id=actor.id, name="有栖るる"))
     await session.commit()
 
@@ -176,6 +177,7 @@ async def test_reconcile_alias_not_stolen_from_other_actor(repo: Repository, ses
     actor = Actor(name="七海蒂娜")
     session.add(actor)
     await session.flush()
+    assert actor.id is not None  # flush 后必有主键
     session.add(ActorAlias(actor_id=actor.id, name="七海ティナ"))
     other = Actor(name="枫可怜")
     session.add(other)
@@ -206,10 +208,12 @@ async def test_reconcile_alias_skipped_when_owned_by_other_actor(repo: Repositor
     actor = Actor(name="七海蒂娜")
     session.add(actor)
     await session.flush()
+    assert actor.id is not None  # flush 后必有主键
     session.add(ActorAlias(actor_id=actor.id, name="七海ティナ"))
     other = Actor(name="枫可怜")
     session.add(other)
     await session.flush()
+    assert other.id is not None  # flush 后必有主键
     session.add(ActorAlias(actor_id=other.id, name="楓カレン"))
     await session.commit()
 
@@ -248,6 +252,7 @@ async def test_scrape_side_readonly_normalization(repo: Repository, session: Asy
     actor = Actor(name="七海蒂娜")
     session.add(actor)
     await session.flush()
+    assert actor.id is not None  # flush 后必有主键
     session.add(ActorAlias(actor_id=actor.id, name="七海ティナ"))
     session.add(ActorAlias(actor_id=actor.id, name="ティナ"))
     await session.commit()
@@ -262,6 +267,7 @@ async def test_scrape_side_readonly_normalization(repo: Repository, session: Asy
     other = Actor(name="蒂娜二号")
     session.add(other)
     await session.flush()
+    assert other.id is not None  # flush 后必有主键
     session.add(ActorAlias(actor_id=other.id, name="ティナ"))
     await session.commit()
     ambiguous = await lookup_actors_by_name(session, "ティナ")
