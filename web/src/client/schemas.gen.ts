@@ -4337,7 +4337,8 @@ export const HotSettingsSchema = {
                     'poster',
                     'thumb'
                 ],
-                style: 'default'
+                style: 'default',
+                resolution_style: 'default'
             }
         },
         actor_mapping: {
@@ -13646,6 +13647,12 @@ export const WatermarkConfigSchema = {
             title: 'Style',
             default: 'default'
         },
+        resolution_style: {
+            type: 'string',
+            pattern: '^[a-z0-9_-]+$',
+            title: 'Resolution Style',
+            default: 'default'
+        },
         custom_folder: {
             anyOf: [
                 {
@@ -13760,6 +13767,44 @@ export const WatermarkPreviewRequestSchema = {
     ],
     title: 'WatermarkPreviewRequest',
     description: '水印预览入参 (规格 §3.6): 内部资源 URL + 显式相位.\n\n``config`` 是**未保存**的试算配置 (可视化调整页的实时预览用): 缺省按库级生效配置试算,\n给出则直接采用, 不读库 —— 预览是只读端点, 表单值落库前也要能看效果.'
+} as const;
+
+export const WatermarkStyleItemSchema = {
+    properties: {
+        name: {
+            type: 'string',
+            title: 'Name'
+        },
+        builtin: {
+            type: 'boolean',
+            title: 'Builtin'
+        }
+    },
+    type: 'object',
+    required: [
+        'name',
+        'builtin'
+    ],
+    title: 'WatermarkStyleItem',
+    description: '一个可选样式: 目录名 + 是否内置 (default 恒 builtin, 其余来自数据目录或插件).'
+} as const;
+
+export const WatermarkStylesResponseSchema = {
+    properties: {
+        styles: {
+            items: {
+                $ref: '#/components/schemas/WatermarkStyleItem'
+            },
+            type: 'array',
+            title: 'Styles'
+        }
+    },
+    type: 'object',
+    required: [
+        'styles'
+    ],
+    title: 'WatermarkStylesResponse',
+    description: '可选样式清单: default 恒在; 其余为数据目录与插件贡献的并集.'
 } as const;
 
 export const WorkerConfigSchema = {

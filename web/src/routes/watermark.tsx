@@ -18,9 +18,13 @@ import {
   Title,
 } from "@mantine/core";
 import { IconAlertCircle, IconPhoto } from "@tabler/icons-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { listLibrariesOptions, listMetadataOptions } from "@/client/@tanstack/react-query.gen";
+import {
+  listLibrariesOptions,
+  listMetadataOptions,
+  listWatermarkStylesOptions,
+} from "@/client/@tanstack/react-query.gen";
 import type { WatermarkConfig, WatermarkCorner, WatermarkKind } from "@/client/types.gen";
 import { useConfig, useUpdateConfig } from "@/hooks/use-config";
 import { useNarrowViewport } from "@/hooks/use-narrow-viewport";
@@ -111,6 +115,26 @@ function WatermarkPage() {
 
   // 预览源图从真实条目取: 预览要近似整理产物, 占位图看不出章的真实观感.
   const { data: samples } = useQuery(listMetadataOptions({ query: { limit: 50 } }));
+  const { data: styleCatalog } = useQuery(listWatermarkStylesOptions());
+  const styleLabel = (name: string): string => {
+    const known: Record<string, string> = {
+      default: t("fields.watermark.style.options.default"),
+      clean1: t("fields.watermark.style.options.clean1"),
+      clean2: t("fields.watermark.style.options.clean2"),
+      oldred: t("fields.watermark.style.options.oldred"),
+      oldgreen: t("fields.watermark.style.options.oldgreen"),
+    };
+    return known[name] ?? name;
+  };
+  const styleOptions = useMemo(
+    () => [
+      { value: "default", label: styleLabel("default") },
+      ...(styleCatalog?.styles ?? [])
+        .filter((s) => s.name !== "default")
+        .map((s) => ({ value: s.name, label: styleLabel(s.name) })),
+    ],
+    [styleCatalog, t],
+  );
   const sampleOptions = (samples?.items ?? [])
     .filter((item) => (item.thumb_urls?.length ?? 0) > 0 || (item.poster_urls?.length ?? 0) > 0)
     .map((item) => ({
@@ -389,11 +413,21 @@ function WatermarkPage() {
               ))}
             </Stack>
 
-            <TextInput
+            <Select
               label={t("fields.watermark.style.label")}
               description={t("fields.watermark.style.description")}
+              data={styleOptions}
               value={form.style ?? "default"}
-              onChange={(event) => patch({ style: event.currentTarget.value })}
+              onChange={(value) => patch({ style: value ?? "default" })}
+              allowDeselect={false}
+            />
+            <Select
+              label={t("fields.watermark.resolutionStyle.label")}
+              description={t("fields.watermark.resolutionStyle.description")}
+              data={styleOptions}
+              value={form.resolution_style ?? "default"}
+              onChange={(value) => patch({ resolution_style: value ?? "default" })}
+              allowDeselect={false}
             />
             <TextInput
               label={t("fields.watermark.custom_folder.label")}

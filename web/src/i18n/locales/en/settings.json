@@ -963,11 +963,26 @@
       },
       "style": {
         "label": "Style name",
-        "description": "Non-default styles use the {style} subdirectory of the watermark dir; default uses the legacy location"
+        "description": "Non-default styles use the {style} subdirectory of the watermark dir; default uses the legacy location",
+        "options": {
+          "default": "Default",
+          "clean1": "Clean icon style 1",
+          "clean2": "Clean icon style 2",
+          "oldred": "Legacy red subtitle style",
+          "oldgreen": "Legacy green subtitle style"
+        }
       },
       "custom_folder": {
         "label": "Custom watermark folder",
         "description": "When set, fully replaces watermark dir lookup: only this folder and the builtin pack participate"
+      },
+      "resolutionStyle": {
+        "label": "Resolution stamp style (4K/8K)",
+        "description": "Independent style for resolution stamps; default follows the base style"
+      },
+      "resolution_style": {
+        "label": "Resolution stamp style (4K/8K)",
+        "description": "Independent style for resolution stamps; default follows the base style"
       }
     },
     "actor_scraping": {

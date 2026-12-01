@@ -68,6 +68,7 @@ async def preview_watermark(
                 data_dir=runtime.config.cold.data_dir,
                 custom_folder=watermark.custom_folder,
                 style=watermark.style,
+                resolution_style=watermark.resolution_style,
                 scale=watermark.scale,
                 corners=watermark.corners,
                 kinds=watermark.kinds,

@@ -7307,6 +7307,10 @@ export type WatermarkConfig = {
      */
     style?: string;
     /**
+     * Resolution Style
+     */
+    resolution_style?: string;
+    /**
      * Custom Folder
      */
     custom_folder?: string | null;
@@ -7365,6 +7369,34 @@ export type WatermarkPreviewRequest = {
     url: string;
     phase: WatermarkPreviewPhase;
     config?: WatermarkConfig | null;
+};
+
+/**
+ * WatermarkStyleItem
+ *
+ * 一个可选样式: 目录名 + 是否内置 (default 恒 builtin, 其余来自数据目录或插件).
+ */
+export type WatermarkStyleItem = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Builtin
+     */
+    builtin: boolean;
+};
+
+/**
+ * WatermarkStylesResponse
+ *
+ * 可选样式清单: default 恒在; 其余为数据目录与插件贡献的并集.
+ */
+export type WatermarkStylesResponse = {
+    /**
+     * Styles
+     */
+    styles: Array<WatermarkStyleItem>;
 };
 
 /**
@@ -9049,6 +9081,22 @@ export type PreviewWatermarkResponses = {
      */
     200: unknown;
 };
+
+export type ListWatermarkStylesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/watermark/styles';
+};
+
+export type ListWatermarkStylesResponses = {
+    /**
+     * Successful Response
+     */
+    200: WatermarkStylesResponse;
+};
+
+export type ListWatermarkStylesResponse = ListWatermarkStylesResponses[keyof ListWatermarkStylesResponses];
 
 export type ListActorsData = {
     body?: never;

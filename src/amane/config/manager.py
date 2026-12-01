@@ -694,6 +694,9 @@ class WatermarkConfig(BaseModel):
     style: str = Field(default="default", pattern=r"^[a-z0-9_-]+$")
     """样式名: 非 default 走 `{data_dir}/watermarks/{style}/` 子目录, default 走旧位置 (media/watermarks::load_stamp 查找链)."""
 
+    resolution_style: str = Field(default="default", pattern=r"^[a-z0-9_-]+$")
+    """分辨率相位章 (definition) 的样式位: 与 style 独立, 对齐 MDC-NG 的双样式位."""
+
     custom_folder: Path | None = None
     """自定义水印目录; 非 None 时完全替代 data_dir 系各级查找 (仅该目录与内置包)."""
 

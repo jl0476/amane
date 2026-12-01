@@ -963,11 +963,26 @@
       },
       "style": {
         "label": "样式名",
-        "description": "非 default 走水印目录的 {style} 子目录, default 走旧位置"
+        "description": "非 default 走水印目录的 {style} 子目录, default 走旧位置",
+        "options": {
+          "default": "默认",
+          "clean1": "清新图标样式1",
+          "clean2": "清新图标样式2",
+          "oldred": "老版红字幕样式",
+          "oldgreen": "老版绿字幕样式"
+        }
       },
       "custom_folder": {
         "label": "自定义水印目录",
         "description": "设置后完全替代水印目录查找, 仅该目录与内置包参与"
+      },
+      "resolutionStyle": {
+        "label": "分辨率章样式 (4K/8K)",
+        "description": "分辨率相关水印章的独立样式位; default 沿用基本样式"
+      },
+      "resolution_style": {
+        "label": "分辨率章样式 (4K/8K)",
+        "description": "分辨率相关水印章的独立样式位; default 沿用基本样式"
       }
     },
     "actor_scraping": {

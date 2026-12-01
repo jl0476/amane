@@ -949,6 +949,7 @@ def _place_library_images(
                 data_dir=data_dir,
                 custom_folder=wm.custom_folder,
                 style=wm.style,
+                resolution_style=wm.resolution_style,
                 scale=wm.scale,
                 corners=wm.corners,
                 kinds=wm.kinds,

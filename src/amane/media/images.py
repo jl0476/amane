@@ -375,6 +375,7 @@ def apply_cover_watermarks(
     data_dir: Path | None = None,
     custom_folder: Path | None = None,
     style: str = DEFAULT_STYLE,
+    resolution_style: str = DEFAULT_STYLE,
     scale: float = _DEFAULT_SCALE,
     corners: Mapping[WatermarkKind, WatermarkCorner] | None = None,
     kinds: Mapping[WatermarkKind, bool] | None = None,
@@ -426,6 +427,7 @@ def stamp_cover(
     data_dir: Path | None = None,
     custom_folder: Path | None = None,
     style: str = DEFAULT_STYLE,
+    resolution_style: str = DEFAULT_STYLE,
     scale: float = _DEFAULT_SCALE,
     corners: Mapping[WatermarkKind, WatermarkCorner] | None = None,
     kinds: Mapping[WatermarkKind, bool] | None = None,
@@ -463,7 +465,9 @@ def stamp_cover(
         paste_gap = max(4, target_h // 10) if gap is None else gap
         loaded: list[tuple[str, Image.Image]] = []
         for stem in stems:
-            raw = load_stamp(stem, data_dir, custom_folder, style, style_builder=style_builder)
+            # 分辨率相位走 resolution_style (规格 2026-12-01 §4): 与基本水印样式位独立.
+            style_for_stem = style if _stamp_kind(stem) is not WatermarkKind.DEFINITION else resolution_style
+            raw = load_stamp(stem, data_dir, custom_folder, style_for_stem, style_builder=style_builder)
             if raw is None:
                 continue
             fitted = _fit_stamp(raw, target_h)
@@ -500,6 +504,7 @@ def apply_cover_watermarks_from_info(
     data_dir: Path | None = None,
     custom_folder: Path | None = None,
     style: str = DEFAULT_STYLE,
+    resolution_style: str = DEFAULT_STYLE,
     scale: float = _DEFAULT_SCALE,
     corners: Mapping[WatermarkKind, WatermarkCorner] | None = None,
     kinds: Mapping[WatermarkKind, bool] | None = None,
@@ -521,6 +526,7 @@ def apply_cover_watermarks_from_info(
         data_dir=data_dir,
         custom_folder=custom_folder,
         style=style,
+        resolution_style=resolution_style,
         scale=scale,
         corners=corners,
         kinds=kinds,

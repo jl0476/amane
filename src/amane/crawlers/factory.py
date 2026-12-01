@@ -414,6 +414,14 @@ class CrawlerFactory:
         self._strategy_instances[strategy_id] = provider
         return provider
 
+    def watermark_style_names(self) -> tuple[str, ...]:
+        """插件声明的样式名清单 (发现期 style_names 并集, 排序稳定); 供样式枚举端点."""
+        owners = self._style_owners
+        if owners is None:
+            owners = self._build_style_owners()
+            self._style_owners = owners
+        return tuple(sorted(owners))
+
     def watermark_style_builder(self) -> StyleStampBuilder:
         """宿主侧插件样式解析回调 (注入 media.watermarks 查找链第 3 级, media 层不接触插件管理器).
 
