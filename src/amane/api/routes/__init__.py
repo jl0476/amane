@@ -19,7 +19,6 @@ from .parse_rules import router as parse_rules_router
 from .playback import router as playback_router
 from .plugins import router as plugins_router
 from .preview import router as preview_router
-from .watermark import router as watermark_router
 from .resources import router as resources_router
 from .saved_queries import router as saved_queries_router
 from .scan_jobs import router as scan_jobs_router
@@ -28,6 +27,7 @@ from .semantic import router as semantic_router
 from .system import router as system_router
 from .tasks import router as tasks_router
 from .tools import router as tools_router
+from .watermark import router as watermark_router
 from .webhooks import router as webhooks_router
 from .ws import router as ws_router
 

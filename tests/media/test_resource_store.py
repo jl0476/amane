@@ -18,13 +18,9 @@ from structlog.testing import capture_logs
 from amane.db.models import Resource
 from amane.media import ResourceStore, UpscaleOutcome, derived_locator
 from amane.media.resource_store import (
-    RESOURCE_URL_PREFIX,
-    TMP_MARK,
-    _is_placeholder_url,
-    internal_url_hash,
-
     EXTRAFANART_CONCURRENCY,
     RESOURCE_URL_PREFIX,
+    TMP_MARK,
     _is_placeholder_url,
     internal_url_hash,
     unscaled_size,

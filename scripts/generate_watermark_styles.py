@@ -72,7 +72,7 @@ def _stamp(style: str, text: str, font_size: int = 160) -> Image.Image:
     font = _font(font_size)
     probe = Image.new("RGBA", (10, 10))
     text_w = ImageDraw.Draw(probe).textbbox((0, 0), text, font=font)
-    tw, th = text_w[2] - text_w[0], text_w[3] - text_w[1]
+    tw, th = int(text_w[2] - text_w[0]), int(text_w[3] - text_w[1])
     pad_x, pad_y = 60, 40
     width, height = tw + pad_x * 2, th + pad_y * 2
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
@@ -118,7 +118,7 @@ def main() -> int:
     out_root = args.data_dir / "watermarks"
     for style in styles:
         count = _emit(style, out_root, args.font_size)
-        print(f"{style}: {count} 张 -> {out_root / style}")
+        print(f"{style}: {count} 张 -> {out_root / style}")  # noqa: T201
     return 0
 
 

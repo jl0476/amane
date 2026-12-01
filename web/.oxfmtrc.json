@@ -6,6 +6,7 @@
     "dist/**",
     "node_modules/**",
     "pnpm-lock.yaml",
-    "openapi.json"
+    "openapi.json",
+    "test-results/**"
   ]
 }

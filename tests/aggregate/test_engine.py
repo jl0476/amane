@@ -1470,6 +1470,8 @@ class TestPosterSource:
         assert poster.partials[0] is not None
         assert poster.partials[0].poster_urls == ["http://p1.jpg"]
         assert state.result.poster_urls == ["http://p1.jpg", "http://poster/a.jpg"]
+
+
 # 治理规则在取值阶段生效: 被剔除的取值不算命中
 # ============================================================
 

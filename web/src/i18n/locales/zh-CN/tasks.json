@@ -176,7 +176,7 @@
       "semantic_index": "语义索引",
       "semantic_benchmark": "性能测试",
       "actor_push": "推送演员",
-    "actor_mapping_sync": "演员名映射同步"
+      "actor_mapping_sync": "演员名映射同步"
     },
     "cleanup": {
       "remove_missing_files": {

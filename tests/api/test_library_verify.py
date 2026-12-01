@@ -40,9 +40,7 @@ def _organized_dir(root: Path, name: str, *, with_video: bool = True, full_image
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_verify_healthy_library_is_empty(
-    client: AsyncClient, repo: Repository, safe_path: Path
-) -> None:
+async def test_verify_healthy_library_is_empty(client: AsyncClient, repo: Repository, safe_path: Path) -> None:
     root = safe_path / "lib"
     root.mkdir()
     d = _organized_dir(root, "JAV_output", with_video=False)
@@ -59,9 +57,7 @@ async def test_verify_healthy_library_is_empty(
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_verify_reports_missing_image_and_orphan(
-    client: AsyncClient, repo: Repository, safe_path: Path
-) -> None:
+async def test_verify_reports_missing_image_and_orphan(client: AsyncClient, repo: Repository, safe_path: Path) -> None:
     root = safe_path / "lib"
     root.mkdir()
     incomplete = _organized_dir(root / "JAV_output", "incomplete", full_images=False)
@@ -80,9 +76,7 @@ async def test_verify_reports_missing_image_and_orphan(
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_verify_reports_missing_registered_path(
-    client: AsyncClient, repo: Repository, safe_path: Path
-) -> None:
+async def test_verify_reports_missing_registered_path(client: AsyncClient, repo: Repository, safe_path: Path) -> None:
     root = safe_path / "lib"
     root.mkdir()
     created = await client.post("libraries", json={"path": str(root), "scan": False})
@@ -103,9 +97,7 @@ async def test_verify_unknown_library_404(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_task_verify_scoped_to_organized_dirs(
-    client: AsyncClient, repo: Repository, safe_path: Path
-) -> None:
+async def test_task_verify_scoped_to_organized_dirs(client: AsyncClient, repo: Repository, safe_path: Path) -> None:
     """任务域巡检: 只扫任务 result.organized_dirs 里的目录; 健康目录返回空问题."""
     root = safe_path / "lib"
     root.mkdir()
@@ -118,9 +110,7 @@ async def test_task_verify_scoped_to_organized_dirs(
     created = await client.post("libraries", json={"path": str(root), "scan": False})
     lib_id = created.json()["id"]
     await repo.create_media_file(library_id=lib_id, path=str(d / "a.mp4"))
-    submitted = await client.post(
-        "tasks", json={"type": "organize", "library_id": lib_id, "path": str(root)}
-    )
+    submitted = await client.post("tasks", json={"type": "organize", "library_id": lib_id, "path": str(root)})
     task_id = submitted.json()["id"]
 
     result = {
@@ -145,9 +135,7 @@ async def test_task_verify_scoped_to_organized_dirs(
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_task_verify_rejects_non_organize(
-    client: AsyncClient, repo: Repository, safe_path: Path
-) -> None:
+async def test_task_verify_rejects_non_organize(client: AsyncClient, repo: Repository, safe_path: Path) -> None:
     """非整理任务 (无 organized_dirs) → 422."""
     root = safe_path / "lib2"
     root.mkdir()

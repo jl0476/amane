@@ -204,7 +204,9 @@ async def test_poster_external_when_candidate_tall(resource_store: ResourceStore
 async def test_poster_size_probed_before_cover_upscale(
     resource_store: ResourceStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    pytest.skip("合并取舍: 上游 #890 尺寸口径 (超分前) 与本地裁切链 (盘上尺寸, R0004) 不同; 本地等价覆盖见 test_crop.py")
+    pytest.skip(
+        "合并取舍: 上游 #890 尺寸口径 (超分前) 与本地裁切链 (盘上尺寸, R0004) 不同; 本地等价覆盖见 test_crop.py"
+    )
     """裁切判据按封面超分前的尺寸: 超分会把封面放大数倍, 拿超分后的高度比会把来源海报一概判矮.
 
     封面 1000x706, 海报 422x600, 阈值 0.5: 600 / 706 ≈ 0.85 高于阈值, 应当保留来源海报.

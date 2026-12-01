@@ -188,9 +188,7 @@ async def test_reconcile_alias_not_stolen_from_other_actor(repo: Repository, ses
     assert stats.aliases_added == 0
 
     # 只留组内的名字 (不含别人的展示名) → 唯一命中, 但别名仍不得挂到别人名下
-    stats = await reconcile_actor_names(
-        session, [_group("七海蒂娜", jp="七海ティナ", aliases=["七海ティナ别名"])]
-    )
+    stats = await reconcile_actor_names(session, [_group("七海蒂娜", jp="七海ティナ", aliases=["七海ティナ别名"])])
     await session.commit()
     assert stats.groups == 1
     assert stats.aliases_added == 1
@@ -225,9 +223,7 @@ async def test_reconcile_alias_skipped_when_owned_by_other_actor(repo: Repositor
 
 
 @pytest.mark.asyncio(loop_scope="function")
-async def test_reconcile_is_idempotent_against_live_data_shape(
-    repo: Repository, session: AsyncSession
-) -> None:
+async def test_reconcile_is_idempotent_against_live_data_shape(repo: Repository, session: AsyncSession) -> None:
     """重跑同一份输入: 改名数与别名数均归零, 展示名不漂移."""
     await _seed_meta(repo, "IDEM-2", ["七海ティナ"])
     groups = [_group("七海蒂娜", jp="七海ティナ", aliases=["Nanami Tina"])]

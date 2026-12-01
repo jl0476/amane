@@ -49,9 +49,7 @@ def test_verify_artifacts_all_healthy(tmp_path: Path) -> None:
     _make_image(tmp_path, "a-fanart.jpg")
     nfo = _make_nfo(tmp_path)
 
-    issues = verify_artifacts(
-        [("video", tmp_path / "a.mp4"), ("nfo", nfo), ("image", tmp_path / "a-thumb.jpg")]
-    )
+    issues = verify_artifacts([("video", tmp_path / "a.mp4"), ("nfo", nfo), ("image", tmp_path / "a-thumb.jpg")])
     assert issues == []
 
 
@@ -139,9 +137,7 @@ def test_scan_library_dirs_reports_missing_and_orphan(tmp_path: Path) -> None:
 
 def test_scan_library_dirs_registered_path_missing(tmp_path: Path) -> None:
     """DB 登记路径在盘上不存在 → db_path_missing (不依赖目录遍历)."""
-    issues, _ = scan_library_dirs(
-        tmp_path, placed_dirs=set(), registered_paths={str(tmp_path / "gone.mp4")}
-    )
+    issues, _ = scan_library_dirs(tmp_path, placed_dirs=set(), registered_paths={str(tmp_path / "gone.mp4")})
     assert [i.kind for i in issues] == [VerifyIssueKind.DB_PATH_MISSING]
 
 

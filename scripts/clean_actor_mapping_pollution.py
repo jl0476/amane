@@ -186,9 +186,9 @@ async def main() -> int:
         if args.dry_run:
             print("--dry-run: 不改库")  # noqa: T201
             for report in fixable[:20]:
-                print(
+                print(  # noqa: T201
                     f"  {report.actor_id} {report.display_name} -> 组 {report.keep_group!r}, 删 {len(report.dropped)} 条"
-                )  # noqa: T201
+                )
             return 0
         removed = await apply(repo, fixable)
         print(f"已删别名行 {removed} 条")  # noqa: T201

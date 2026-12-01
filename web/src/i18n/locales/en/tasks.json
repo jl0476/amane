@@ -204,7 +204,7 @@
       "semantic_index": "Semantic index",
       "semantic_benchmark": "Benchmark",
       "actor_push": "Push actors",
-    "actor_mapping_sync": "Actor name mapping sync"
+      "actor_mapping_sync": "Actor name mapping sync"
     },
     "cleanup": {
       "remove_missing_files": {
