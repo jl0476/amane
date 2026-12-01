@@ -2,7 +2,7 @@
 
 import pytest
 
-from amane.net.redact import redact_proxy, redact_proxy_in_message
+from amane.net.redact import redact_proxy, redact_proxy_in_message, redact_proxy_marked
 
 
 class TestRedactProxyInMessage:
@@ -125,3 +125,14 @@ class TestRedactProxy:
     def test_empty_host_falls_back_to_placeholder(self):
         """该分支的输入仍可能带 userinfo, 原样返回等于把口令交出去."""
         assert redact_proxy("http://user:pass@") == "***"
+
+    def test_invalid_port_still_strips_userinfo(self):
+        """非法端口不触发占位符: hostname 可解析, 走 netloc 保真重组, 凭据照样剥掉."""
+        assert redact_proxy("http://user:pass@host:abc") == "http://host:abc"
+
+    def test_marked_invalid_port_falls_back_to_placeholder(self):
+        """marked 变体按端口重组 netloc, 端口不可解析时整体占位."""
+        assert redact_proxy_marked("http://user:pass@host:abc") == "***"
+
+    def test_marked_keeps_host_and_port(self):
+        assert redact_proxy_marked("http://user:pass@host:1080") == "http://***@host:1080"

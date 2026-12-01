@@ -35,7 +35,6 @@ def redact_proxy(proxy: str) -> str:
     try:
         parts = urlsplit(proxy)
         host = parts.hostname
-        port = parts.port
     except ValueError:
         return REDACTION_PLACEHOLDER
     if not host:

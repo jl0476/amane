@@ -221,9 +221,8 @@ def test_redact_hot_does_not_mutate_input():
         ("http://host", "http://host"),
         ("http://user@host:80/path", "http://host:80/path"),
         pytest.param("http://u:p@host：8080", REDACTION_PLACEHOLDER, id="全角冒号"),
-        pytest.param("http://u:p@host:99999", REDACTION_PLACEHOLDER, id="端口越界"),
+        pytest.param("http://u:p@host:99999", "http://host:99999", id="端口越界剥凭据保真"),
         pytest.param("http://[::1/x", REDACTION_PLACEHOLDER, id="IPv6 未闭合"),
-
         pytest.param("socks5://u:p@host:1", "socks5://host:1", id="userinfo 剥除"),
         pytest.param("http://user@host:80/path", "http://host:80/path", id="仅用户名剥除"),
         pytest.param("http://host", "http://host", id="无凭据不动"),
@@ -345,6 +344,7 @@ class TestSiteProxyRedaction:
         original = {"scraping": {"site_config": {"dmm": {"proxy": proxy}}}}
 
         assert needs_secrets_file(original) is True
+
 
 @pytest.mark.parametrize(
     ("dsn", "expected"),
