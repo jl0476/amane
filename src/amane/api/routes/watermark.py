@@ -13,11 +13,11 @@ def _dir_styles(data_dir: Path) -> list[WatermarkStyleItem]:
     root = data_dir / "watermarks"
     if not root.is_dir():
         return []
-    out: list[WatermarkStyleItem] = []
-    for entry in sorted(root.iterdir(), key=lambda p: p.name):
-        if entry.is_dir() and (entry / "subtitle.png").is_file():
-            out.append(WatermarkStyleItem(name=entry.name, builtin=False))
-    return out
+    return [
+        WatermarkStyleItem(name=entry.name, builtin=False)
+        for entry in sorted(root.iterdir(), key=lambda p: p.name)
+        if entry.is_dir() and (entry / "subtitle.png").is_file()
+    ]
 
 
 def _plugin_styles(runtime) -> list[WatermarkStyleItem]:
@@ -28,9 +28,17 @@ def _plugin_styles(runtime) -> list[WatermarkStyleItem]:
 
 
 async def _build_styles_response(runtime, data_dir: Path) -> WatermarkStylesResponse:
-    styles = [WatermarkStyleItem(name="default", builtin=True)]
-    styles += _dir_styles(data_dir)
-    styles += _plugin_styles(runtime)
+    """并集去重: 目录样式与插件样式同名视为同一来源, 先到者 (目录) 优先."""
+    seen: set[str] = set()
+    styles: list[WatermarkStyleItem] = []
+    for item in (
+        WatermarkStyleItem(name="default", builtin=True),
+        *_dir_styles(data_dir),
+        *_plugin_styles(runtime),
+    ):
+        if item.name not in seen:
+            seen.add(item.name)
+            styles.append(item)
     return WatermarkStylesResponse(styles=styles)
 
 
