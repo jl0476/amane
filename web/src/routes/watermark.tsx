@@ -116,16 +116,19 @@ function WatermarkPage() {
   // 预览源图从真实条目取: 预览要近似整理产物, 占位图看不出章的真实观感.
   const { data: samples } = useQuery(listMetadataOptions({ query: { limit: 50 } }));
   const { data: styleCatalog } = useQuery(listWatermarkStylesOptions());
-  const styleLabel = (name: string): string => {
-    const known: Record<string, string> = {
-      default: t("fields.watermark.style.options.default"),
-      clean1: t("fields.watermark.style.options.clean1"),
-      clean2: t("fields.watermark.style.options.clean2"),
-      oldred: t("fields.watermark.style.options.oldred"),
-      oldgreen: t("fields.watermark.style.options.oldgreen"),
-    };
-    return known[name] ?? name;
-  };
+  const styleLabel = useCallback(
+    (name: string): string => {
+      const known: Record<string, string> = {
+        default: t("fields.watermark.style.options.default"),
+        clean1: t("fields.watermark.style.options.clean1"),
+        clean2: t("fields.watermark.style.options.clean2"),
+        oldred: t("fields.watermark.style.options.oldred"),
+        oldgreen: t("fields.watermark.style.options.oldgreen"),
+      };
+      return known[name] ?? name;
+    },
+    [t],
+  );
   const styleOptions = useMemo(
     () => [
       { value: "default", label: styleLabel("default") },
@@ -133,7 +136,7 @@ function WatermarkPage() {
         .filter((s) => s.name !== "default")
         .map((s) => ({ value: s.name, label: styleLabel(s.name) })),
     ],
-    [styleCatalog, t],
+    [styleCatalog, styleLabel],
   );
   const sampleOptions = (samples?.items ?? [])
     .filter((item) => (item.thumb_urls?.length ?? 0) > 0 || (item.poster_urls?.length ?? 0) > 0)
@@ -467,36 +470,35 @@ function WatermarkPage() {
               <Checkbox
                 label={t("watermarkPage.phaseOptions.subtitle")}
                 checked={phase.has_subtitle}
-                onChange={(event) =>
-                  setPhase((old) => ({ ...old, has_subtitle: event.currentTarget.checked }))
-                }
+                onChange={(event) => {
+                  // updater 延迟执行, 届时 React 已置空 event.currentTarget, 须同步取值
+                  const { checked } = event.currentTarget;
+                  setPhase((old) => ({ ...old, has_subtitle: checked }));
+                }}
               />
               <Checkbox
                 label={t("watermarkPage.phaseOptions.uncensored")}
                 checked={phase.uncensored}
-                onChange={(event) =>
-                  setPhase((old) => ({ ...old, uncensored: event.currentTarget.checked }))
-                }
+                onChange={(event) => {
+                  const { checked } = event.currentTarget;
+                  setPhase((old) => ({ ...old, uncensored: checked }));
+                }}
               />
               <Checkbox
                 label={t("watermarkPage.phaseOptions.cracked")}
                 checked={phase.mosaic === "cracked"}
-                onChange={(event) =>
-                  setPhase((old) => ({
-                    ...old,
-                    mosaic: event.currentTarget.checked ? "cracked" : null,
-                  }))
-                }
+                onChange={(event) => {
+                  const { checked } = event.currentTarget;
+                  setPhase((old) => ({ ...old, mosaic: checked ? "cracked" : null }));
+                }}
               />
               <Checkbox
                 label={t("watermarkPage.phaseOptions.leaked")}
                 checked={phase.mosaic === "leaked"}
-                onChange={(event) =>
-                  setPhase((old) => ({
-                    ...old,
-                    mosaic: event.currentTarget.checked ? "leaked" : null,
-                  }))
-                }
+                onChange={(event) => {
+                  const { checked } = event.currentTarget;
+                  setPhase((old) => ({ ...old, mosaic: checked ? "leaked" : null }));
+                }}
               />
               <Select
                 label={t("watermarkPage.phaseDefinition")}
