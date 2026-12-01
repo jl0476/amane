@@ -20,7 +20,7 @@ MDC-NG 的水印有 5 种可选样式（`Default` / `Clean1` 清新图标样式1
 
 ## 3. 章图内容 (自建 4 套)
 
-每套样式 = **12 张** 1000×600 透明 PNG, 与内置清单逐一对齐 (`DEFINITION_VALUES` 8 档分辨率章 480p/720p/1080p/1440p/4k/8k/hd/sd + 相位章 4 张 subtitle/uncensored/cracked/leaked)。**缺档会混排**: HD/SD 视频查不到新样式章会回退内置 default, 与所选样式不一致 (`watermarks/__init__.py` 查找链回退)。
+每套样式 = **12 张** 1000×600 透明 PNG, 与内置章图实物清单逐一对齐 (以 `src/amane/media/watermarks/` 的 12 张 PNG 为准, 不按 `DEFINITION_VALUES` 符号推导——上游 0.30 档位合并后该符号为 6 档 + HD/SD 旧名别名): 相位 4 张 (subtitle/uncensored/cracked/leaked) + 分辨率 8 张 (480p/720p/1080p/1440p/4k/8k, hd/sd 为旧名别名各生成独立文件与内置清单对齐)。**缺档会混排**: HD/SD 视频查不到新样式章会回退内置 default, 与所选样式不一致 (查找链回退)。
 
 `scripts/generate_watermark_styles.py` 用 Noto Sans CJK Bold 程序化生成 (系统已装 30 个 CJK 字体), 可重复可调参; 挂 just 入口 (`generate_icons.py` 先例)。
 
@@ -52,12 +52,12 @@ MDC-NG 的水印有 5 种可选样式（`Default` / `Clean1` 清新图标样式1
 
 ## 5. API
 
-`GET /api/watermark/styles` → `{styles: [{name, label, builtin}]}`:
+`GET /api/watermark/styles` → `{styles: [{name, builtin}]}` (label 由前端 i18n 映射, 后端不携带):
 
 - `default` 恒在 (label 走 i18n);
 - `{data_dir}/watermarks/` 下含 `subtitle.png` 的一级目录;
 - **插件贡献的样式名** (R1 P2-1, `plugins/manager.py` 的 `style_names` / `watermark_style` 扩展) 一并列入, `builtin=false`;
-- 运行期目录被删的已存值 (R1 P2-3): 端点不再列出的样式在下拉中置灰并标注「目录缺失」; 叠加时章图回退内置 (既有查找链行为), 不报错。
+- 运行期目录被删的已存值 (R1 P2-3): 端点不再列出的样式在下拉中置灰并标注「目录缺失」; 目录不完整 (缺部分 stem 的 PNG) 时置灰标注「目录不完整 (缺 N 张)」; 叠加时缺失章图回退内置 (既有查找链行为), 不报错。
 
 无写接口 (样式内容是文件管理, 不做 CRUD)。响应落 `api/models` 模型 (仓库惯例)。
 
