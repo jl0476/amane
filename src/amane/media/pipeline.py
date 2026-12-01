@@ -273,7 +273,7 @@ async def materialize_images(
                             await _sizes_unscaled(store, poster_winner, poster_candidate_local),
                         ),
                     )
-                    if winner_url != poster_winner:
+                    if winner_url is not None and winner_url != poster_winner:
                         # 换了更够高的候选: 本地路径重新 resolve (缓存命中, 无网络开销).
                         poster_winner = winner_url
                         poster_candidate_local = await store.acquire(poster_winner, client)

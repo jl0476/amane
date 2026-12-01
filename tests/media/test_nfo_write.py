@@ -841,7 +841,7 @@ async def test_trailer_external_url_written(tmp_path: Path, metadata: Metadata) 
 
 
 # (title_format, 预期 <title> 文本; metadata 为 full_metadata(): number=MIDV-123, actors=[Actor A, Actor B], title=Test Title)
-TITLE_FORMAT_CASES: list[tuple[str, str]] = [
+TITLE_FORMAT_CASES = [
     pytest.param("{actor} {number} {title}", "Actor A MIDV-123 Test Title", id="mdc-style"),
     pytest.param("{number} {title}", "MIDV-123 Test Title", id="number-first"),
     pytest.param("{title}", "Test Title", id="title-only"),

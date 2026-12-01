@@ -451,6 +451,7 @@ async def execute_file_operations(
         )
         # 落盘后自检: 只核对本轮确实写过的产物 (视频 + NFO + 本轮复制的图片). 刮削侧
         # 本来就没图不在此列 —— 那是刮削任务的失败清单该报的, 不是整理缺陷.
+        assert org_result.dest is not None  # PLACED 必带落点
         expected: list[tuple[str, Path]] = [("video", org_result.dest)]
         if write_nfo:
             expected.append(("nfo", paths.nfo))

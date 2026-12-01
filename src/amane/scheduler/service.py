@@ -235,8 +235,8 @@ class WatcherService:
             recursive=lib.recursive,
             patterns=lib.patterns,
             skip_patterns=[lib.trailer_pattern, *(lib.blacklist_patterns or [])],
-            exclude_dirs=lib.exclude_dirs,
             min_file_size=lib.min_file_size,
+            exclude_dirs=lib.exclude_dirs,
         )
 
     def add_library(
@@ -246,8 +246,8 @@ class WatcherService:
         recursive: bool = True,
         patterns: list[str] | None = None,
         skip_patterns: Sequence[str | None] | None = None,
-        exclude_dirs: list[str] | None = None,
         min_file_size: int = 0,
+        exclude_dirs: list[str] | None = None,
     ) -> None:
         """运行时热添加 native 监控库. clouddrive 库经 ``sync_library``."""
         self._cloud_routes.pop(library_id, None)

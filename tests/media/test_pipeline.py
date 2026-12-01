@@ -1111,7 +1111,7 @@ _SHORT_THUMB_SIZES = {"https://s/st.jpg": (500, 400)}
     ["priority", "quality"],
 )
 async def test_tall_poster_crop_source_keys_by_poster_url(
-    resource_store: ResourceStore, tmp_path: Path, strategy: str
+    resource_store: ResourceStore, tmp_path: Path, strategy: Literal["priority", "quality"]
 ) -> None:
     """poster 高于 thumb 时裁剪源是 poster, 派生键须含 poster 自身的 URL.
 
