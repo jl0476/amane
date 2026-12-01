@@ -442,7 +442,16 @@ function WatermarkPage() {
           </Stack>
         </Paper>
 
-        <Paper withBorder p="md" style={{ flex: 1, minWidth: 0 }}>
+        <Paper
+          withBorder
+          p="md"
+          style={
+            narrow
+              ? { flex: 1, minWidth: 0 }
+              : // sticky: 左列表单远长于预览, 滚动时预览保持可见而非跟滚到看不见
+                { flex: 1, minWidth: 0, position: "sticky", top: 72, alignSelf: "flex-start" }
+          }
+        >
           <Stack gap="md">
             <Group gap="sm" wrap={narrow ? "wrap" : "nowrap"}>
               <Select
