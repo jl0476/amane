@@ -354,5 +354,12 @@
     },
     "taskButton": "Verify this task's output",
     "running": "Checking…"
+  },
+  "fieldRemoteThrottle": "Remote mount throttle",
+  "fieldRemoteThrottleHint": "auto: detect mount type, throttle writes on remote mounts; on: always throttle; off: disable",
+  "remoteThrottle": {
+    "auto": "Auto",
+    "on": "Throttle",
+    "off": "Off"
   }
 }

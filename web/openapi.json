@@ -11732,6 +11732,7 @@
             "$ref": "#/components/schemas/OrganizeCommonConfig",
             "default": {
               "overwrite_video": false,
+              "remote_throttle_interval": 0.4,
               "overwrite_image": true,
               "strategy": ""
             }
@@ -12654,6 +12655,10 @@
             "title": "Write Nfo",
             "default": true
           },
+          "remote_throttle": {
+            "$ref": "#/components/schemas/RemoteThrottleMode",
+            "default": "auto"
+          },
           "copy_resources": {
             "items": {
               "$ref": "#/components/schemas/DownloadableResource"
@@ -12938,6 +12943,9 @@
             "type": "boolean",
             "title": "Write Nfo"
           },
+          "remote_throttle": {
+            "$ref": "#/components/schemas/RemoteThrottleMode"
+          },
           "copy_resources": {
             "items": {
               "$ref": "#/components/schemas/DownloadableResource"
@@ -12989,6 +12997,7 @@
           "link_mode",
           "subtitle_extensions",
           "write_nfo",
+          "remote_throttle",
           "copy_resources",
           "template_overrides",
           "trailer_pattern",
@@ -13254,6 +13263,16 @@
               }
             ],
             "title": "Write Nfo"
+          },
+          "remote_throttle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RemoteThrottleMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "copy_resources": {
             "anyOf": [
@@ -15961,6 +15980,12 @@
             "title": "Overwrite Video",
             "default": false
           },
+          "remote_throttle_interval": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Remote Throttle Interval",
+            "default": 0.4
+          },
           "overwrite_image": {
             "type": "boolean",
             "title": "Overwrite Image",
@@ -16996,6 +17021,16 @@
           "newer"
         ],
         "title": "ReleaseResponse"
+      },
+      "RemoteThrottleMode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "on",
+          "off"
+        ],
+        "title": "RemoteThrottleMode",
+        "description": "整理落盘到网盘挂载的节流模式. auto 按目标路径挂载类型实时判定, on/off 手动钉死."
       },
       "RequestTokenUsage": {
         "properties": {

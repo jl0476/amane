@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from ...config import MetadataConfig, NamingConfig, NfoConfig, OrganizeCommonConfig, WatermarkConfig
 from ...db import Library
-from ...enums import DownloadableResource, LibraryAutomation, LibraryIngest, LinkMode, MoveMode
+from ...enums import DownloadableResource, LibraryAutomation, LibraryIngest, LinkMode, MoveMode, RemoteThrottleMode
 from ...library import (
     DEFAULT_SUBTITLE_EXTENSIONS,
     DEFAULT_TRAILER_PATTERN,
@@ -65,6 +65,7 @@ class LibraryCreateRequest(BaseModel):
     subtitle_template: PathTemplate | None = None
     subtitle_extensions: SubtitleExtensions = Field(default_factory=lambda: list(DEFAULT_SUBTITLE_EXTENSIONS))
     write_nfo: bool = True
+    remote_throttle: RemoteThrottleMode = RemoteThrottleMode.AUTO
     copy_resources: list[DownloadableResource] = Field(default_factory=lambda: list(DownloadableResource))
     trailer_pattern: TrailerPattern = DEFAULT_TRAILER_PATTERN
     blacklist_patterns: list[BlacklistPattern] = []
@@ -115,6 +116,7 @@ class LibraryResponse(BaseModel):
     subtitle_template: str | None = None
     subtitle_extensions: list[str]
     write_nfo: bool
+    remote_throttle: RemoteThrottleMode
     copy_resources: list[DownloadableResource]
     template_overrides: list[str]
     trailer_pattern: str

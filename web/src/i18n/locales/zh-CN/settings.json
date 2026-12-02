@@ -1086,6 +1086,10 @@
       "strategy": {
         "label": "落位策略",
         "description": "留空用内置落位流程; 其余取值为已启用的 ORGANIZE_STRATEGY 插件; 插件失效时自动交还默认流程"
+      },
+      "remote_throttle_interval": {
+        "label": "网盘落盘限速间隔",
+        "description": "网盘整理落盘的放行间隔秒; 数值越大对挂载盘越温和"
       }
     },
     "naming": {

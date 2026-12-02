@@ -1086,6 +1086,10 @@
       "strategy": {
         "label": "Placement strategy",
         "description": "Leave empty for the built-in placement flow; other values come from enabled ORGANIZE_STRATEGY plugins; a failing plugin falls back to the default flow"
+      },
+      "remote_throttle_interval": {
+        "label": "Remote write throttle interval",
+        "description": "Seconds between consecutive writes to remote mounts; larger is gentler"
       }
     },
     "naming": {

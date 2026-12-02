@@ -4130,6 +4130,7 @@ export const HotSettingsSchema = {
             $ref: '#/components/schemas/OrganizeCommonConfig',
             default: {
                 overwrite_video: false,
+                remote_throttle_interval: 0.4,
                 overwrite_image: true,
                 strategy: ''
             }
@@ -5063,6 +5064,10 @@ export const LibraryCreateRequestSchema = {
             title: 'Write Nfo',
             default: true
         },
+        remote_throttle: {
+            $ref: '#/components/schemas/RemoteThrottleMode',
+            default: 'auto'
+        },
         copy_resources: {
             items: {
                 $ref: '#/components/schemas/DownloadableResource'
@@ -5352,6 +5357,9 @@ export const LibraryResponseSchema = {
             type: 'boolean',
             title: 'Write Nfo'
         },
+        remote_throttle: {
+            $ref: '#/components/schemas/RemoteThrottleMode'
+        },
         copy_resources: {
             items: {
                 $ref: '#/components/schemas/DownloadableResource'
@@ -5403,6 +5411,7 @@ export const LibraryResponseSchema = {
         'link_mode',
         'subtitle_extensions',
         'write_nfo',
+        'remote_throttle',
         'copy_resources',
         'template_overrides',
         'trailer_pattern',
@@ -5669,6 +5678,16 @@ export const LibraryUpdateRequestSchema = {
                 }
             ],
             title: 'Write Nfo'
+        },
+        remote_throttle: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/RemoteThrottleMode'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         },
         copy_resources: {
             anyOf: [
@@ -8418,6 +8437,12 @@ export const OrganizeCommonConfigSchema = {
             title: 'Overwrite Video',
             default: false
         },
+        remote_throttle_interval: {
+            type: 'number',
+            minimum: 0,
+            title: 'Remote Throttle Interval',
+            default: 0.4
+        },
         overwrite_image: {
             type: 'boolean',
             title: 'Overwrite Image',
@@ -9481,6 +9506,17 @@ export const ReleaseResponseSchema = {
         'newer'
     ],
     title: 'ReleaseResponse'
+} as const;
+
+export const RemoteThrottleModeSchema = {
+    type: 'string',
+    enum: [
+        'auto',
+        'on',
+        'off'
+    ],
+    title: 'RemoteThrottleMode',
+    description: '整理落盘到网盘挂载的节流模式. auto 按目标路径挂载类型实时判定, on/off 手动钉死.'
 } as const;
 
 export const RequestTokenUsageSchema = {

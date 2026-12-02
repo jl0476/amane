@@ -6,6 +6,7 @@ import {
   Group,
   Input,
   NumberInput,
+  SegmentedControl,
   SimpleGrid,
   Stack,
   Switch,
@@ -73,6 +74,7 @@ const OPTIONAL_TEMPLATE_KEYS = [
 ] as const satisfies readonly (keyof OptionalPathTemplateDefaults)[];
 
 const MOVE_MODES: readonly LibraryResponse["move_mode"][] = ["move", "copy", "hardlink", "symlink"];
+const REMOTE_THROTTLE_MODES: readonly LibraryResponse["remote_throttle"][] = ["auto", "on", "off"];
 
 const BYTES_PER_MB = 1024 * 1024;
 
@@ -100,6 +102,7 @@ export interface LibraryFormState {
   link_mode: LibraryResponse["link_mode"];
   strm_content_template: string;
   write_nfo: boolean;
+  remote_throttle: LibraryResponse["remote_throttle"];
   copy_resources: DownloadableResource[];
   trailer_pattern: string;
   blacklist_patterns: string;
@@ -134,6 +137,7 @@ export function emptyLibraryForm(schema?: PathTemplateSchemaResponse | null): Li
     link_mode: "strm",
     strm_content_template: "",
     write_nfo: true,
+    remote_throttle: "auto",
     copy_resources: DOWNLOADABLE_RESOURCES.filter((r) => r !== "trailer"),
     trailer_pattern: "(?i)trailer",
     blacklist_patterns: "",
@@ -170,6 +174,7 @@ export function libraryFormFromResponse(lib: LibraryResponse): LibraryFormState 
     link_mode: lib.link_mode,
     strm_content_template: lib.strm_content_template ?? "",
     write_nfo: lib.write_nfo,
+    remote_throttle: lib.remote_throttle,
     copy_resources: parseCopyResources(lib.copy_resources),
     trailer_pattern: lib.trailer_pattern,
     blacklist_patterns: lib.blacklist_patterns?.join("\n") ?? "",
@@ -219,6 +224,7 @@ function libraryFormValues(form: LibraryFormState): Record<string, unknown> {
     link_mode: form.link_mode,
     strm_content_template: form.strm_content_template.trim(),
     write_nfo: form.write_nfo,
+    remote_throttle: form.remote_throttle,
     copy_resources: form.copy_resources,
     trailer_pattern: form.trailer_pattern,
     blacklist_patterns: parseBlacklistPatterns(form.blacklist_patterns),
@@ -483,6 +489,17 @@ export function LibraryFormFields({
               checked={value.write_nfo}
               onChange={(e) => onChange({ ...value, write_nfo: e.currentTarget.checked })}
               aria-label={t("fieldWriteNfo")}
+            />
+          </div>
+          <div className={classes.c3}>
+            <SegmentedControl
+              aria-label={t("fieldRemoteThrottle")}
+              data={REMOTE_THROTTLE_MODES.map((mode) => ({ value: mode, label: t(`remoteThrottle.${mode}`) }))}
+              value={value.remote_throttle}
+              onChange={(v) =>
+                onChange({ ...value, remote_throttle: REMOTE_THROTTLE_MODES.find((m) => m === v) ?? "auto" })
+              }
+              fullWidth
             />
           </div>
         </div>

@@ -1115,6 +1115,12 @@ class OrganizeCommonConfig(BaseModel):
     overwrite_video: bool = False
     """目标已有视频时覆写源文件; 默认 False 保持现状 (冲突即跳过)."""
 
+    remote_throttle_interval: float = Field(default=0.4, ge=0)
+    """网盘落盘令牌桶的放行间隔秒 (media/mounts.py). 0 = 网盘也不限流.
+
+    只对库级 remote_throttle 判定为节流的落盘生效; 本地盘不进闸, 零开销.
+    """
+
     overwrite_image: bool = True
     """目标已有图片产物时是否覆写.
 

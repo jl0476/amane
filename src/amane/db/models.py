@@ -14,6 +14,7 @@ from ..enums import (
     LinkMode,
     MoveMode,
     OrganizeJournalPhase,
+    RemoteThrottleMode,
 )
 from ..library import (
     DEFAULT_SUBTITLE_EXTENSIONS,
@@ -476,6 +477,12 @@ class Library(SQLModel, table=True):
     )
     """ORGANIZE 时在视频同目录发现字幕的扩展名列表; 空列表关闭."""
     write_nfo: bool = Field(default=True)
+    remote_throttle: RemoteThrottleMode = Field(default=RemoteThrottleMode.AUTO)
+    """整理落盘到网盘挂载的节流模式 (media/mounts.py 令牌桶).
+
+    auto 按目标路径挂载类型实时判定 (FUSE/NFS/CIFS 等远程挂载节流); on/off 手动钉死.
+    远程挂载吃不住整理落盘的高频连续 IO, Errno 131 (FUSE 会话失效) 会令任务中断.
+    """
     copy_resources: list[DownloadableResource] = Field(
         default_factory=lambda: [r for r in DownloadableResource if r != DownloadableResource.trailer],
         sa_column=Column(JSON, nullable=False),

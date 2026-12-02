@@ -17,11 +17,13 @@ from amane.config import HotSettings, MetadataConfig, ScrapingConfig, WatermarkC
 from amane.crawlers.models import FetchOptions, MediaMetadata, SearchQuery
 from amane.db.models import Library, MediaFile, MediaFileStatus, Metadata
 from amane.db.repo_types import WriteMode
-from amane.enums import CropStrategy, DownloadableResource, LinkMode
+from amane.enums import CropStrategy, DownloadableResource, LinkMode, RemoteThrottleMode
 from amane.handlers import OrganizeHandler, OrganizePayload, ScrapeHandler, ScrapePayload
+from amane.handlers import file as file_module
 from amane.handlers.file import (
     FileOperationsResult,
     _acquire_candidates_local,
+    _remote_gate_enabled,
     _write_into_library,
     execute_file_operations,
     resolve_effective_config,
@@ -481,6 +483,45 @@ async def test_fanart_follows_thumb_selection(
     assert paths.fanart.exists() is pre_existing
     if before is not None:
         assert _pixel(paths.fanart) == before
+
+
+def test_write_into_library_gated_acquires_before_write(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """gated=True 时写前先过闸, 顺序为 acquire -> 写; gated=False 不过闸."""
+    calls: list[str] = []
+    monkeypatch.setattr(file_module.remote_gate, "acquire", lambda: calls.append("acquire"))
+    source = tmp_path / "src.jpg"
+    source.write_bytes(b"image")
+    target = tmp_path / "dst.jpg"
+
+    _write_into_library(source, target, gated=False)
+    assert calls == []
+
+    _write_into_library(source, target, gated=True)
+    assert calls == ["acquire"]
+    assert target.read_bytes() == b"image"
+
+
+def test_write_into_library_errno_131_raises_guided_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Errno 131 (FUSE 会话失效) 上报带恢复指导的错误, 不裸抛."""
+    source = tmp_path / "src.jpg"
+    source.write_bytes(b"image")
+    target = tmp_path / "dst.jpg"
+
+    def _boom(src: Path, dst: Path, **kwargs: object) -> None:
+        raise OSError(131, "State not recoverable")
+
+    monkeypatch.setattr(file_module.shutil, "copyfile", _boom)
+    with pytest.raises(OSError, match="网盘挂载已断开"):
+        _write_into_library(source, target, gated=True)
+
+
+def test_remote_gate_enabled_tri_state() -> None:
+    """库级三态: on 恒过闸 / off 恒直通 / None 库不过闸; auto 交由挂载探测."""
+    lib_on = Library(name="a", path="/x", remote_throttle=RemoteThrottleMode.ON)
+    lib_off = Library(name="b", path="/x", remote_throttle=RemoteThrottleMode.OFF)
+    assert _remote_gate_enabled(lib_on) is True
+    assert _remote_gate_enabled(lib_off) is False
+    assert _remote_gate_enabled(None) is False
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows 无 POSIX 权限位")

@@ -2512,6 +2512,7 @@ export type LibraryCreateRequest = {
      * Write Nfo
      */
     write_nfo?: boolean;
+    remote_throttle?: RemoteThrottleMode;
     /**
      * Copy Resources
      */
@@ -2677,6 +2678,7 @@ export type LibraryResponse = {
      * Write Nfo
      */
     write_nfo: boolean;
+    remote_throttle: RemoteThrottleMode;
     /**
      * Copy Resources
      */
@@ -2787,6 +2789,7 @@ export type LibraryUpdateRequest = {
      * Write Nfo
      */
     write_nfo?: boolean | null;
+    remote_throttle?: RemoteThrottleMode | null;
     /**
      * Copy Resources
      */
@@ -4303,6 +4306,10 @@ export type OrganizeCommonConfig = {
      */
     overwrite_video?: boolean;
     /**
+     * Remote Throttle Interval
+     */
+    remote_throttle_interval?: number;
+    /**
      * Overwrite Image
      */
     overwrite_image?: boolean;
@@ -4978,6 +4985,13 @@ export type ReleaseResponse = {
      */
     newer: boolean;
 };
+
+/**
+ * RemoteThrottleMode
+ *
+ * 整理落盘到网盘挂载的节流模式. auto 按目标路径挂载类型实时判定, on/off 手动钉死.
+ */
+export type RemoteThrottleMode = 'auto' | 'on' | 'off';
 
 /**
  * RequestTokenUsage

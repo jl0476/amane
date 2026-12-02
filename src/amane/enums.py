@@ -106,6 +106,14 @@ class OrganizeJournalPhase(StrEnum):
     COMMITTED = "committed"
 
 
+class RemoteThrottleMode(StrEnum):
+    """整理落盘到网盘挂载的节流模式. auto 按目标路径挂载类型实时判定, on/off 手动钉死."""
+
+    AUTO = "auto"
+    ON = "on"
+    OFF = "off"
+
+
 class LinkMode(StrEnum):
     """整理后在 link_template 位置如何指向真实视频."""
 

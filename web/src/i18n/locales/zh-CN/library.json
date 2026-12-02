@@ -338,5 +338,12 @@
     },
     "taskButton": "检查本次产物",
     "running": "检查中…"
+  },
+  "fieldRemoteThrottle": "网盘落盘节流",
+  "fieldRemoteThrottleHint": "auto: 自动探测挂载类型, 网盘落盘限速; on: 强制限速; off: 关闭",
+  "remoteThrottle": {
+    "auto": "自动",
+    "on": "限速",
+    "off": "关闭"
   }
 }

@@ -1,3 +1,4 @@
+import errno
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -11,7 +12,14 @@ from ..config.overrides import ConfigResolver
 from ..db.models import Library, MediaFile
 from ..db.parse_rules import ParseRuleProvider
 from ..db.repo_types import MediaFileUpdates
-from ..enums import ActorGender, CropStrategy, DownloadableResource, LinkMode, OrganizeJournalPhase
+from ..enums import (
+    ActorGender,
+    CropStrategy,
+    DownloadableResource,
+    LinkMode,
+    OrganizeJournalPhase,
+    RemoteThrottleMode,
+)
 from ..library import MEDIA_EXTENSIONS, LibraryFileKind, LibraryScan, ancestor_dirs, prune_empty_dirs
 from ..library.rules import is_in_trash
 from ..media import (
@@ -35,6 +43,8 @@ from ..media.crop import (
     format_crop_args,
     resolve_face_execution,
 )
+from ..media.mounts import gate as remote_gate
+from ..media.mounts import is_remote_mount
 from ..media.resource_store import internal_url_hash
 from ..net.http import WebClient
 from ..observability.models import OrganizeConflict, OrganizeConflictReason
@@ -235,6 +245,10 @@ async def execute_file_operations(
         logger.warning("source file missing", path=media_file.path)
         return FileOperationsResult(outcome=PlaceOutcome.FAILED, error=f"源文件不存在: {media_file.path}")
 
+    # 网盘落盘闸 (设计 2026-12-02 网盘整理落盘节流): 库级三态判定; interval 由任务入口
+    # 在解析生效配置后对进程级单桶 configure, 本函数只按判定结果过闸.
+    gate_enabled = _remote_gate_enabled(library)
+
     # 目标被别的文件占用时立即返回: 不下载图片, 不写附属文件, 不改库内任何路径.
     # 目标是可重建的 .strm 指针时继续, 由 execute_organize 换掉旧内容.
     # 读不出目标状态时同样立即返回, 但记为失败而不是冲突.
@@ -343,6 +357,7 @@ async def execute_file_operations(
             paths,
             config,
             kinds,
+            gated=gate_enabled,
             file_info=file_info,
             content_type=metadata.content_type,
             data_dir=data_dir,
@@ -412,6 +427,8 @@ async def execute_file_operations(
         # 图片元素写库内实际文件 (相对 NFO), 不写元数据里的地址: 内部引用对本机 API 有意义,
         # 站点外链让媒体服务器每次重新下载 —— 两者都不是媒体服务器能消费的文件引用.
         # file_info 供 additional_tags 的文件级来源 (分辨率 / 马赛克 / 中字).
+        if gate_enabled:
+            remote_gate.acquire()
         await write_nfo_file(
             metadata,
             paths.nfo,
@@ -795,7 +812,18 @@ async def _resolve_locator_args(poster_urls: Sequence[str], store: ResourceStore
     return locator_args
 
 
-def _write_into_library(source: Path, target: Path) -> None:
+def _remote_gate_enabled(library: Library | None) -> bool:
+    """库级三态判定: on 恒过闸 / off 恒直通 / auto 按库根路径的挂载类型探测."""
+    if library is None:
+        return False
+    if library.remote_throttle is RemoteThrottleMode.ON:
+        return True
+    if library.remote_throttle is RemoteThrottleMode.OFF:
+        return False
+    return is_remote_mount(Path(library.path))
+
+
+def _write_into_library(source: Path, target: Path, *, gated: bool = False) -> None:
     """按新文件落盘库内产物: 模式位与 ACL 由目标目录决定, 不继承源文件.
 
     源在 data 目录, 那里通常只授予容器用户访问; 带上源的元数据会把这张 ACL 搬进媒体库,
@@ -805,12 +833,22 @@ def _write_into_library(source: Path, target: Path) -> None:
     不写临时文件再改名: 网盘挂载 (rclone 等) 对刚写入、尚未提交的对象不支持改名, 而写入
     本身成功, 改名返回 EIO 会让整个整理任务中断. 目录不可写时删除与写入先后失败, 按失败
     上报.
+
+    目标在远程挂载上时, 写入前先过网盘闸 (media/mounts.py 令牌桶): FUSE 网盘吃不住高频
+    连续 IO, 桶空则等待, 把写的发起频率压到配置速率.
     """
+    if gated:
+        remote_gate.acquire()
     try:
         target.unlink(missing_ok=True)
         shutil.copyfile(source, target)
     except OSError as exc:
         logger.error("library write failed", source=str(source), target=str(target), error=str(exc))
+        if exc.errno == errno.ENOTRECOVERABLE:
+            raise OSError(
+                exc.errno,
+                f"网盘挂载已断开 (FUSE 会话失效), 等挂载恢复后重跑整理: {target}",
+            ) from exc
         raise
 
 
@@ -830,6 +868,7 @@ class PlacedImages:
 def _place_library_images(
     paths: ResolvedPaths,
     *,
+    gated: bool = False,
     thumb_local: Path | None,
     poster_local: Path | None,
     trailer_local: Path | None,
@@ -865,9 +904,9 @@ def _place_library_images(
             skipped += 1
         else:
             paths.thumb.parent.mkdir(parents=True, exist_ok=True)
-            _write_into_library(thumb_local, paths.thumb)
+            _write_into_library(thumb_local, paths.thumb, gated=gated)
             paths.fanart.parent.mkdir(parents=True, exist_ok=True)
-            _write_into_library(thumb_local, paths.fanart)
+            _write_into_library(thumb_local, paths.fanart, gated=gated)
             written += [paths.thumb, paths.fanart]
             thumb_written = True
 
@@ -876,7 +915,7 @@ def _place_library_images(
             skipped += 1
         elif poster_local is not None:
             paths.poster.parent.mkdir(parents=True, exist_ok=True)
-            _write_into_library(poster_local, paths.poster)
+            _write_into_library(poster_local, paths.poster, gated=gated)
             written.append(paths.poster)
             poster_written = True
         elif thumb_local is not None and config is not None and config.scraping.crop_poster:
@@ -918,7 +957,7 @@ def _place_library_images(
             skipped += 1
         else:
             paths.trailer.parent.mkdir(parents=True, exist_ok=True)
-            _write_into_library(trailer_local, paths.trailer)
+            _write_into_library(trailer_local, paths.trailer, gated=gated)
             written.append(paths.trailer)
 
     extrafanart_written: list[Path] = []
@@ -929,7 +968,7 @@ def _place_library_images(
             if not overwrite_image and target.exists():
                 skipped += 1
                 continue
-            _write_into_library(p, target)
+            _write_into_library(p, target, gated=gated)
             extrafanart_written.append(target)
             written.append(target)
 
@@ -1173,6 +1212,8 @@ async def _download_images_via_store(
     kinds: set[DownloadableResource],
     file_info: FileInfo | None,
     content_type: ContentType,
+    *,
+    gated: bool = False,
     data_dir: Path | None = None,
     library: Library | None = None,
     naming: NamingConfig | None = None,
@@ -1252,6 +1293,7 @@ async def _download_images_via_store(
 
     return await _place_library_images(
         paths,
+        gated=gated,
         thumb_local=thumb_local,
         poster_local=poster_local,
         trailer_local=trailer_local,
@@ -1413,6 +1455,7 @@ class OrganizeHandler(TaskHandler[OrganizePayload, OrganizeResult]):
         total = len(live)
         # 任务入口解析一次生效配置, 向下传参; 下层不得回读库行覆盖已解析结果 (规格 3.1.3).
         effective = await resolve_effective_config(self._repo, self._config, library, payload)
+        remote_gate.configure(effective.common.remote_throttle_interval)
         task_id = current_task_id()
         # 只有移动方式会移走源文件, 复制 / 硬链接 / 符号链接不腾空目录.
         prune_candidates: set[Path] = set()
