@@ -92,6 +92,16 @@ CASES: list[object] = [
     _Case("HEYZO-123-1080p.mp4", definition="1080p", number="HEYZO-123"),
     _Case("HEYZO-123-流出.mp4", mosaic="leaked", number="HEYZO-123"),
     _Case("HEYZO-123-U.mp4", mosaic="cracked", number="HEYZO-123"),
+    # -L / -LC 是流出的写回形态 (库模板 leaked=-L): 写出的标记必须能被同一检测反推 (幂等约束)
+    _Case("MIDV-123-L.mp4", mosaic="leaked", number="MIDV-123"),
+    _Case("MIDV-123-LC.mp4", has_subtitle=True, mosaic="leaked", number="MIDV-123"),
+    _Case("MIDV-123-LC-CD2.mp4", cd=2, has_subtitle=True, mosaic="leaked", number="MIDV-123"),
+    _Case("MIDV-123-L-4K.mp4", mosaic="leaked", definition="4K", number="MIDV-123"),
+    # 以 L 结尾的番号本体不是流出标记
+    _Case("SSL-123.mp4", number="SSL-123"),
+    _Case("DASL-456.mp4", number="DASL-456"),
+    # 非法连写不识别: 分集必须带分隔符, UC 与 CD 不得粘连
+    _Case("MIDV-123-UCD2.mp4", number="MIDV-123"),
     # --- 分辨率: 点号 / 连字符 ---
     _Case("ABC-123.8K.mp4", definition="8K", number="ABC-123"),
     _Case("ABC-123.4320P.mp4", definition="8K", number="ABC-123"),

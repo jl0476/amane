@@ -721,7 +721,8 @@ def _detect_cd_from_parent(parent: str) -> int | None:
 
 
 def _detect_subtitle(basename: str) -> bool:
-    if re.search(r"-U?C(?![A-Z0-9])", basename):
+    # -C / -UC / -LC 都是模板可能写出的中字形态; LC 是流出+中字.
+    if re.search(r"-[UL]?C(?![A-Z0-9])", basename):
         return True
     return bool(re.search(r"[字幕中文]", basename))
 
@@ -735,7 +736,7 @@ def _detect_mosaic(basename: str) -> Mosaic | None:
         or re.search(r"(?<![A-Z0-9])RESTORED(?![A-Z0-9])", basename)
     ):
         return Mosaic.CRACKED
-    if re.search(r"流出|LEAKED", basename):
+    if re.search(r"流出|LEAKED", basename) or re.search(r"-L(C)?(?![A-Z0-9])", basename):
         return Mosaic.LEAKED
     if re.search(r"無碼|无码|UNCENSORED", basename):
         return Mosaic.UNCENSORED
