@@ -494,10 +494,16 @@ export function LibraryFormFields({
           <div className={classes.c3}>
             <SegmentedControl
               aria-label={t("fieldRemoteThrottle")}
-              data={REMOTE_THROTTLE_MODES.map((mode) => ({ value: mode, label: t(`remoteThrottle.${mode}`) }))}
+              data={REMOTE_THROTTLE_MODES.map((mode) => ({
+                value: mode,
+                label: t(`remoteThrottle.${mode}`),
+              }))}
               value={value.remote_throttle}
               onChange={(v) =>
-                onChange({ ...value, remote_throttle: REMOTE_THROTTLE_MODES.find((m) => m === v) ?? "auto" })
+                onChange({
+                  ...value,
+                  remote_throttle: REMOTE_THROTTLE_MODES.find((m) => m === v) ?? "auto",
+                })
               }
               fullWidth
             />
