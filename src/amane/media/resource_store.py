@@ -25,6 +25,7 @@ from sqlmodel.sql.expression import SelectOfScalar
 from ..db.models import Resource
 from .file_type import detect_media_type, is_image_mime
 from .images import probe_size
+from .placeholder import is_placeholder_image
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -45,9 +46,11 @@ TMP_MARK = ".amane-tmp-"
 # (默认 5 + 10), 同进程的整理 / 刮削随后在取连接这一步排队超时. 见 docs/dev/database.md.
 EXTRAFANART_CONCURRENCY = 4
 
-# 上游把已下架资源重定向到 200 的占位图 (DMM 的 now_printing, up-timely 的 noimage) 时不能算获取成功:
-# 否则该 URL 会被判为可用并前置, 前端最终显示占位图本身.
-_PLACEHOLDER_PATH_MARKERS: tuple[str, ...] = ("/now_printing/", "/noimage.")
+# 上游把已下架资源重定向到 200 的占位图 (DMM 的 now_printing / noimage, up-timely 的 noimage) 时不能算
+# 获取成功: 否则该 URL 会被判为可用并前置, 前端最终显示占位图本身. 标记是路径段前缀, 写成
+# ``/noimage`` 而非 ``/noimage.`` —— DMM mono 系占位图是 ``/mono/noimage/movie/adult_ps.jpg`` 形态,
+# 只认点会漏判. 路径判据之外还有内容指纹兜底 (见 ``media/placeholder.py``): 上游换路径或直出 200 时靠它.
+_PLACEHOLDER_PATH_MARKERS: tuple[str, ...] = ("/now_printing/", "/noimage/", "/noimage.")
 
 # 覆盖缓存时先在记录上挂待提交标记, 文件换新后再落记录; 中途取消或进程退出会留下"标记在、字节新"
 # 的中间态, 读路径据此按盘上字节自愈 (见 ``_heal_record``).
@@ -483,6 +486,13 @@ class ResourceStore:
             if image_only and not is_image_mime(mime):
                 logger.warning("resource is not an image", url=url, mime=mime)
                 return None
+            # 终址判据之外的兜底: 上游换路径或直出 200 的占位图, 按内容指纹丢弃同一份字节.
+            # 只对图片做判定, 视频等其它类型不解码.
+            if is_image_mime(mime):
+                placeholder = is_placeholder_image(tmp)
+                if placeholder is not None:
+                    logger.warning("resource content is placeholder", url=url, template=placeholder)
+                    return None
             tmp.replace(dest)
         finally:
             tmp.unlink(missing_ok=True)
@@ -885,6 +895,12 @@ class ResourceStore:
             if not await client.download(url, temp):
                 logger.warning("candidate download failed", url=url, host=urlsplit(url).hostname)
                 return None
+            # 与 ``acquire`` 同一道内容指纹兜底: 占位候选按该候选失败处理, 不参与择优.
+            if is_image_mime(detect_media_type(temp)):
+                placeholder = is_placeholder_image(temp)
+                if placeholder is not None:
+                    logger.warning("candidate content is placeholder", url=url, template=placeholder)
+                    return None
             return temp
         except Exception as exc:
             logger.warning("candidate acquire failed", url=url, error=str(exc))
@@ -1101,6 +1117,42 @@ class ResourceStore:
             await self.invalidate(resource.url)
             removed += 1
         return removed
+
+    async def purge_placeholders(self) -> list[Resource]:
+        """按内容指纹删除占位图条目 (含以占位图为源的派生条目), 返回被删的记录.
+
+        返回给调用方据以清理引用: 这些 URL 已不可用, 留在 Metadata / Actor 字段里会让前端继续请求
+        一份不存在的资源. 派生条目 (裁剪等) 的指纹已变, 单看内容判不出来, 因此按 ``meta.src`` 反查
+        源是否在本轮删除集合内 —— 占位图裁出来的产物同样是坏图.
+
+        只删记录与文件, 不触碰引用: 引用清理由调用方按自己的字段口径完成.
+        """
+        doomed: dict[str, Resource] = {}
+        for resource in await self.list_all():
+            # 类型已定且不是图片时跳过解码; 未定类型 (通用二进制) 仍按内容试判.
+            if resource.mime_type is not None and not is_image_mime(resource.mime_type):
+                continue
+            full_path = self.full_path(resource)
+            if not full_path.exists():
+                continue
+            if is_placeholder_image(full_path) is None:
+                continue
+            doomed[resource.url] = resource
+
+        # 派生的 ``meta.src`` 可能是内部 URL 形态, 与记录的底层 locator 未必逐字相同; 两种形态都判.
+        doomed_hashes = {_url_hash(url) for url in doomed}
+        for resource in await self.list_all():
+            if resource.url in doomed:
+                continue
+            src = (resource.meta or {}).get("src")
+            if not isinstance(src, str):
+                continue
+            if src in doomed or internal_url_hash(src) in doomed_hashes:
+                doomed[resource.url] = resource
+
+        for url in doomed:
+            await self.invalidate(url)
+        return list(doomed.values())
 
     @staticmethod
     def _hash_file(path: Path) -> str:
