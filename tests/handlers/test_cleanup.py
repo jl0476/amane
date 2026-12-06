@@ -1,6 +1,7 @@
-"""CLEANUP handler - 悬空 MediaFile 索引 / 未引用 Resource 回收; 不删 Metadata."""
+"""CLEANUP handler - 悬空 MediaFile 索引 / 未引用 Resource 回收 / 占位图修复; 不删 Metadata."""
 
 import asyncio
+import io
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,6 +15,7 @@ from sqlmodel import SQLModel
 
 from amane.db.models import FacetKind, MediaFileStatus
 from amane.db.repository import Repository
+from amane.enums import MetadataField
 from amane.handlers import CleanupHandler, CleanupPayload
 from amane.media import ResourceStore
 from amane.media.resource_store import RESOURCE_URL_PREFIX
@@ -196,4 +198,131 @@ async def test_resource_gc_disabled(cleanup_env):
     assert result.success
     assert result.result is not None
     assert result.result.resources_removed == 0
+    assert len(await store.list_all()) == 1
+
+
+def _placeholder_bytes() -> bytes:
+    """与 DMM now_printing 模板同构的图; 指纹必然命中占位图判定."""
+    from base64 import b64decode
+
+    from amane.media.placeholder import _TEMPLATES, GRID_SIZE
+
+    template = b64decode(_TEMPLATES["dmm_now_printing"])
+    img = Image.frombytes("L", (GRID_SIZE, GRID_SIZE), template).resize((590, 800), Image.Resampling.NEAREST)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=95)
+    return buf.getvalue()
+
+
+async def _seed_placeholder_source(store: ResourceStore, url: str) -> None:
+    """按真实下载的落盘形态写入一条占位图资源记录 (locator 即请求 URL)."""
+    from amane.db.models import Resource as ResourceRow
+
+    path = store._compute_path(url)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = _placeholder_bytes()
+    path.write_bytes(data)
+    async with store._session() as session:
+        session.add(
+            ResourceRow(
+                url=url,
+                file_path=store._relative_path(path),
+                content_hash=store._hash_file(path),
+                size=len(data),
+                mime_type="image/jpeg",
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_repairs_placeholder_resources_and_clears_refs(cleanup_env):
+    """占位图资源与其派生图被删除, 指向它们的引用从未锁定字段里清掉."""
+    repo, store, _tmp = cleanup_env
+
+    await _seed_placeholder_source(store, "https://pics.dmm.com/mono/noimage/movie/adult_pl.jpg")
+    src_record = await store.get_by_url("https://pics.dmm.com/mono/noimage/movie/adult_pl.jpg")
+    assert src_record is not None
+
+    # 以占位图为源的派生图: 裁剪后指纹已变, 靠 meta.src 联动删除.
+    async def producer(dest: Path) -> bool:
+        dest.write_bytes(_placeholder_bytes())
+        return True
+
+    derived = await store.acquire_derived(src_record.url, "crop", "0.7", producer)
+    assert derived is not None
+
+    meta = await repo.upsert_metadata(
+        number="NMSL-036",
+        thumb_urls=[src_record.url, "https://cdn.example/real-cover.jpg"],
+        poster_urls=[f"{RESOURCE_URL_PREFIX}/{ResourceStore.url_hash(derived.url)}"],
+        extrafanart_urls={"javbus": [src_record.url], "javdb": ["https://cdn.example/real-still.jpg"]},
+    )
+    assert meta.id is not None
+
+    handler = CleanupHandler(repo, store)
+    result = await handler.handle(
+        CleanupPayload(remove_missing_files=False, remove_unreferenced_resources=False, repair_placeholder_images=True)
+    )
+
+    assert result.success
+    assert result.result is not None
+    assert result.result.placeholders_removed == 2
+    # thumb 1 条 (源) + poster 1 条 (派生) + 剧照 1 条 (源); 真实封面与真实剧照各留 1 条
+    assert result.result.references_cleared == 3
+
+    # 资源与文件都没了
+    assert await store.get_by_url(src_record.url) is None
+    assert await store.get_by_url(derived.url) is None
+
+    saved = await repo.get_metadata(meta.id)
+    assert saved is not None
+    assert saved.thumb_urls == ["https://cdn.example/real-cover.jpg"]
+    assert saved.poster_urls == []
+    # 空组整键移除, 真实剧照保留
+    assert saved.extrafanart_urls == {"javdb": ["https://cdn.example/real-still.jpg"]}
+
+
+@pytest.mark.asyncio
+async def test_placeholder_repair_respects_field_locks(cleanup_env):
+    """锁定的图片字段是用户手动产物, 清理不得改动."""
+    repo, store, _tmp = cleanup_env
+
+    await _seed_placeholder_source(store, "https://pics.dmm.com/mono/noimage/movie/adult_ps.jpg")
+    record = await store.get_by_url("https://pics.dmm.com/mono/noimage/movie/adult_ps.jpg")
+    assert record is not None
+
+    meta = await repo.upsert_metadata(number="LOCK-1", thumb_urls=[record.url])
+    assert meta.id is not None
+    await repo.set_metadata_locks(meta.id, [MetadataField.THUMB_URLS])
+
+    handler = CleanupHandler(repo, store)
+    result = await handler.handle(
+        CleanupPayload(remove_missing_files=False, remove_unreferenced_resources=False, repair_placeholder_images=True)
+    )
+
+    assert result.success
+    assert result.result is not None
+    assert result.result.placeholders_removed == 1
+    assert result.result.references_cleared == 0
+
+    saved = await repo.get_metadata(meta.id)
+    assert saved is not None
+    # 引用保留: 锁是用户意图, 自动清理宁可留悬空引用也不改锁定值
+    assert saved.thumb_urls == [record.url]
+
+
+@pytest.mark.asyncio
+async def test_placeholder_repair_disabled_keeps_resources(cleanup_env):
+    repo, store, _tmp = cleanup_env
+    await _seed_placeholder_source(store, "https://pics.dmm.com/mono/noimage/movie/adult_pl.jpg")
+
+    handler = CleanupHandler(repo, store)
+    result = await handler.handle(
+        CleanupPayload(remove_missing_files=False, remove_unreferenced_resources=False, repair_placeholder_images=False)
+    )
+
+    assert result.success
+    assert result.result is not None
+    assert result.result.placeholders_removed == 0
     assert len(await store.list_all()) == 1

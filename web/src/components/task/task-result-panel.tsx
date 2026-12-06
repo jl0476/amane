@@ -83,8 +83,18 @@ function resultBranch(result: TaskResult, failed: boolean): ReactNode {
       return <ActorPushSummary result={result} />;
     case "actor_mapping_sync":
       return <ActorMappingSyncSummary result={result} />;
+    case "cleanup": {
+      const placeholders = result.placeholders_removed ?? 0;
+      const empty =
+        result.files_removed === 0 && result.resources_removed === 0 && placeholders === 0;
+      return (
+        <>
+          <CleanupCounts result={result} />
+          <EmptyHint visible={!failed && empty} />
+        </>
+      );
+    }
     case "refresh":
-    case "cleanup":
     case "upscale":
     case "r18_import":
     case "rescrape":
@@ -94,6 +104,34 @@ function resultBranch(result: TaskResult, failed: boolean): ReactNode {
     default:
       return assertNever(result, "TaskResult");
   }
+}
+
+function CleanupCounts({ result }: { result: Extract<TaskResult, { type: "cleanup" }> }) {
+  const { t } = useTranslation("tasks");
+  const placeholders = result.placeholders_removed ?? 0;
+
+  return (
+    <Stack gap="xs">
+      <Group gap="xs">
+        <Badge color="teal" variant="light">
+          {t("result.cleanup.filesRemoved", { value: result.files_removed })}
+        </Badge>
+        <Badge color="teal" variant="light">
+          {t("result.cleanup.resourcesRemoved", { value: result.resources_removed })}
+        </Badge>
+        {placeholders > 0 && (
+          <Badge color="yellow" variant="light">
+            {t("result.cleanup.placeholdersRemoved", { value: placeholders })}
+          </Badge>
+        )}
+      </Group>
+      {placeholders > 0 && (
+        <Text size="xs" c="dimmed">
+          {t("result.cleanup.placeholderHint", { value: result.references_cleared ?? 0 })}
+        </Text>
+      )}
+    </Stack>
+  );
 }
 
 function SemanticCounts({ result }: { result: Extract<TaskResult, { type: "semantic_index" }> }) {

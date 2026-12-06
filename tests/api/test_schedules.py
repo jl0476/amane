@@ -92,6 +92,7 @@ class TestSchedules:
             "type": "cleanup",
             "remove_missing_files": True,
             "remove_unreferenced_resources": True,
+            "repair_placeholder_images": True,
         }
         patched = await client.patch(f"schedules/{sched.id}", json={"name": "updated", "enabled": False})
         assert patched.json()["name"] == "updated"

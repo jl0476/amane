@@ -128,6 +128,12 @@
       },
       "conflictsTruncated": "另有 {{count}} 条未列出, 见任务日志"
     },
+    "cleanup": {
+      "filesRemoved": "缺失文件 {{value}}",
+      "resourcesRemoved": "未引用资源 {{value}}",
+      "placeholdersRemoved": "占位图 {{value}}",
+      "placeholderHint": "已清理 {{value}} 条指向占位图的引用, 重新刮削会重新获取图片"
+    },
     "detailTruncated": "已截断",
     "loadFailed": "详情加载失败",
     "noResultHint": "该任务没有结果载荷; 完整明细在任务记录里",
@@ -185,6 +191,10 @@
       "remove_unreferenced_resources": {
         "label": "移除未引用资源",
         "description": "删除没有任何影片引用的资源文件"
+      },
+      "repair_placeholder_images": {
+        "label": "清理占位图",
+        "description": "删除内容是上游缺图占位图的资源及其引用, 下次刮削会重新获取"
       }
     },
     "organize": {

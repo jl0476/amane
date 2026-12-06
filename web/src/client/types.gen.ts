@@ -1101,6 +1101,14 @@ export type CleanupResult = {
      * Resources Removed
      */
     resources_removed: number;
+    /**
+     * Placeholders Removed
+     */
+    placeholders_removed?: number;
+    /**
+     * References Cleared
+     */
+    references_cleared?: number;
 };
 
 /**
@@ -1119,6 +1127,12 @@ export type CleanupSubmission = {
      * 删除不被任何 Metadata URL 字段引用的 Resource (含派生裁剪)
      */
     remove_unreferenced_resources?: boolean;
+    /**
+     * Repair Placeholder Images
+     *
+     * 删除内容是上游占位图的 Resource (含以其为源的派生图), 并清理指向它们的引用; 下次刮削会重下
+     */
+    repair_placeholder_images?: boolean;
     /**
      * Type
      */

@@ -74,6 +74,7 @@ async def test_create_update_and_trigger_schedule(schedule_deps: AgentDeps) -> N
         "type": "cleanup",
         "remove_missing_files": False,
         "remove_unreferenced_resources": True,
+        "repair_placeholder_images": True,
     }
 
     updated = await _tool_fn("update_schedule")(

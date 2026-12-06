@@ -149,6 +149,12 @@
       "conflictsTruncated_one": "{{count}} more not listed — see the task log",
       "conflictsTruncated_other": "{{count}} more not listed — see the task log"
     },
+    "cleanup": {
+      "filesRemoved": "Missing files {{value}}",
+      "resourcesRemoved": "Unreferenced resources {{value}}",
+      "placeholdersRemoved": "Placeholders {{value}}",
+      "placeholderHint": "Cleared {{value}} references to placeholder images; re-scrape refetches them"
+    },
     "detailTruncated": "Truncated",
     "loadFailed": "Failed to load details",
     "noResultHint": "No result payload for this task; the task record keeps the full detail",
@@ -213,6 +219,10 @@
       "remove_unreferenced_resources": {
         "label": "Remove unreferenced resources",
         "description": "Delete resource files that no film references"
+      },
+      "repair_placeholder_images": {
+        "label": "Clean up placeholder images",
+        "description": "Delete resources whose content is an upstream missing-image placeholder, along with references to them; the next scrape refetches"
       }
     },
     "organize": {

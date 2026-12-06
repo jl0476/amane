@@ -51,6 +51,9 @@ function summaryParts(payload: SchedulePayload, t: Translate): string[] {
       if (payload.remove_unreferenced_resources ?? true) {
         parts.push(t("tasks:submit.cleanup.remove_unreferenced_resources.label"));
       }
+      if (payload.repair_placeholder_images ?? true) {
+        parts.push(t("tasks:submit.cleanup.repair_placeholder_images.label"));
+      }
       return parts.length > 0 ? parts : [t("schedules:payload.cleanup.none")];
     }
     case "upscale": {

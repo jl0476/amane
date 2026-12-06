@@ -331,12 +331,20 @@ class CleanupPayload(BaseModel):
     remove_unreferenced_resources: bool = Field(
         default=True, description="删除不被任何 Metadata URL 字段引用的 Resource (含派生裁剪)"
     )
+    repair_placeholder_images: bool = Field(
+        default=True,
+        description="删除内容是上游占位图的 Resource (含以其为源的派生图), 并清理指向它们的引用; 下次刮削会重下",
+    )
 
 
 class CleanupResult(BaseModel):
     type: Literal[TaskType.CLEANUP] = TaskType.CLEANUP
     files_removed: int
     resources_removed: int
+    placeholders_removed: int = 0
+    """删除的占位图资源数 (含派生)."""
+    references_cleared: int = 0
+    """被清理的 Metadata / Actor 图片引用条数."""
 
 
 # --- UPSCALE ---

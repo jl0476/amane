@@ -11,12 +11,14 @@ from ..config import HotSettings, MetadataConfig, NamingConfig, NfoConfig, Organ
 from ..config.overrides import ConfigResolver
 from ..db.models import Library, MediaFile
 from ..db.parse_rules import ParseRuleProvider
-from ..db.repo_types import MediaFileUpdates
+from ..db.repo_types import MediaFileUpdates, MetadataFields
 from ..enums import (
+    ActorField,
     ActorGender,
     CropStrategy,
     DownloadableResource,
     LinkMode,
+    MetadataField,
     OrganizeJournalPhase,
     RemoteThrottleMode,
 )
@@ -97,7 +99,7 @@ from .protocol import TaskHandler, TaskResult
 
 if TYPE_CHECKING:
     from ..config import HotSettings
-    from ..db.models import Metadata
+    from ..db.models import Metadata, Resource
     from ..db.repository import Repository
     from ..media import ResourceStore
     from ..net.http import WebClient
@@ -1650,6 +1652,93 @@ async def _collect_live_resource_refs(repo: Repository) -> tuple[set[str], set[s
     return live_urls, live_hashes
 
 
+def _ref_matches(url: str, dead_urls: set[str], dead_hashes: set[str]) -> bool:
+    """引用是否指向本轮删掉的占位图: 外部 URL 比 locator, 内部 URL 比 hash."""
+    if not url:
+        return False
+    url_hash = internal_url_hash(url)
+    return url_hash in dead_hashes if url_hash is not None else url in dead_urls
+
+
+def _keep_live(urls: Sequence[str], dead_urls: set[str], dead_hashes: set[str]) -> list[str]:
+    return [u for u in urls if not _ref_matches(u, dead_urls, dead_hashes)]
+
+
+async def _clear_placeholder_refs(repo: Repository, dead: Sequence[Resource]) -> int:
+    """清掉指向已删占位图资源的引用, 返回清掉的引用条数.
+
+    只清未锁定的图片字段: 锁意味着用户手动选定过, 自动清理不该改动它 (``poster_urls`` 是否锁定
+    也是「用户产物」的既有判据, 见 ``media/candidates.py::is_user_product``). 剧照按站点剔掉
+    空组, 不留空列表键.
+
+    引用清理不参与资源删除的回滚: 记录已删, 残留的悬空引用只让前端多一次 404, 与继续展示
+    占位图相比更轻.
+    """
+    dead_urls = {r.url for r in dead}
+    dead_hashes = {ResourceStore.url_hash(r.url) for r in dead}
+    cleared = 0
+    offset = 0
+    page = 500
+    while True:
+        batch, _total = await repo.list_metadata(offset=offset, limit=page)
+        if not batch:
+            break
+        for meta in batch:
+            if meta.id is None:
+                continue
+            locked = set(meta.locked_fields or [])
+            poster = (
+                meta.poster_urls
+                if MetadataField.POSTER_URLS in locked
+                else _keep_live(meta.poster_urls, dead_urls, dead_hashes)
+            )
+            thumb = (
+                meta.thumb_urls
+                if MetadataField.THUMB_URLS in locked
+                else _keep_live(meta.thumb_urls, dead_urls, dead_hashes)
+            )
+            extrafanart = meta.extrafanart_urls
+            if MetadataField.EXTRAFANART not in locked:
+                groups = {site: _keep_live(urls, dead_urls, dead_hashes) for site, urls in extrafanart.items()}
+                extrafanart = {site: urls for site, urls in groups.items() if urls}
+
+            updates: MetadataFields = {}
+            if poster != meta.poster_urls:
+                updates["poster_urls"] = poster
+            if thumb != meta.thumb_urls:
+                updates["thumb_urls"] = thumb
+            if extrafanart != meta.extrafanart_urls:
+                updates["extrafanart_urls"] = extrafanart
+            if updates:
+                before = sum(
+                    (len(meta.poster_urls), len(meta.thumb_urls), sum(len(v) for v in meta.extrafanart_urls.values()))
+                )
+                after = sum((len(poster), len(thumb), sum(len(v) for v in extrafanart.values())))
+                cleared += before - after
+                await repo.update_metadata(meta.id, **updates)
+        offset += len(batch)
+        if len(batch) < page:
+            break
+
+    offset = 0
+    while True:
+        actors = await repo.list_actors(offset=offset, limit=page)
+        if not actors:
+            break
+        for actor in actors:
+            if actor.id is None or ActorField.IMAGE_URLS in set(actor.locked_fields or []):
+                continue
+            current = actor.image_urls or []
+            kept = _keep_live(current, dead_urls, dead_hashes)
+            if len(kept) != len(current):
+                await repo.update_actor(actor.id, image_urls=kept)
+                cleared += len(current) - len(kept)
+        offset += len(actors)
+        if len(actors) < page:
+            break
+    return cleared
+
+
 @in_thread
 def _missing_media_ids(rows: Sequence[tuple[int, str]]) -> list[int]:
     """不跟随符号链接判断存在."""
@@ -1667,6 +1756,8 @@ class CleanupHandler(TaskHandler[CleanupPayload, CleanupResult]):
     async def handle(self, payload: CleanupPayload) -> TaskResult[CleanupResult]:
         files_removed = 0
         resources_removed = 0
+        placeholders_removed = 0
+        references_cleared = 0
 
         # 删除磁盘上不存在的 MediaFile 记录.
         if payload.remove_missing_files:
@@ -1685,11 +1776,33 @@ class CleanupHandler(TaskHandler[CleanupPayload, CleanupResult]):
                 await self._repo.delete_media_file(media_id)
                 files_removed += 1
 
+        # 删除内容是上游占位图的 Resource, 再清掉指向它们的引用.
+        # 先于未引用清理: 占位图往往仍被 Metadata 引用, 不先删就轮不到未引用判定.
+        if payload.repair_placeholder_images:
+            purged = await self._resource_store.purge_placeholders()
+            placeholders_removed = len(purged)
+            if purged:
+                references_cleared = await _clear_placeholder_refs(self._repo, purged)
+
         # 删除不被 Metadata / Actor URL 引用的 Resource.
         if payload.remove_unreferenced_resources:
             live_urls, live_hashes = await _collect_live_resource_refs(self._repo)
             resources_removed = await self._resource_store.purge_unreferenced(live_urls, live_hashes)
 
-        logger.info("cleanup completed", files_removed=files_removed, resources_removed=resources_removed)
+        logger.info(
+            "cleanup completed",
+            files_removed=files_removed,
+            resources_removed=resources_removed,
+            placeholders_removed=placeholders_removed,
+            references_cleared=references_cleared,
+        )
 
-        return TaskResult(True, result=CleanupResult(files_removed=files_removed, resources_removed=resources_removed))
+        return TaskResult(
+            True,
+            result=CleanupResult(
+                files_removed=files_removed,
+                resources_removed=resources_removed,
+                placeholders_removed=placeholders_removed,
+                references_cleared=references_cleared,
+            ),
+        )

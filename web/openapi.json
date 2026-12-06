@@ -9494,6 +9494,16 @@
           "resources_removed": {
             "type": "integer",
             "title": "Resources Removed"
+          },
+          "placeholders_removed": {
+            "type": "integer",
+            "title": "Placeholders Removed",
+            "default": 0
+          },
+          "references_cleared": {
+            "type": "integer",
+            "title": "References Cleared",
+            "default": 0
           }
         },
         "type": "object",
@@ -9515,6 +9525,12 @@
             "type": "boolean",
             "title": "Remove Unreferenced Resources",
             "description": "删除不被任何 Metadata URL 字段引用的 Resource (含派生裁剪)",
+            "default": true
+          },
+          "repair_placeholder_images": {
+            "type": "boolean",
+            "title": "Repair Placeholder Images",
+            "description": "删除内容是上游占位图的 Resource (含以其为源的派生图), 并清理指向它们的引用; 下次刮削会重下",
             "default": true
           },
           "type": {

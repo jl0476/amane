@@ -205,7 +205,9 @@ Face 检测的并发来源有两处: 刮削物化在事件循环内同步调用,
 
 ## CLEANUP 悬空引用回收
 
-Metadata 是一等公民, CLEANUP **从不**因「无关联 MediaFile」删除 Metadata. 两个独立开关: `remove_missing_files` 删路径在磁盘上不存在的 MediaFile 索引行; `remove_unreferenced_resources` 删不被任何 Metadata / Actor 媒体 URL 字段引用的 Resource. 存活引用从 `poster_urls` / `thumb_urls` / `trailer_urls` / `extrafanart_urls` 与 `Actor.image_urls` 收集, 匹配规则见 [data-model.md](data-model.md) Resource 一节.
+Metadata 是一等公民, CLEANUP **从不**因「无关联 MediaFile」删除 Metadata. 三个独立开关: `remove_missing_files` 删路径在磁盘上不存在的 MediaFile 索引行; `remove_unreferenced_resources` 删不被任何 Metadata / Actor 媒体 URL 字段引用的 Resource; `repair_placeholder_images` 删内容是上游缺图占位图的 Resource (含以其为源的派生图) 并清掉指向它们的引用. 存活引用从 `poster_urls` / `thumb_urls` / `trailer_urls` / `extrafanart_urls` 与 `Actor.image_urls` 收集, 匹配规则见 [data-model.md](data-model.md) Resource 一节.
+
+占位图修复先于未引用回收: 占位图往往仍被 Metadata 引用, 不先删就轮不到未引用判定. 引用清理只动**未锁定**的图片字段 —— 锁定是用户手动选定的产物, 自动清理不改它, 宁可留悬空引用. 清理后图片字段为空即前端回落到缺图占位块; 重新刮削时按正常下载链路重新获取, 占位图在新下载时同样被拒收. 占位图识别口径见 [crawlers.md](crawlers.md) HTTP 层.
 
 ## 调度器与监控
 
