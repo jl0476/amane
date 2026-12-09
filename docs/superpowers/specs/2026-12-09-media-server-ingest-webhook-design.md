@@ -15,7 +15,7 @@
 - 媒体服务器客户端 `src/amane/media_server.py`: `MediaServerClient` 只有人物读取/写回/主图上传; 无条目读取、无媒体库刷新。
 - 推送 handler `src/amane/handlers/actor_push.py`: `ActorPushPayload(actor_ids, force)`, `force=False` 即补空语义; 媒体服务器未配置时任务失败返回。
 - 演员刮削链: `ScrapeHandler._actor_scrape_followups` (`handlers/scrape.py`) 对 `Actor.raw` 为空的演员发 `ACTOR_SCRAPE` 后继 (priority=-1); `ActorScrapeHandler` 刮削成功后按 `actor_scraping.auto_push` 链 `ACTOR_PUSH`。
-- 任务系统: 后继任务只经 `TaskResult.followups` (`handlers/protocol.py::FollowupTask`), 父完成与子创建同事务, `UNIQUE(parent_task_id, key)` 幂等; 活跃去重走 `db/repos/tasks.py::_EXCLUSIVE_FIELDS` (payload 整数键, 同键 queued/running 复用行)。
+- 任务系统: 后继任务只经 `TaskResult.followups` (`handlers/protocol.py::FollowupTask`), 父完成与子创建同事务, `UNIQUE(parent_task_id, key)` 幂等; 活跃去重走 `db/repos/tasks.py::_EXCLUSIVE_FIELDS` (payload 整数键, 同键 queued/running 复用行)。**本设计将其扩展为整数或字符串键** (见 §5)。
 - Webhook: `api/routes/webhooks.py` 已有 `POST /api/webhooks/clouddrive` (204, service 缺失也 204); 全局鉴权在 `api/middleware.py::TokenAuthMiddleware`, 豁免名单 `_TOKEN_EXEMPT = {"/api/health", "/api/agent-guide"}`。
 - 番号解析: `parsing/file_info.py::parse_file_info` (路径) / `extract_number` (自由文本); 元数据按番号大小写不敏感查 `db/repos/metadata.py::get_metadata_by_number`; `Metadata.actors` 是 FacetRule 后的规范名, `get_actors_by_names` 对应 `Actor` 行 (facet 同步在 `upsert_metadata` 时已建行)。
 - 配置: `MediaServerConfig` (`config/manager.py`) `enabled = url && api_key`; `HotSettings.extra=forbid`, 配置改动需 `just generate` 重新生成 TS client。
@@ -48,23 +48,24 @@
 ## 5. `MEDIA_SERVER_INGEST` 任务
 
 - payload: `EmbyIngestPayload(item_id: str, path: str = "")`。
-- 去重: `_EXCLUSIVE_FIELDS[TaskType.MEDIA_SERVER_INGEST] = "item_id"` — 同条目的重复事件在 queued/running 期间复用同一行。
-- 注册: `TaskType` 枚举加 `MEDIA_SERVER_INGEST`; `app/runtime.py::_build_handlers` 注册 handler。
+- 去重: `_EXCLUSIVE_FIELDS[TaskType.MEDIA_SERVER_INGEST] = "item_id"` — 同条目的重复事件在 queued/running 期间复用同一行。现有机制只认整数键 (`tasks.py::_exclusive_value` 非 int 返回 None, `_active_exclusive_ids` 只匹配 `json_type == "integer"`), **须扩展为双类型**: `_exclusive_value` 放宽到 `int | str` (bool 仍排除), `_active_exclusive_ids` 的 `json_type` 过滤放宽到 `("integer", "text")`; `ACTOR_SCRAPE` 的整数口径不变。
+- 注册: `TaskType` 枚举加 `MEDIA_SERVER_INGEST`; `app/runtime.py::build_handlers` 注册 handler。
 - handler (`handlers/emby_ingest.py`, `EmbyIngestHandler`):
 
   1. `media_server.enabled` 为假 → `TaskResult(success=False, error=...)` (与 actor_push 口径一致)。
   2. `client.get_items([item_id])` 取条目; 传输 / 认证错误 (`MediaServerError`) → 任务失败; 响应中无该条目 (已删除) 或 `Type` 不在 `{Movie, Episode}` → 记 Warn, 结果计 `skipped_item`, 成功结束。
-  3. 番号: `path` (payload 优先, 其次条目 `Path`) 经 `parse_file_info(...).number`; 未命中再用条目 `Name` 经 `extract_number`。仍无 → 计 `skipped_number`, 成功结束。
+  3. 番号: `path` (payload 优先, 其次条目 `Path`; 两者皆空直接落到 Name 分支) 经 `parse_file_info(...).number`; 未命中再用条目 `Name` 经 `extract_number`。仍无 → 计 `skipped_number`, 成功结束。
   4. `repo.get_metadata_by_number(number)`; 无 → 计 `skipped_metadata`, 成功结束 (webhook 不触发影片刮削)。
-  5. `repo.get_actors_by_names(metadata.actors)` 得演员行。
+  5. `repo.get_actors_by_names(metadata.actors)` (`db/repos/facets.py`) 得演员行。
   6. 后继 (经 `TaskResult.followups`, priority=-1; 后继入队同走 `_insert_tasks`, `ACTOR_SCRAPE` 已在 `_EXCLUSIVE_FIELDS` 按 `actor_id` 活跃去重, 与影片刮削链产生的同名任务合并):
      - `Actor.raw` 为空的演员 → `ACTOR_SCRAPE`, key `actor-scrape:{actor_id}` (与影片刮削链同一 key 形状);
-     - 全部演员 (去重) → 一条 `ACTOR_PUSH` (`force=False` 补空语义), key `actor-push:{metadata_id}`。
+     - 全部演员 (去重) → 一条 `ACTOR_PUSH` (`force=False` 补空语义), key `actor-push:{metadata_id}`。`ACTOR_PUSH` 无跨父去重: 重复事件的收敛依赖本任务的 `item_id` 去重; 残余重复 (不同条目同元数据) 因补空语义幂等, 不另设机制。
   7. 结果: `EmbyIngestResult(item_id, number: str | None, metadata_id: int | None, actor_count, scrape_count, push_count, skipped: str | None)`。
 
 ## 6. `MEDIA_SERVER_REFRESH` 任务 (整理后刷新)
 
-- `TaskType` 加 `MEDIA_SERVER_REFRESH`; payload `MediaServerRefreshPayload(library_id: int)` (仅记录来源库, 刷新是全库级 `POST /Library/Refresh`); `_EXCLUSIVE_FIELDS` 映射 `"library_id"` (防多库同时整理时刷新风暴)。
+- `TaskType` 加 `MEDIA_SERVER_REFRESH`; payload `MediaServerRefreshPayload(library_id: int)` (仅记录来源库, 刷新是全库级 `POST /Library/Refresh`); 结果 `MediaServerRefreshResult(type: Literal[TaskType.MEDIA_SERVER_REFRESH], library_id: int)`。两个新结果模型与既有任务一致携带 `type` Literal, 供前端判别联合 (`handlers/models.py` 现行模式)。
+- `_EXCLUSIVE_FIELDS` 映射 `"library_id"`: 只合并**同库**的活跃刷新 (同一库多个整理任务先后完成时只保留一条排队刷新); 不同库各自成行、各自全库刷新, 刷新本身幂等。
 - handler: `enabled` 为假 → 失败 (可见, 不静默); 否则 `client.refresh_library()`, `MediaServerError` → 任务 FAILED, 不影响已完成整理的终态 (后继任务独立)。
 - 触发点: `OrganizeHandler` 成功分支 (`handlers/file.py::_handle_unlocked` 成功 `TaskResult` 处) 在 `media_server.enabled && media_server.refresh_after_organize` 时追加该后继, key `media-server-refresh:{library_id}`, priority=-1。整理结果语义不变。
 
@@ -78,7 +79,8 @@
 ## 8. 前端
 
 - `web/src/routes/settings.tsx` 媒体服务器设置区新增: `webhook_token` 输入 (含生成/清除)、`refresh_after_organize` 开关、webhook URL 展示 (`POST {server}/api/webhooks/emby`, token 经 header/查询参数携带的说明文案)。
-- 配置模型变更后 `just generate` 重新生成 TS client; i18n 键按现有严格类型流程添加。
+- 两个新 `TaskType` 的 UI 面: `web/src/lib/task/display.ts::TASK_ICONS` (exhaustive Record) 与 `web/src/lib/exhaustive-maps.ts::TASK_TYPES` (exhaustiveTuple) 因枚举扩展在类型检查期强制补齐; i18n 补两个显示名。分类决策: 两类型**不进** `SubmittableTaskType` / `ManualTaskType` — 均为系统内部任务, 不可手动提交。
+- 配置模型变更后 `just generate` 重新生成 TS client。
 
 ## 9. 错误处理汇总
 
@@ -93,7 +95,8 @@
 
 ## 10. 测试
 
-- `tests/api/test_webhooks.py` 扩展: 鉴权矩阵 (未配置 404 / 错误 401 / header 与 query 正确 202 / 豁免路径无 Bearer 可达)、事件矩阵 (触发集 / 未知事件 204 / 缺 Item.Id 204 / 非法 body 422)、同 item_id 重复提交去重 (复用同一 task id)。
+- `tests/api/test_webhooks.py` 扩展: 鉴权矩阵 (未配置 404 / 错误 401 / header 与 query 正确 202 / 豁免路径无 Bearer 可达)、事件矩阵 (触发集 / 未知事件 204 / 缺 Item.Id 204 / 非法 body 422)、同 item_id 重复提交去重 (活跃期内复用同一 task id)。
+- `tests/db/` 去重口径表测试 (扩展 `_EXCLUSIVE_FIELDS` 机制所在测试, 位置以现有去重测试为准): str / int / bool / 缺失四类值的活跃去重行为。
 - `tests/handlers/test_emby_ingest.py` (新): 表测试覆盖 §5 每一步的终止分支与后继组装 (只对 `raw` 空演员发 scrape; push 含全部演员且 `force=False`); 替身 client。
 - `tests/handlers/test_media_server_refresh.py` (新): handler 成功/失败; OrganizeHandler 成功时按开关产出/不产出后继。
 - `tests/media_server/test_client.py` 扩展: `get_items` 解析与错误、`refresh_library` 请求形状。
@@ -101,7 +104,9 @@
 
 ## 11. 文档同步 (AGENTS.md 要求)
 
-- `docs/dev/api.md`: `webhooks` 行改为涵盖两个回调; 组合语义 bullet 补一条 (emby 端点的鉴权豁免、专用 token、事件集、202/204 语义、`_EXCLUSIVE_FIELDS` 去重)。`watcher.md` 不动 (它是文件发现通道, emby webhook 是媒体服务器集成)。
+- `docs/dev/api.md`: `webhooks` 行改为涵盖两个回调; 组合语义 bullet 补一条 (emby 端点的鉴权豁免、专用 token、事件集、202/204 语义、`_EXCLUSIVE_FIELDS` 去重); 更新「免鉴权在此显式登记」相关表述 (豁免从两条变三条)。`watcher.md` 不动 (它是文件发现通道, emby webhook 是媒体服务器集成)。
+- `docs/dev/task-system.md`: 若记载 `_EXCLUSIVE_FIELDS` 整数键口径, 同步为双类型。
+- `src/amane/api/middleware.py` 注释: 「图片 token 是唯一经由 URL 传递的凭证」在 webhook token 支持查询参数后过期, 随本设计更新 (API token 仍不经 URL)。
 - `docs/user/media-server.md`: webhook 配置说明 (URL、token、事件订阅要求) 与刷新开关。
 
 ## 12. 迁移
