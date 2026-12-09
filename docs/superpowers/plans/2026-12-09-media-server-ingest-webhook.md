@@ -52,12 +52,13 @@
         (TaskType.MEDIA_SERVER_INGEST, {"item_id": "emby-123", "path": ""}, 1),   # str 键去重
         (TaskType.MEDIA_SERVER_REFRESH, {"library_id": 7}, 1),                    # int 键去重(现状)
         (TaskType.MEDIA_SERVER_INGEST, {"item_id": True, "path": ""}, 2),         # bool 不参与互斥
+        (TaskType.MEDIA_SERVER_INGEST, {"path": ""}, 2),                          # 缺失互斥键 → 不去重(现状口径)
     ],
 )
 async def test_create_tasks_mixed_type_exclusive(repo, task_type, payload, expected_rows): ...
 ```
 
-断言：同键两次 `create_task` 得到同一 id（或 bool 情形得到两个不同 id）。
+断言：同键两次 `create_task` 得到同一 id（bool / 缺失键情形得到两个不同 id）。
 
 - [ ] **步骤 2：运行测试验证失败**
 
@@ -110,7 +111,7 @@ git commit -m "feat(tasks): 任务互斥支持字符串键, 新增 MEDIA_SERVER_
 
 **文件：**
 - 修改：`src/amane/media_server.py`（`MediaPerson` 之后加 `MediaItem`；`MediaServerClientLike` 与 `MediaServerClient` 各加两方法）
-- 测试：`tests/media_server/test_client.py`（沿用现有 respx/替身模式）
+- 测试：`tests/media_server/test_client.py`（沿用现有 `httpx2.MockTransport` 替身模式）
 
 - [ ] **步骤 1：编写失败的测试**
 
@@ -160,7 +161,7 @@ git commit -m "feat(media-server): 客户端支持条目读取与媒体库刷新
 - 修改：`src/amane/api/models/webhooks.py`（追加 `EmbyWebhookItem`、`EmbyWebhookRequest`）
 - 修改：`src/amane/api/routes/webhooks.py`（追加 emby 端点）
 - 修改：`src/amane/api/middleware.py`（`_TOKEN_EXEMPT` 加 `"/api/webhooks/emby"`；更新「图片 token 是唯一经由 URL 传递的凭证」注释——webhook token 经查询参数后不再是唯一，API token 仍不经 URL）
-- 修改：`docs/dev/api.md`（`webhooks` 行涵盖两个回调 + 组合语义 bullet：鉴权豁免、专用 token、事件集、202/204 语义、item_id 活跃去重）
+- 修改：`docs/dev/api.md`（`webhooks` 行涵盖两个回调 + 组合语义 bullet：鉴权豁免、专用 token、事件集、202/204 语义、item_id 活跃去重；更新「免鉴权在此显式登记」相关表述——豁免名单从两条变三条）
 - 测试：`tests/config/test_config_manager.py`、`tests/api/test_webhooks.py`
 
 - [ ] **步骤 1：编写失败的测试**
@@ -172,19 +173,19 @@ def test_webhook_token_normalizes_like_api_key(): ...  # "  x " → "x"; "" → 
 def test_refresh_after_organize_default_false(): ...
 ```
 
-endpoint（新 `TestEmbyWebhook` 类；client fixture 与 clouddrive 测试共用，需先经测试配置把 `media_server.webhook_token` 设为 `"tok"`——沿用该文件既有配置写入方式）：
+endpoint（新 `TestEmbyWebhook` 类；client fixture 与 clouddrive 测试共用，需先经测试配置把 `media_server.webhook_token` 设为 `"tok"`——沿用该文件既有配置写入方式。请求体一律用线上大写键 `Event` / `Item` / `Id` / `Path`）：
 
 ```python
 async def test_emby_webhook_404_when_token_unset(): ...      # 未配置 token → 404
 async def test_emby_webhook_401_wrong_or_missing_token(): ... # 错 token / 缺 token → 401
 async def test_emby_webhook_accepts_header_and_query(): ...   # header X-Amane-Webhook-Token 与 ?token= 均 202
-async def test_emby_webhook_unknown_event_204(): ...          # Event="item.removed" → 204, 无任务
-async def test_emby_webhook_missing_item_id_204(): ...
+async def test_emby_webhook_unknown_event_204(): ...          # {"Event":"item.removed"} → 204, 无任务
+async def test_emby_webhook_missing_item_or_id_204(): ...     # {"Event":"library.new"} 与 {"Event":"library.new","Item":{"Type":"Movie"}} → 均 204
 async def test_emby_webhook_item_id_int_coerced(): ...        # {"Event":"library.new","Item":{"Id":123,"Type":"Movie"}} → 202, payload.item_id=="123"
 async def test_emby_webhook_invalid_body_422(): ...
 async def test_emby_webhook_creates_ingest_task(): ...        # 202 body {"task_id": N}; repo 里该任务 payload.item_id 正确
-async def test_emby_webhook_dedupes_active_item(): ...        # 同 item_id 连发两次 → 同一 task id
-async def test_emby_webhook_reachable_without_bearer(): ...   # 不带全局 Bearer（豁免生效）
+async def test_emby_webhook_dedupes_active_item(): ...        # 同 item_id 连发两次 → 同一 task id (测试结束 stop_worker 等待任务收尾)
+async def test_emby_webhook_reachable_without_bearer(): ...   # 全局 api_token 开启的应用上 (参考 tests/api/test_auth.py 的自建 token app 模式), 不带 Bearer 走本端点 → 401/202 (而非全局 401 文案)
 ```
 
 - [ ] **步骤 2：运行测试验证失败**
@@ -194,9 +195,9 @@ async def test_emby_webhook_reachable_without_bearer(): ...   # 不带全局 Bea
 
 - [ ] **步骤 3：实现**
 
-- config：`webhook_token: str | None = Field(default=None, description="入库 webhook 密钥; 建议随机长字符串, 为空时 webhook 端点不可达")` + 归一 validator（复用 `_normalize_api_key` 同一口径：strip，空 → None）；`refresh_after_organize: bool = Field(default=False, description="整理任务成功后触发媒体服务器媒体库刷新")`。两条 description 会随 schema 渲染为界面帮助文案。
-- 模型（`extra="ignore"`，模式对齐 `CloudDriveNotifyRequest`）：`EmbyWebhookItem` 字段 `id: str`（`field_validator(..., mode="before")` 把 int/str 强转 str，其余类型报 ValueError）、`path/name/type: str = ""`；`EmbyWebhookRequest` 字段 `event: str = ""`、`item: EmbyWebhookItem | None = None`。
-- 端点：`@router.post("/emby")`；鉴权用 `hmac.compare_digest`（header 优先，缺失取 query `token`）；`webhook_token` 未配置 → 404；不匹配 → 401。`event.strip().lower()` 不在 `{"library.new", "item.add"}` 或 `item` 为 None → 204。命中 → `repo.create_task(TaskType.MEDIA_SERVER_INGEST, EmbyIngestPayload(item_id=item.id, path=item.path))` → 202 `{"task_id": task.id}`。
+- config：`webhook_token: str | None = Field(default=None, description="入库 webhook 密钥; 建议随机长字符串, 为空时 webhook 端点不可达。在媒体服务器配置 POST {amane}/api/webhooks/emby, token 经 X-Amane-Webhook-Token 头或 ?token= 查询参数携带")` + 归一 validator（复用 `_normalize_api_key` 同一口径：strip，空 → None）；`refresh_after_organize: bool = Field(default=False, description="整理任务成功后触发媒体服务器媒体库刷新")`。description 即设计 §8「webhook URL 展示」的承接（schema 表单渲染为帮助文案，端点路径静态展示，不注入动态主机名）。
+- 模型（线上键是媒体服务器的 PascalCase，`model_config = ConfigDict(extra="ignore", populate_by_name=True)`，模式对齐 `CloudDriveNotifyRequest` 的容错）：`EmbyWebhookItem` 字段 `id: str | None = Field(default=None, alias="Id")`（`field_validator(..., mode="before")` 把 int 强转 str，键缺失保持 None，非法类型报 ValueError）、`path/name/type: str = Field(default="", alias="Path"/"Name"/"Type")`；`EmbyWebhookRequest` 字段 `event: str = Field(default="", alias="Event")`、`item: EmbyWebhookItem | None = Field(default=None, alias="Item")`。
+- 端点：`@router.post("/emby")`；鉴权用 `hmac.compare_digest`（header 优先，缺失取 query `token`）；`webhook_token` 未配置 → 404；不匹配 → 401。`event.strip().lower()` 不在 `{"library.new", "item.add"}`，或 `item` 为 None、`item.id` 为 None → 204。命中 → `repo.create_task(TaskType.MEDIA_SERVER_INGEST, EmbyIngestPayload(item_id=item.id, path=item.path))` → 202 `{"task_id": task.id}`。
 
 - [ ] **步骤 4：运行测试验证通过**
 
@@ -301,7 +302,8 @@ git commit -m "feat(handlers): 整理成功后按开关派生媒体库刷新任�
 **文件：**
 - 修改：`web/src/lib/task/display.ts`（`TASK_ICONS` 补两个键）
 - 修改：`web/src/lib/exhaustive-maps.ts`（`TASK_TYPES` 补两个键；两者不进 `SubmittableTaskType` 联合 / `MANUAL_TASK_TYPES`）
-- 修改：`web/src/i18n/locales/zh-CN/tasks.json`（任务类型显示名键，经 `web/src/i18n/check/task-schema.ts` 的严格类型校验；显示名「入库同步」「媒体库刷新」，若 terms.md 有既定词以其为准）
+- 修改：`web/src/i18n/locales/zh-CN/tasks.json` 与 `web/src/i18n/locales/en/tasks.json`（任务类型显示名键；显示名「入库同步」/「入库 sync」风格按 en 文件既有命名惯例，若 terms.md 有既定词以其为准）
+- 修改：`web/src/i18n/locales/zh-CN/settings.json` 与 `web/src/i18n/locales/en/settings.json`（新配置字段的 schema i18n 键——`web/src/i18n/check/setting-schema.ts` 编译期强制 en+zh-CN 两侧补齐）
 - 修改：`docs/dev/task-system.md`（第 27 行互斥段**无条件**更新：机制支持整数与字符串键，`MEDIA_SERVER_INGEST` 按 `item_id`、`MEDIA_SERVER_REFRESH` 按 `library_id` 复用，`ACTOR_SCRAPE` 口径不变）
 - 修改：`docs/user/media-server.md`（webhook 配置：URL 模板 `POST {amane}/api/webhooks/emby`、token 经 `X-Amane-Webhook-Token` 头或 `?token=` 查询参数、事件订阅要求 library.new/item.add、`refresh_after_organize` 开关）
 - 生成：`just generate`（配置模型变更后的 TS client 重新生成）
