@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev12，依 review-R0011 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev13，依 review-R0012 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -35,10 +35,11 @@
   - R10-P2-01 元测试写法修正：`registry.sites()` 返回 `str` 生成器，断言改为 `{s for s in registry.sites() if s in OVERRIDE_URL_SITES} == set(OVERRIDE_URL_SITES)`。
   - R10-P2-02 统一「番号必须与页面内容互相校验」标准：`heyzo` 的 `_number_from_url` 由 URL 末段直接拼番号不比对页面，与 `getchu` 同病，一并移出白名单；清单由 7 项减为 6 项（`javbus`/`mgstage`/`javdb`/`h4610`/`caribbeancom`/`kin8`）。
   - R10-P3 §5.3 措辞与 §9 同步为 `_scrape`/`_load`。
-- **rev12（本次，依 review-R0011，P1=0）**：
+- **rev12（依 review-R0011，P1=0）**：
   - R11-P2-01 纳入判据细化为两类并逐项标注：A 类「页面校验」（javbus/javdb 番号取自页面，caribbeancom `_confirms_number`、h4610 `_OWN_ID`）、B 类「严格路径正则」（mgstage `_DETAIL_PATH`、kin8 `_MOVIE_PATH`）。原单一判据「必须与页面互相校验」会误伤 mgstage/kin8，已替换。
   - R11-P3-01 §5.2 的「三者」改为「两项」（heyzo 已移出）。
   - R11-P3-02 §5.2 删除「7 支持 / 26 不支持」固定计数，改为不写死数字。
+- **rev13（本次，依 review-R0012 的 PASS + 1 项 P3）**：删除 §5.3 与判据表重复的一行标注（纯正交性整理，无实质改动）。
 
 ### 0.1 R0003 问题处理
 
@@ -178,8 +179,6 @@ if target is not None:
 `javbus`、`mgstage`、`javdb`、`h4610`、`caribbeancom`、`kin8`。
 
 `c0930`、`h0930` 虽继承 `H4610Crawler`，但**不**在白名单内，故不参与 URL 模式（它们的页面结构与 h4610 不同，未经验证）。
-
-依 §5.3 的纳入判据逐项标注：`javbus`/`javdb` 属 A 类（番号取自页面）；`caribbeancom`/`h4610` 属 A 类（页面校验）；`mgstage`/`kin8` 属 B 类（严格路径正则限定详情页）。
 
 `d2pass` 仍属不支持（其 `_load` 从 URL 末段取番号，用户详情页会取到文件片段），与其 `_load` 是否需加 `egress` 形参无关——它不进 URL 模式，无需该形参。
 
