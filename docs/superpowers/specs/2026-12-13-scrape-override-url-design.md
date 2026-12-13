@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev11，依 review-R0010 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev12，依 review-R0011 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -31,10 +31,14 @@
   - R9-P3-01 修订历史改为时间序。
   - R9-P3-02 §9 补元测试条目（`name in OVERRIDE_URL_SITES` 集合恰等于清单）。
   - R9-P3-03 `getchu` 索引指针清理。
-- **rev11（本次，依 review-R0010，P1=0）**：
+- **rev11（依 review-R0010，P1=0）**：
   - R10-P2-01 元测试写法修正：`registry.sites()` 返回 `str` 生成器，断言改为 `{s for s in registry.sites() if s in OVERRIDE_URL_SITES} == set(OVERRIDE_URL_SITES)`。
   - R10-P2-02 统一「番号必须与页面内容互相校验」标准：`heyzo` 的 `_number_from_url` 由 URL 末段直接拼番号不比对页面，与 `getchu` 同病，一并移出白名单；清单由 7 项减为 6 项（`javbus`/`mgstage`/`javdb`/`h4610`/`caribbeancom`/`kin8`）。
   - R10-P3 §5.3 措辞与 §9 同步为 `_scrape`/`_load`。
+- **rev12（本次，依 review-R0011，P1=0）**：
+  - R11-P2-01 纳入判据细化为两类并逐项标注：A 类「页面校验」（javbus/javdb 番号取自页面，caribbeancom `_confirms_number`、h4610 `_OWN_ID`）、B 类「严格路径正则」（mgstage `_DETAIL_PATH`、kin8 `_MOVIE_PATH`）。原单一判据「必须与页面互相校验」会误伤 mgstage/kin8，已替换。
+  - R11-P3-01 §5.2 的「三者」改为「两项」（heyzo 已移出）。
+  - R11-P3-02 §5.2 删除「7 支持 / 26 不支持」固定计数，改为不写死数字。
 
 ### 0.1 R0003 问题处理
 
@@ -155,7 +159,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 语义唯一：有 URL 属本站 → 只抓；有 URL 不属本站 → 跳过；无 URL 无番号 → 跳过；其余 → 常规搜索。`number` 非空时 handler 不注入 `override_url`，故不存在 URL 压过番号。
 
-**覆盖 `fetch()` 的来源须自行接入（R9-P2-01）**：白名单内 `h4610`、`caribbeancom` 都自行实现 `fetch`（`_detail_url(query.number)` → `_load(url)`，不调 `super().fetch`），因此**不会经过**基类的 `override_target` 判定。三者必须在 `fetch` 开头补：
+**覆盖 `fetch()` 的来源须自行接入（R9-P2-01）**：白名单内 `h4610`、`caribbeancom` 两项自行实现 `fetch`（`_detail_url(query.number)` → `_load(url)`，不调 `super().fetch`），因此**不会经过**基类的 `override_target` 判定。这两项必须在 `fetch` 开头补：
 
 ```python
 target = self.override_target(query)          # 命中 URL 模式即直接抓取
@@ -163,9 +167,9 @@ if target is not None:
     return await self._load(target, options)  # options 携带 egress, 见 §5.5
 ```
 
-否则 URL 模式下 `_detail_url("")` 因番号格式不匹配返回 `None`，在读到 `override_url` 之前就提前返回——URL 模式对这三个来源静默失效。**新来源若覆写 `fetch` 并要进白名单，同样须遵守此义务**，§9 的清单式用例覆盖。
+否则 URL 模式下 `_detail_url("")` 因番号格式不匹配返回 `None`，在读到 `override_url` 之前就提前返回——URL 模式对这两个来源静默失效。**新来源若覆写 `fetch` 并要进白名单，同样须遵守此义务**，§9 的清单式用例覆盖。
 
-**为什么用 id 白名单而非类属性默认值（R8-P2-01）**：`C0930Crawler` 与 `H0930Crawler` 是 `H4610Crawler` 的子类（`sites/h4610.py`）——任何基于类属性继承的方案都会让子类意外继承父类的支持状态，使「7 支持 / 26 不支持」的记账与运行时不符。改用 `OVERRIDE_URL_SITES: frozenset[str]`（来源 id 集合，定义于 `crawlers/registry.py`），继承关系与判定完全解耦；该集合与 §5.3 清单是同一条事实，只定义一处。补元测试：运行时 `name in OVERRIDE_URL_SITES` 的集合恰等于 §5.3 清单。
+**为什么用 id 白名单而非类属性默认值（R8-P2-01）**：`C0930Crawler` 与 `H0930Crawler` 是 `H4610Crawler` 的子类（`sites/h4610.py`）——任何基于类属性继承的方案都会让子类意外继承父类的支持状态，使支持/不支持两组的记账与运行时不符。改用 `OVERRIDE_URL_SITES: frozenset[str]`（来源 id 集合，定义于 `crawlers/registry.py`），继承关系与判定完全解耦；该集合与 §5.3 清单是同一条事实，只定义一处。补元测试：运行时 `name in OVERRIDE_URL_SITES` 的集合恰等于 §5.3 清单。
 
 ### 5.3 支持清单（按各站 `_scrape` 真实语义）
 
@@ -175,7 +179,7 @@ if target is not None:
 
 `c0930`、`h0930` 虽继承 `H4610Crawler`，但**不**在白名单内，故不参与 URL 模式（它们的页面结构与 h4610 不同，未经验证）。
 
-依据：`caribbeancom._load` 以传入 URL 取页且自带 `_confirms_number` 与页面比对；`h4610` 有 `_OWN_ID` 比对；`kin8._scrape` 接受自身详情页 URL。三者都具备「番号与页面内容互相校验」这一必要条件。
+依 §5.3 的纳入判据逐项标注：`javbus`/`javdb` 属 A 类（番号取自页面）；`caribbeancom`/`h4610` 属 A 类（页面校验）；`mgstage`/`kin8` 属 B 类（严格路径正则限定详情页）。
 
 `d2pass` 仍属不支持（其 `_load` 从 URL 末段取番号，用户详情页会取到文件片段），与其 `_load` 是否需加 `egress` 形参无关——它不进 URL 模式，无需该形参。
 
@@ -192,12 +196,21 @@ if target is not None:
 | `prestige` | `_scrape` 只接受 `/api/product/{uuid}` JSON；用户可获得的详情页是 `/goods/{uuid}?skuId=…`（`_goods_url` 产出的来源链接），提交必然失败（R5-P2） |
 | `avsox` / `iqqtv` 等仅经内部取页方法且无番号判据的来源 | URL 模式下不参与 |
 
-**有意取舍：番号必须与页面内容互相校验（R10-P2-02）**。同域任意路径提交都会让「纯由 URL 或标题造出番号、不与页面比对」的来源反填错号，故这类来源一律不纳入：
+**纳入判据（R10-P2-02 / R11-P2-01）：番号来源必须可约束，且分两类逐项标注**
 
-- `getchu`：番号取自 `leading_token(title)`，不校验（R6-P3-05）。
-- `heyzo`：`_number_from_url` 由 URL 末段直接拼出 `HEYZO-<末段>`，不与页面比对（`_strip_suffix` 只用于展示）。与 `caribbeancom._confirms_number`、`h4610._OWN_ID` 的校验形态不同，按同一标准排除。
+反填的正确性取决于「该来源给出的番号能否被约束到用户提交的那一页」。判据分两类，任一成立即可纳入：
 
-纳入条件：该来源能给出 `番号 ↔ 页面内容` 的一致性校验（如 `caribbeancom`/`h4610`），或补上 URL 形态校验（限定详情页路径）后再评估。
+| 类别 | 判据 | 来源 |
+|---|---|---|
+| A. 页面校验 | 番号取自页面本身，或与页面内容互相比对 | `javbus`、`javdb`（番号直接取自页面）、`caribbeancom`（`_confirms_number`）、`h4610`（`_OWN_ID` 比对） |
+| B. 严格路径正则 | 番号由 URL 造出，但正则**只匹配该站详情页路径**，非详情页 URL 无法产出番号 | `mgstage`（`_DETAIL_PATH`，页面仅提供 title）、`kin8`（`_MOVIE_PATH`） |
+
+不纳入（两类都不成立）：
+
+- `getchu`：`leading_token(title)` 从标题取首个词，任意同域页都能产出一个「番号」（R6-P3-05）。
+- `heyzo`：`_number_from_url` 取 URL 末段无路径约束（`/movie/0001` 与 `/anything/xyz` 同样拼接），且不与页面比对（R10-P2-02）。
+
+纳入条件补写：新来源须能归入 A 或 B 并在本节标注类别；若只有「任意 URL 末段/标题」式取号，一律不纳入。
 
 **不支持来源**的通用处理：不在 `OVERRIDE_URL_SITES` 内即在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（缺该字段按 `False`，R3-P3-05）。
 
