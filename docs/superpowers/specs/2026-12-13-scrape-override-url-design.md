@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev9，依 review-R0008 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev10，依 review-R0009 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -21,15 +21,16 @@
   - R6-P2-02 支持清单改为列举 `Crawler` 直接子类（`heyzo`/`caribbeancom`/`kin8` 等），删除错误的「h4610 子类」表述；`d2pass` 的不支持理由改为 `_load` 取末段。
   - R6-P2-03 建图前过滤改为「无实例化初筛 → 实例化后用实例 `declared_hosts()`（含用户自定义 base_url）→ 进 route」，避免镜像域被提前剔除。
   - R6-P3-01..05：`prestige`/`avsox`/`iqqtv` 不再要求透传；`number_source` 统一为 `sites_queried` 顺序；跳过缓存复用写入 §5.6 正文；`kin8` 明确支持；`getchu` 因番号不校验暂不支持。
-- **rev9（本次，依 review-R0008，P1=0）**：
-  - R8-P2-01 核实 `C0930Crawler`/`H0930Crawler` 确为 `H4610Crawler` 子类，故放弃类属性方案，改用 `OVERRIDE_URL_SITES: frozenset[str]` 来源 id 白名单（§3/§5.2/§5.3/§5.6 引用同一常量），继承关系与判定彻底解耦；补元测试断言集合恰等于清单。
-  - R8-P3-01 §5.1 简版 `override_target` 补白名单判定。
-  - R8-P3-02 `getchu`「暂不支持」说明去重。
-  - R8-P3-03 §5.4 `number_source` 说明去重。
 - **rev8（依 review-R0007，P1=0）**：
   - R7-P2-01 URL 模式启用判定收敛为闭集（详见 rev9 的白名单方案）；`official`（29 厂牌域）与 `giga`（绕过 egress）两类副作用一并挡掉；新增 §5.3.1 多域集群来源说明。
   - R7-P2-02 §5.5 第 7 条改为「支持清单 7 项逐个核对取页调用并透传」。
   - R7-P3-01..04：修订历史按时间排序；§5.4 去重并删除迁移动机表述；§9 补 `content_type is not None` 断言；§5.3.1 说明多域来源归属。
+- **rev9（依 review-R0008，P1=0）**：核实 `C0930Crawler`/`H0930Crawler` 确为 `H4610Crawler` 子类，放弃类属性方案，改用 `OVERRIDE_URL_SITES` 来源 id 白名单（§3/§5.2/§5.3/§5.6 引用同一常量）；§5.1 简版补白名单判定；`getchu` 与 `number_source` 说明去重。
+- **rev10（本次，依 review-R0009，P1=0）**：
+  - R9-P2-01 补「覆盖 `fetch()` 的来源须自行接入 `override_target`」义务（§5.2）——`h4610`/`heyzo`/`caribbeancom` 不调 `super().fetch`，原设计未写明，导致 URL 模式对三者静默失效（rev8 改写清单时丢失 rev2 的这条说明，现已恢复并加固）。
+  - R9-P3-01 修订历史改为时间序。
+  - R9-P3-02 §9 补元测试条目（`name in OVERRIDE_URL_SITES` 集合恰等于清单）。
+  - R9-P3-03 `getchu` 索引指针清理。
 
 ### 0.1 R0003 问题处理
 
@@ -150,6 +151,16 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 语义唯一：有 URL 属本站 → 只抓；有 URL 不属本站 → 跳过；无 URL 无番号 → 跳过；其余 → 常规搜索。`number` 非空时 handler 不注入 `override_url`，故不存在 URL 压过番号。
 
+**覆盖 `fetch()` 的来源须自行接入（R9-P2-01）**：白名单内 `h4610`、`heyzo`、`caribbeancom` 都自行实现 `fetch`（`_detail_url(query.number)` → `_load(url)`，不调 `super().fetch`），因此**不会经过**基类的 `override_target` 判定。三者必须在 `fetch` 开头补：
+
+```python
+target = self.override_target(query)          # 命中 URL 模式即直接抓取
+if target is not None:
+    return await self._load(target, options)  # options 携带 egress, 见 §5.5
+```
+
+否则 URL 模式下 `_detail_url("")` 因番号格式不匹配返回 `None`，在读到 `override_url` 之前就提前返回——URL 模式对这三个来源静默失效。**新来源若覆写 `fetch` 并要进白名单，同样须遵守此义务**，§9 的清单式用例覆盖。
+
 **为什么用 id 白名单而非类属性默认值（R8-P2-01）**：`C0930Crawler` 与 `H0930Crawler` 是 `H4610Crawler` 的子类（`sites/h4610.py`）——任何基于类属性继承的方案都会让子类意外继承父类的支持状态，使「7 支持 / 26 不支持」的记账与运行时不符。改用 `OVERRIDE_URL_SITES: frozenset[str]`（来源 id 集合，定义于 `crawlers/registry.py`），继承关系与判定完全解耦；该集合与 §5.3 清单是同一条事实，只定义一处。补元测试：运行时 `name in OVERRIDE_URL_SITES` 的集合恰等于 §5.3 清单。
 
 ### 5.3 支持清单（按各站 `_scrape` 真实语义）
@@ -160,7 +171,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 `c0930`、`h0930` 虽继承 `H4610Crawler`，但**不**在白名单内，故不参与 URL 模式（它们的页面结构与 h4610 不同，未经验证）。
 
-依据：`heyzo._load`（`heyzo.py`）与 `caribbeancom._load`（`caribbeancom.py`）都以传入 URL 取页；`kin8._scrape` 接受自身详情页 URL（`kin8.py`）。`getchu` 暂不支持，理由见下。
+依据：`heyzo._load`（`heyzo.py`）与 `caribbeancom._load`（`caribbeancom.py`）都以传入 URL 取页；`kin8._scrape` 接受自身详情页 URL（`kin8.py`）。`getchu` 暂不支持（理由见「有意取舍」）。
 
 `d2pass` 仍属不支持（其 `_load` 从 URL 末段取番号，用户详情页会取到文件片段），与其 `_load` 是否需加 `egress` 形参无关——它不进 URL 模式，无需该形参。
 
@@ -326,7 +337,8 @@ else:
 
 **B. override 专项**：
 - `accepts_override_url` / `override_target` 表测试：精确、子域、`evil-example.com`、`example.com.evil.com`、尾点、大小写、空 `base_url`、镜像域。
-- 支持清单逐项：给定其域 URL → `_search` 未调用、`_scrape` 收到该 URL。
+- **元测试（R9-P3-02）**：运行时 `{s.name for s in registry.sites() if s.name in OVERRIDE_URL_SITES}` 恰等于 §5.3 清单（7 项），防止文档与常量漂移。
+- 支持清单逐项：给定其域 URL → `_search` 未调用、`_scrape`/`_load` 收到该 URL（含覆盖 `fetch` 的 `h4610`/`heyzo`/`caribbeancom` 三项）。
 - 不支持清单逐项：给定其域 URL → 返回 `None` 且零出站。
 - 空番号总闸：无 URL 无番号 → 全部来源不调 `_search`。
 - egress 传输覆盖：对 `get_html`、`get_json`、`get_text`、`post_json` 四条路径各一条用例——本地监听内网端口、上游返回 302 到该端口，断言零连接且任务失败。
