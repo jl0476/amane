@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev10，依 review-R0009 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev11，依 review-R0010 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -23,7 +23,7 @@
   - R6-P3-01..05：`prestige`/`avsox`/`iqqtv` 不再要求透传；`number_source` 统一为 `sites_queried` 顺序；跳过缓存复用写入 §5.6 正文；`kin8` 明确支持；`getchu` 因番号不校验暂不支持。
 - **rev8（依 review-R0007，P1=0）**：
   - R7-P2-01 URL 模式启用判定收敛为闭集（详见 rev9 的白名单方案）；`official`（29 厂牌域）与 `giga`（绕过 egress）两类副作用一并挡掉；新增 §5.3.1 多域集群来源说明。
-  - R7-P2-02 §5.5 第 7 条改为「支持清单 7 项逐个核对取页调用并透传」。
+  - R7-P2-02 §5.5 第 7 条改为「支持清单逐个核对取页调用并透传」。
   - R7-P3-01..04：修订历史按时间排序；§5.4 去重并删除迁移动机表述；§9 补 `content_type is not None` 断言；§5.3.1 说明多域来源归属。
 - **rev9（依 review-R0008，P1=0）**：核实 `C0930Crawler`/`H0930Crawler` 确为 `H4610Crawler` 子类，放弃类属性方案，改用 `OVERRIDE_URL_SITES` 来源 id 白名单（§3/§5.2/§5.3/§5.6 引用同一常量）；§5.1 简版补白名单判定；`getchu` 与 `number_source` 说明去重。
 - **rev10（本次，依 review-R0009，P1=0）**：
@@ -31,12 +31,16 @@
   - R9-P3-01 修订历史改为时间序。
   - R9-P3-02 §9 补元测试条目（`name in OVERRIDE_URL_SITES` 集合恰等于清单）。
   - R9-P3-03 `getchu` 索引指针清理。
+- **rev11（本次，依 review-R0010，P1=0）**：
+  - R10-P2-01 元测试写法修正：`registry.sites()` 返回 `str` 生成器，断言改为 `{s for s in registry.sites() if s in OVERRIDE_URL_SITES} == set(OVERRIDE_URL_SITES)`。
+  - R10-P2-02 统一「番号必须与页面内容互相校验」标准：`heyzo` 的 `_number_from_url` 由 URL 末段直接拼番号不比对页面，与 `getchu` 同病，一并移出白名单；清单由 7 项减为 6 项（`javbus`/`mgstage`/`javdb`/`h4610`/`caribbeancom`/`kin8`）。
+  - R10-P3 §5.3 措辞与 §9 同步为 `_scrape`/`_load`。
 
 ### 0.1 R0003 问题处理
 
 | ID | 处理 |
 |---|---|
-| **R3-P1-01** egress 未接入 `aggregate` 调用链 | §5.5 重写：参数贯穿 `aggregate → execute_graph → _fetch_phase → _fetch_one`，URL 模式下 `FetchOptions` 恒构造；`h4610`/`caribbeancom`/`heyzo` 的 `_load(url)` 补 `options` 形参 |
+| **R3-P1-01** egress 未接入 `aggregate` 调用链 | §5.5 重写：参数贯穿 `aggregate → execute_graph → _fetch_phase → _fetch_one`，URL 模式下 `FetchOptions` 恒构造；白名单内覆写 `fetch` 的来源 `_load(url)` 补 `options` 形参 |
 | **R3-P2-01** 候选集与支持清单矛盾 | §5.6 改为「全部已启用来源」+ 来源白名单；`getchu` 移入支持；`madv` 删除（不存在于 `SiteName`）；不支持者不再靠域名判定 |
 | **R3-P2-02** `build_payload` 读不到子类 `url` | §6.1：`url` 移到父类 `ScrapeRequest`，批量侧按行为剥离 |
 | **R3-P2-03** `content_type=None` 与下游必需类型冲突 | 新增 §5.7：固定「反填番号 → `infer_content_type` → 物化/落库」顺序 |
@@ -151,7 +155,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 语义唯一：有 URL 属本站 → 只抓；有 URL 不属本站 → 跳过；无 URL 无番号 → 跳过；其余 → 常规搜索。`number` 非空时 handler 不注入 `override_url`，故不存在 URL 压过番号。
 
-**覆盖 `fetch()` 的来源须自行接入（R9-P2-01）**：白名单内 `h4610`、`heyzo`、`caribbeancom` 都自行实现 `fetch`（`_detail_url(query.number)` → `_load(url)`，不调 `super().fetch`），因此**不会经过**基类的 `override_target` 判定。三者必须在 `fetch` 开头补：
+**覆盖 `fetch()` 的来源须自行接入（R9-P2-01）**：白名单内 `h4610`、`caribbeancom` 都自行实现 `fetch`（`_detail_url(query.number)` → `_load(url)`，不调 `super().fetch`），因此**不会经过**基类的 `override_target` 判定。三者必须在 `fetch` 开头补：
 
 ```python
 target = self.override_target(query)          # 命中 URL 模式即直接抓取
@@ -167,11 +171,11 @@ if target is not None:
 
 **支持清单（闭集）**：即 `OVERRIDE_URL_SITES` 的内容（不靠类属性、不受子类继承影响，R8-P2-01）：
 
-`javbus`、`mgstage`、`javdb`、`h4610`、`heyzo`、`caribbeancom`、`kin8`。
+`javbus`、`mgstage`、`javdb`、`h4610`、`caribbeancom`、`kin8`。
 
 `c0930`、`h0930` 虽继承 `H4610Crawler`，但**不**在白名单内，故不参与 URL 模式（它们的页面结构与 h4610 不同，未经验证）。
 
-依据：`heyzo._load`（`heyzo.py`）与 `caribbeancom._load`（`caribbeancom.py`）都以传入 URL 取页；`kin8._scrape` 接受自身详情页 URL（`kin8.py`）。`getchu` 暂不支持（理由见「有意取舍」）。
+依据：`caribbeancom._load` 以传入 URL 取页且自带 `_confirms_number` 与页面比对；`h4610` 有 `_OWN_ID` 比对；`kin8._scrape` 接受自身详情页 URL。三者都具备「番号与页面内容互相校验」这一必要条件。
 
 `d2pass` 仍属不支持（其 `_load` 从 URL 末段取番号，用户详情页会取到文件片段），与其 `_load` 是否需加 `egress` 形参无关——它不进 URL 模式，无需该形参。
 
@@ -188,7 +192,12 @@ if target is not None:
 | `prestige` | `_scrape` 只接受 `/api/product/{uuid}` JSON；用户可获得的详情页是 `/goods/{uuid}?skuId=…`（`_goods_url` 产出的来源链接），提交必然失败（R5-P2） |
 | `avsox` / `iqqtv` 等仅经内部取页方法且无番号判据的来源 | URL 模式下不参与 |
 
-**有意取舍**：`getchu` 在补 URL 形态校验前**暂不支持**——其番号取自 `leading_token(title)` 且不校验，同域非目标页会反填错号（R6-P3-05）。
+**有意取舍：番号必须与页面内容互相校验（R10-P2-02）**。同域任意路径提交都会让「纯由 URL 或标题造出番号、不与页面比对」的来源反填错号，故这类来源一律不纳入：
+
+- `getchu`：番号取自 `leading_token(title)`，不校验（R6-P3-05）。
+- `heyzo`：`_number_from_url` 由 URL 末段直接拼出 `HEYZO-<末段>`，不与页面比对（`_strip_suffix` 只用于展示）。与 `caribbeancom._confirms_number`、`h4610._OWN_ID` 的校验形态不同，按同一标准排除。
+
+纳入条件：该来源能给出 `番号 ↔ 页面内容` 的一致性校验（如 `caribbeancom`/`h4610`），或补上 URL 形态校验（限定详情页路径）后再评估。
 
 **不支持来源**的通用处理：不在 `OVERRIDE_URL_SITES` 内即在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（缺该字段按 `False`，R3-P3-05）。
 
@@ -200,7 +209,7 @@ if target is not None:
 
 这样既避免实例化全部站点，也不会把镜像域 URL 提前剔除（R6-P2-03）。
 
-测试分两组：支持清单逐项断言「给定其域 URL 时 `_search` 未被调用且 `_scrape` 收到该 URL」；不支持清单断言「给定其域 URL 时直接返回 `None` 且无出站请求」。
+测试分两组：支持清单逐项断言「给定其域 URL 时 `_search` 未被调用且 `_scrape`/`_load` 收到该 URL」；不支持清单断言「给定其域 URL 时直接返回 `None` 且无出站请求」。
 
 ### 5.4 反填
 
@@ -226,7 +235,7 @@ if target is not None:
 4. `_fetch_one` 构造选项改为 `FetchOptions(lang, egress)`；即 options 在 URL 模式下**恒非 None**（egress 与 lang 两个来源独立，任一非空即构造）。
 5. `ScrapeHandler` 在 URL 模式构造 `EgressPolicy(allow_private=False, max_redirects=3)`，经 `aggregate(..., egress=policy)` 下传。
 6. `WebClient.get_text` / `get_json` / `post_json` 及 `HttpClient.get_html` / `get_text` / `get_json` / `post_json` 补 `egress` 形参并转交 `request`。
-7. **支持清单 7 项逐个核对取页调用并透传 `options.egress`（R7-P2-02）**：`h4610`/`caribbeancom`/`heyzo` 的 `_load(self, url)` 需加 `options` 形参；`kin8`/`javbus`/`mgstage`/`javdb` 的 `_scrape` 直接取页处同样透传。实现期逐个核对并列出清单（计划任务内）。`prestige`/`avsox`/`iqqtv` 已在不支持清单，不要求（R6-P3-01）。
+7. **支持清单 6 项逐个核对取页调用并透传 `options.egress`（R7-P2-02）**：`h4610`/`caribbeancom` 的 `_load(self, url)` 需加 `options` 形参；`kin8`/`javbus`/`mgstage`/`javdb` 的 `_scrape` 直接取页处同样透传。实现期逐个核对并列出清单（计划任务内）。`prestige`/`avsox`/`iqqtv` 已在不支持清单，不要求（R6-P3-01）。
 8. 不使用实例属性或 `Crawler` 状态（无状态 + 工厂缓存 + 并发 10，会串扰）。
 
 浏览器：URL 模式下以 `use_browser=off` 的 `SiteConfig` 派生 `HttpClient` 视图（`for_source(source, config)` 的 `browser_mode` 来自 `config.use_browser`），并令 `egress` 非空时跳过 `should_render` 与升级分支；solver / CDP 同属渲染通道，一并禁用。后果：需要 Cloudflare 渲染的站点在 URL 模式失败，改用番号（§1 非目标）。
@@ -248,13 +257,13 @@ if target is not None:
 ```python
 # crawlers/registry.py —— 与 §5.3 支持清单是同一条事实, 只定义一处
 OVERRIDE_URL_SITES: frozenset[str] = frozenset({
-    "javbus", "mgstage", "javdb", "h4610", "heyzo", "caribbeancom", "kin8",
+    "javbus", "mgstage", "javdb", "h4610", "caribbeancom", "kin8",
 })
 ```
 
 判定在 `override_target`（§5.2）：`self.name not in OVERRIDE_URL_SITES` 即 `None`。**不使用类属性**，因此 `c0930`/`h0930` 继承 `H4610Crawler` 也不会被误纳入。
 
-`registry.sites()` 共 33 项，白名单 7 项之外其余 26 项（含 `airav`/`avbase`/`c0930`/`dahlia`/`faleno`/`fc2*`/`freejavbt`/`giga`/`h0930`/`jav321`/`javlibrary`/`official`/`xcity` 等）均不参与。这同时挡掉两类已知副作用：
+`registry.sites()` 共 33 项，白名单 6 项之外其余 27 项（含 `airav`/`avbase`/`c0930`/`dahlia`/`faleno`/`fc2*`/`freejavbt`/`giga`/`h0930`/`jav321`/`javlibrary`/`official`/`xcity` 等）均不参与。这同时挡掉两类已知副作用：
 
 - `official` 的 `base_url=""` 且 `urls` 含 29 个厂牌域，若纳入会接受任意厂牌站 URL，与「只让对应站点接管」相悖；
 - `giga` 的年龄门直调 `web_client.request`（不经 `get_html`），会绕过 egress 逐跳校验。
@@ -337,8 +346,8 @@ else:
 
 **B. override 专项**：
 - `accepts_override_url` / `override_target` 表测试：精确、子域、`evil-example.com`、`example.com.evil.com`、尾点、大小写、空 `base_url`、镜像域。
-- **元测试（R9-P3-02）**：运行时 `{s.name for s in registry.sites() if s.name in OVERRIDE_URL_SITES}` 恰等于 §5.3 清单（7 项），防止文档与常量漂移。
-- 支持清单逐项：给定其域 URL → `_search` 未调用、`_scrape`/`_load` 收到该 URL（含覆盖 `fetch` 的 `h4610`/`heyzo`/`caribbeancom` 三项）。
+- **元测试（R9-P3-02 / R10-P2-01）**：`registry.sites()` 返回 `str` 生成器（`registry.py::CrawlerRegistry.sites`），故断言写作 `{s for s in registry.sites() if s in OVERRIDE_URL_SITES} == set(OVERRIDE_URL_SITES)`，并另有一条断言该集合恰等于 §5.3 清单。
+- 支持清单逐项：给定其域 URL → `_search` 未调用、`_scrape`/`_load` 收到该 URL（含覆盖 `fetch` 的 `h4610`/`caribbeancom` 两项）。
 - 不支持清单逐项：给定其域 URL → 返回 `None` 且零出站。
 - 空番号总闸：无 URL 无番号 → 全部来源不调 `_search`。
 - egress 传输覆盖：对 `get_html`、`get_json`、`get_text`、`post_json` 四条路径各一条用例——本地监听内网端口、上游返回 302 到该端口，断言零连接且任务失败。
