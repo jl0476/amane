@@ -1,20 +1,21 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev5，依 review-R0004 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev6，依 review-R0005 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
 
 - rev2（commit fa0961ae）：依 review-R0001 改为复用 `EgressPolicy`、URL 模式禁用渲染、`build_payload` 不推导番号。
 - rev3（commit be0c04b9）：修正 run.json 交付错误；egress 改为 `FetchOptions` 传参；URL 模式不按 content_type 选路由。
-- **rev4（本次，依 review-R0003）**：见 §0.1。核心是两条 P1 级断点——egress 未接入 `aggregate` 调用链（`FetchOptions` 在引擎内部重建，参数根本没传下去）、`build_payload` 在父类读不到子类字段。
+- rev4（依 review-R0003）：见 §0.1。核心是两条 P1 级断点——egress 未接入 `aggregate` 调用链（`FetchOptions` 在引擎内部重建，参数根本没传下去）、`build_payload` 在父类读不到子类字段。
 
-- **rev5（本次，依 review-R0004，P1=0）**：
+- **rev5（依 review-R0004，P1=0）**：
   - R4-P2-01 `ScrapePayload.content_type` 改为可空（现状 `ContentType = CENSORED`，URL 模式的 `None` 原不可达）。
   - R4-P2-02 `SearchQuery` 正式声明 `override_url` 字段（带默认值，兼容 `copy.copy` 与位置构造）。
   - R4-P2-03/04 §5.6 重写：候选集过滤在**建图前**完成，route 由过滤结果给出；`override_mode` 定为基类类属性并在 `override_target` 内统一判定（与 `fetch` 同一处逻辑）。
   - R4-P2-05 §9 增加端到端回归：断言 `_fetch_one` 传给 `fetch` 的 `options.egress is policy`，URL 模式 `language=None` 时 options 仍非空。
   - R4-P3-01..05：嵌套取页点透传、URL 模式跳过缓存复用、`multi_lang_sites=frozenset()`、`hbox`/`madv` 不存在于 `SiteName`、以链接重试须清空 number。
+- **rev6（本次，依 review-R0005，P1=0）**：`prestige` 移入不支持清单（`_scrape` 只接受 `/api/product/{uuid}` JSON，用户可得的是 `/goods/…` 页面）；支持清单改为闭集并说明 `d2pass` 子类继承方式；`OverrideMode` 枚举登记进 §3 且 `OFF` 写法统一为 `UNSUPPORTED`；建图前过滤改为类级初筛（不实例化 33 个站点）；URL 模式下 `field_blacklist` 不生效；§9 补 handler→aggregate 段断言与黑名单用例；`ScrapePayload.content_type` 默认值变更涉及 9 处既有测试构造（`test_auto_organize.py` 8 处、`test_write_capabilities.py`）需一并调整。
 
 ### 0.1 R0003 问题处理
 
@@ -64,6 +65,7 @@
 
 - `ScrapePayload`：`number: str = ""`；`content_type: ContentType | None = None`（**改为可空**——现状是 `ContentType = CENSORED` 非可空，URL 模式需表达「尚未确定」）；新增 `url: str | None = None`（已校验的地址）。
 - `SearchQuery`：新增 `override_url: str | None = None`（**必须带默认值**——`engine.py::_fetch_one` 用 `copy.copy(query)` 并就地改 `partial_result`，既有位置构造不传该字段）。
+- `OverrideMode`（StrEnum：`SUPPORTED` / `UNSUPPORTED`）：新增枚举，作为 `Crawler.override_mode` 类属性的取值域（R5-P3：§5.3 的 `OFF` 写法统一为 `UNSUPPORTED`）。
 - 不新增 `Task.override_url` 列：URL 唯一真值是 payload。
 - 反填写回 `payload["number"]` 与（仅当原值为空时）`payload["content_type"]`，经 `update_task_payload_number(task_id, number, content_type)`，仅允许 `RUNNING` 行。
 - `AggregateResult` 增 `number_source: str | None`。
@@ -122,19 +124,26 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 ### 5.3 支持清单（按各站 `_scrape` 真实语义）
 
-支持清单检查过的实际站点：`javbus`、`mgstage`、`javdb`、`h4610`、`heyzo`、`caribbeancom`、`prestige`、`getchu`、`d2pass` 之外的基类派生站点。**注意**：`hbox`、`madv` 均不存在于 `SiteName` / `registry.sites()`，不得写入清单（R4-P3-04）。
+**支持清单（闭集）**：只有下列来源声明 `override_mode = SUPPORTED`，实现时逐个核对 `_scrape` 是否真接受其自身详情页 URL：
 
-**不支持 URL 模式**（来源自身以 `override_mode = OFF` 表达，引擎据此跳过，理由写入 `docs/dev/crawlers.md`）：
+`javbus`、`mgstage`、`javdb`、`h4610`（含 `heyzo`/`caribbeancom`/`d2pass` 子类若继承其实现则同样支持）、`getchu`。
+
+判定后不满足「`_scrape` 接受 URL 形态 = 用户可获得的详情页 URL」者，一律归入不支持清单。**注意**：`hbox`、`madv` 不存在于 `SiteName` / `registry.sites()`，不得写入清单（R4-P3-04）。
+
+**不支持清单**：
 
 | 来源 | 理由 |
 |---|---|
 | `r18dev` | `_scrape` 恒返回 `None`（本源无 HTTP 上游） |
 | `theporndb` | `_scrape` 只接受 `gql://scene/<id>` 内部形态 |
 | `d2pass` | 从 URL 末段取番号，用户给的详情页会取到文件片段 |
-| `dmm` | `_scrape` 走 GraphQL API，不抓页面 |
-| 无番号判据的检索型来源 | 例如直接把检索页首条当命中的站点；URL 模式下不参与 |
+| `dmm` | `_scrape` 走 GraphQL API（`api.video.dmm.co.jp`），不抓页面 |
+| `prestige` | `_scrape` 只接受 `/api/product/{uuid}` JSON；用户可获得的详情页是 `/goods/{uuid}?skuId=…`（`_goods_url` 产出的来源链接），提交必然失败（R5-P2） |
+| `avsox` / `iqqtv` 等仅经内部取页方法且无番号判据的来源 | URL 模式下不参与 |
 
-不支持来源在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（旧描述符缺该字段按 `False` 处理，P3-05）。
+**不支持来源**的通用处理：`override_mode = UNSUPPORTED`（**§3 已登记该枚举**），在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（缺该字段按 `False`，R3-P3-05）。
+
+**建图前的获取途径（R5-P3）**：不支持清单靠 `Crawler` 类属性判定，无需构造实例；`declared_hosts()` 也是类级信息（来自 `profile()`）。因此「建图前过滤」只需在**类/注册表级**做一遍筛选，仅对通过初筛的来源实例化并调用 `accepts_override_url`——避免把 33 个站点全部实例化。
 
 测试分两组：支持清单逐项断言「给定其域 URL 时 `_search` 未被调用且 `_scrape` 收到该 URL」；不支持清单断言「给定其域 URL 时直接返回 `None` 且无出站请求」。
 
@@ -174,7 +183,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 1. **候选集** = 全部内置站点 + 已启用插件来源（不经 `content_routes`）。
 2. **来源自筛（建图前完成）**：按 `declared_hosts()` + `accepts_override_url` + `override_mode` 三方判定，**在构造 route 前**过滤。不入 route 的来源根本进不了图，因此不会被 `_fetch_phase` 记失败——解决「不计 `failed_sites`」与「进图后跳过」的矛盾（R4-P2-03）。
 3. **route** = 过滤后的来源列表（保持内置注册顺序）；`compile_priority` 用它建图。
-4. 若 route 为空 → 任务失败，error「没有来源声明支持该地址」。
+4. 若 route 为空 → 任务失败，error「没有来源声明支持该地址」。**注意 `field_blacklist`**：`compile_priority` 会按字段黑名单剔除来源（`ScrapeHandler` 已传 `field_blacklist`），可能把唯一匹配该 URL 的来源剔掉，退化为「未找到 的元数据」。故 URL 模式下 `field_blacklist` **不生效**（用户已明确指定站点，屏蔽无意义），§9 补一条黑名单不生效用例（R5-P3）。
 5. 多语言来源：URL 模式传 `multi_lang_sites=frozenset()`，使 `build_graph` 不按 `site:lang` 展开（R4-P3-03）。
 
 **`override_mode` 与 `fetch` 的衔接（R4-P2-04）**：不用「类属性或覆写」的模糊表述，定为**基类类属性 + `override_target` 内统一判定**：
@@ -268,6 +277,9 @@ else:
 - `build_payload` 表测试：`media_id`+`url`（不推导、number 空、content_type 保持 None）、`media_id`+`url`+`number`（番号优先）、仅 url、全空 422。
 - 反填：成功路径（payload 与元数据同时更新）；upsert 成功而 payload 写失败 → 任务仍成功；无来源给出番号 → 任务失败。
 - **端到端回归（R4-P2-05，必测）**：`aggregate(..., egress=policy)` 后，断言 `_fetch_one` 传给 `fetch` 的 `options.egress is policy`，且 URL 模式 `language=None` 时 `options` 仍非 None。这是上轮漏掉断点的形态——单方法级断言全绿也发现不了 `options` 恒 None。
+- **handler→aggregate 段断言（R5-P3）**：`ScrapeHandler` 在 URL 模式下确实把策略传进 `aggregate`（断言 `aggregate` 收到的 `egress` 非 None），补上端到端链路的另一半。
+- **`field_blacklist` 不生效**：URL 模式下把该来源加入字段黑名单，仍应命中并反填（R5-P3）。
+- **`content_type` 默认值变更的既有用例**：`test_auto_organize.py`（8 处）与 `test_write_capabilities.py` 中构造 `ScrapePayload` 处需同步核对，避免因默认值从 `CENSORED` 变 `None` 造成断言漂移。
 - 缓存命中路径（`_fetch_one` 走 `db_cache` 不调 `fetch`）：URL 模式下应**跳过缓存复用**（用户明确指定页面，应真实抓取），并据此不产生 `number_source`（R4-P3-02）。补一条用例。
 - 批量：带 url 条目 skip、去重键含 URL 分量、重试克隆保留 url。
 
