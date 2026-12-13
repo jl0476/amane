@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev7，依 review-R0006 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev8，依 review-R0007 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -15,12 +15,16 @@
   - R4-P2-03/04 §5.6 重写：候选集过滤在**建图前**完成，route 由过滤结果给出；`override_mode` 定为基类类属性并在 `override_target` 内统一判定（与 `fetch` 同一处逻辑）。
   - R4-P2-05 §9 增加端到端回归：断言 `_fetch_one` 传给 `fetch` 的 `options.egress is policy`，URL 模式 `language=None` 时 options 仍非空。
   - R4-P3-01..05：嵌套取页点透传、URL 模式跳过缓存复用、`multi_lang_sites=frozenset()`、`hbox`/`madv` 不存在于 `SiteName`、以链接重试须清空 number。
-- **rev7（本次，依 review-R0006，P1=0）**：
+- **rev6（依 review-R0005，P1=0）**：`prestige` 移入不支持清单（`_scrape` 只接受 `/api/product/{uuid}` JSON，用户可得的是 `/goods/…` 页面）；支持清单改为闭集；`OverrideMode` 枚举登记进 §3 且 `OFF` 写法统一为 `UNSUPPORTED`；建图前过滤改为类级初筛；URL 模式下 `field_blacklist` 不生效；§9 补 handler→aggregate 段断言与黑名单用例；`ScrapePayload.content_type` 默认值变更涉及 9 处既有测试构造需一并调整。
+- **rev7（依 review-R0006，P1=0）**：
   - R6-P2-01「番号+URL」时 `content_type` 仍按番号推断（此前无条件置 None，会让常规路由 `content_routes.get(None)` 直接失败，§8 的番号优先不可用）；仅「仅 URL」保持 None。
   - R6-P2-02 支持清单改为列举 `Crawler` 直接子类（`heyzo`/`caribbeancom`/`kin8` 等），删除错误的「h4610 子类」表述；`d2pass` 的不支持理由改为 `_load` 取末段。
   - R6-P2-03 建图前过滤改为「类级初筛 `override_mode` → 实例化后用实例 `declared_hosts()`（含用户自定义 base_url）→ 进 route」，避免镜像域被提前剔除。
   - R6-P3-01..05：`prestige`/`avsox`/`iqqtv` 不再要求透传；`number_source` 统一为 `sites_queried` 顺序；跳过缓存复用写入 §5.6 正文；`kin8` 明确支持；`getchu` 因番号不校验暂不支持。
-- **rev6（依 review-R0005，P1=0）**：`prestige` 移入不支持清单（`_scrape` 只接受 `/api/product/{uuid}` JSON，用户可得的是 `/goods/…` 页面）；支持清单改为闭集并说明 `d2pass` 子类继承方式；`OverrideMode` 枚举登记进 §3 且 `OFF` 写法统一为 `UNSUPPORTED`；建图前过滤改为类级初筛（不实例化 33 个站点）；URL 模式下 `field_blacklist` 不生效；§9 补 handler→aggregate 段断言与黑名单用例；`ScrapePayload.content_type` 默认值变更涉及 9 处既有测试构造（`test_auto_organize.py` 8 处、`test_write_capabilities.py`）需一并调整。
+- **rev8（本次，依 review-R0007，P1=0）**：
+  - R7-P2-01 `override_mode` 默认改为 `UNSUPPORTED`——原默认 `SUPPORTED` 会让 15 个未列举来源「未声明即生效」，与闭集矛盾；`official`（29 厂牌域）与 `giga`（绕过 egress）两类副作用一并挡掉；新增 §5.3.1 多域集群来源说明。
+  - R7-P2-02 §5.5 第 7 条改为「支持清单 7 项逐个核对取页调用并透传」。
+  - R7-P3-01..04：修订历史按时间排序；§5.4 去重并删除迁移动机表述；§9 补 `content_type is not None` 断言；§5.3.1 说明多域来源归属。
 
 ### 0.1 R0003 问题处理
 
@@ -166,7 +170,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 ### 5.4 反填
 
-- 反填来源：URL 模式下实际返回非空 `MediaMetadata.number` 的来源；多个命中时按**来源查询顺序**（`ExecutionState.sites_queried`）取首个非空（`number` 不在 `SCALAR_FIELDS`，不能走字段优先级链——R6-P3-02；§5.4 旧稿「字段优先级链首个」的说法作废）。**`number` 不在 `SCALAR_FIELDS` 中**，故聚合阶段需单独采集：`ExecutionState` 记录「首个给出非空 number 的来源 id」（按 `sites_queried` 顺序），汇总进 `AggregateResult.number_source: str | None`。
+- 反填来源：URL 模式下实际返回非空 `MediaMetadata.number` 的来源；多个命中时按 `ExecutionState.sites_queried` 顺序取首个非空。**`number` 不在 `SCALAR_FIELDS` 中**，故聚合阶段单独采集：`ExecutionState` 记录首个给出非空 number 的来源 id，汇总进 `AggregateResult.number_source: str | None`。
 - URL 模式下 `AggregatedMetadata.number` 不用 `query.number`（此时为空串），而用 `number_source` 给出的番号；无任何来源给出番号 → 任务失败并提示可改 URL 重试。
 - 写入顺序（P2-04 修正）：
   1. `upsert_metadata(number=反填番号, ...)`（元数据先落库）；
@@ -188,7 +192,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 4. `_fetch_one` 构造选项改为 `FetchOptions(lang, egress)`；即 options 在 URL 模式下**恒非 None**（egress 与 lang 两个来源独立，任一非空即构造）。
 5. `ScrapeHandler` 在 URL 模式构造 `EgressPolicy(allow_private=False, max_redirects=3)`，经 `aggregate(..., egress=policy)` 下传。
 6. `WebClient.get_text` / `get_json` / `post_json` 及 `HttpClient.get_html` / `get_text` / `get_json` / `post_json` 补 `egress` 形参并转交 `request`。
-7. 各支持 URL 模式的来源把 `options.egress` 透传给取页调用：`h4610`/`caribbeancom`/`heyzo` 的 `_load(self, url)` 需增加 `options` 形参，其 `_scrape` 同步传参。（`prestige`/`avsox`/`iqqtv` 已随 §5.3 移入不支持清单，不再要求；R6-P3-01。）其余支持清单来源若当前不使用 `options`，需在签名上保留并在取页时透传（实现期逐个核对，计划任务内列出清单）。
+7. **支持清单 7 项逐个核对取页调用并透传 `options.egress`（R7-P2-02）**：`h4610`/`caribbeancom`/`heyzo` 的 `_load(self, url)` 需加 `options` 形参；`kin8`/`javbus`/`mgstage`/`javdb` 的 `_scrape` 直接取页处同样透传。实现期逐个核对并列出清单（计划任务内）。`prestige`/`avsox`/`iqqtv` 已在不支持清单，不要求（R6-P3-01）。
 8. 不使用实例属性或 `Crawler` 状态（无状态 + 工厂缓存 + 并发 10，会串扰）。
 
 浏览器：URL 模式下以 `use_browser=off` 的 `SiteConfig` 派生 `HttpClient` 视图（`for_source(source, config)` 的 `browser_mode` 来自 `config.use_browser`），并令 `egress` 非空时跳过 `should_render` 与升级分支；solver / CDP 同属渲染通道，一并禁用。后果：需要 Cloudflare 渲染的站点在 URL 模式失败，改用番号（§1 非目标）。
@@ -209,17 +213,28 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 ```python
 class Crawler:
-    override_mode: OverrideMode = OverrideMode.SUPPORTED   # SUPPORTED | UNSUPPORTED
+    override_mode: OverrideMode = OverrideMode.UNSUPPORTED   # 默认关闭: 闭集靠显式声明
 
     def override_target(self, query: SearchQuery) -> str | None:
         if self.override_mode is OverrideMode.UNSUPPORTED:
-            return None                     # 不支持者一律不走 URL 模式
+            return None                     # 未声明或不支持 → 一律不走 URL 模式
         if not query.override_url:
             return None
         return query.override_url if self.accepts_override_url(query.override_url) else None
 ```
 
-不支持者只需声明 `override_mode = UNSUPPORTED`，`fetch` 与建图过滤都读同一属性，不存在两套判定。
+**默认值定为 `UNSUPPORTED`（R7-P2-01）**：§5.3 的清单是**闭集**，因此未显式声明 `override_mode = SUPPORTED` 的来源一律不参与。`registry.sites()` 共 33 项，除 §5.3 支持的 7 项外其余 26 项（含 `airav`/`avbase`/`c0930`/`dahlia`/`faleno`/`fc2*`/`freejavbt`/`giga`/`h0930`/`jav321`/`javlibrary`/`official`/`xcity` 等）均为未声明 = 不参与。
+
+这一默认值同时挡掉两类已知副作用：
+
+- `official` 的 `base_url=""` 且 `urls` 含 29 个厂牌域，若默认开放会接受任意厂牌站 URL，与「只让对应站点接管」相悖；
+- `giga` 的年龄门直调 `web_client.request`（不经 `get_html`），会绕过 egress 逐跳校验。
+
+将来要把某站纳入，须：声明 `SUPPORTED`、确认其 `_scrape` 接受用户可得的详情页 URL、并让全部取页调用透传 `options.egress`。
+
+### 5.3.1 多域集群来源
+
+`official` 这类一个来源覆盖多个厂牌域的站点，`declared_hosts()` 会返回 29 个域。它当前 `UNSUPPORTED`，故不受影响；若将来启用，须额外限定「URL 域必须属于该站 `urls` 声明集合」之外的更强判据（例如页面结构校验），否则会把任意厂牌页当成该站详情页。本设计不启用它。
 
 ### 5.7 `content_type` 为 None 的下游顺序（R3-P2-03）
 
@@ -298,7 +313,7 @@ else:
 - 空番号总闸：无 URL 无番号 → 全部来源不调 `_search`。
 - egress 传输覆盖：对 `get_html`、`get_json`、`get_text`、`post_json` 四条路径各一条用例——本地监听内网端口、上游返回 302 到该端口，断言零连接且任务失败。
 - 路由：URL 指向 `javbus` 域且不传 `content_type` → 该站点被请求并反填成功（P1-02 回归）。
-- `build_payload` 表测试：`media_id`+`url`（不推导、number 空、content_type 保持 None）、`media_id`+`url`+`number`（番号优先）、仅 url、全空 422。
+- `build_payload` 表测试：`media_id`+`url`（不推导、number 空、content_type 为 None）、`media_id`+`url`+`number`（**断言 `content_type is not None`**——R7-P3-03 锁定本轮修复点）、仅 url、全空 422。
 - 反填：成功路径（payload 与元数据同时更新）；upsert 成功而 payload 写失败 → 任务仍成功；无来源给出番号 → 任务失败。
 - **端到端回归（R4-P2-05，必测）**：`aggregate(..., egress=policy)` 后，断言 `_fetch_one` 传给 `fetch` 的 `options.egress is policy`，且 URL 模式 `language=None` 时 `options` 仍非 None。这是上轮漏掉断点的形态——单方法级断言全绿也发现不了 `options` 恒 None。
 - **handler→aggregate 段断言（R5-P3）**：`ScrapeHandler` 在 URL 模式下确实把策略传进 `aggregate`（断言 `aggregate` 收到的 `egress` 非 None），补上端到端链路的另一半。
