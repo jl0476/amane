@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev6，依 review-R0005 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev7，依 review-R0006 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -15,7 +15,12 @@
   - R4-P2-03/04 §5.6 重写：候选集过滤在**建图前**完成，route 由过滤结果给出；`override_mode` 定为基类类属性并在 `override_target` 内统一判定（与 `fetch` 同一处逻辑）。
   - R4-P2-05 §9 增加端到端回归：断言 `_fetch_one` 传给 `fetch` 的 `options.egress is policy`，URL 模式 `language=None` 时 options 仍非空。
   - R4-P3-01..05：嵌套取页点透传、URL 模式跳过缓存复用、`multi_lang_sites=frozenset()`、`hbox`/`madv` 不存在于 `SiteName`、以链接重试须清空 number。
-- **rev6（本次，依 review-R0005，P1=0）**：`prestige` 移入不支持清单（`_scrape` 只接受 `/api/product/{uuid}` JSON，用户可得的是 `/goods/…` 页面）；支持清单改为闭集并说明 `d2pass` 子类继承方式；`OverrideMode` 枚举登记进 §3 且 `OFF` 写法统一为 `UNSUPPORTED`；建图前过滤改为类级初筛（不实例化 33 个站点）；URL 模式下 `field_blacklist` 不生效；§9 补 handler→aggregate 段断言与黑名单用例；`ScrapePayload.content_type` 默认值变更涉及 9 处既有测试构造（`test_auto_organize.py` 8 处、`test_write_capabilities.py`）需一并调整。
+- **rev7（本次，依 review-R0006，P1=0）**：
+  - R6-P2-01「番号+URL」时 `content_type` 仍按番号推断（此前无条件置 None，会让常规路由 `content_routes.get(None)` 直接失败，§8 的番号优先不可用）；仅「仅 URL」保持 None。
+  - R6-P2-02 支持清单改为列举 `Crawler` 直接子类（`heyzo`/`caribbeancom`/`kin8` 等），删除错误的「h4610 子类」表述；`d2pass` 的不支持理由改为 `_load` 取末段。
+  - R6-P2-03 建图前过滤改为「类级初筛 `override_mode` → 实例化后用实例 `declared_hosts()`（含用户自定义 base_url）→ 进 route」，避免镜像域被提前剔除。
+  - R6-P3-01..05：`prestige`/`avsox`/`iqqtv` 不再要求透传；`number_source` 统一为 `sites_queried` 顺序；跳过缓存复用写入 §5.6 正文；`kin8` 明确支持；`getchu` 因番号不校验暂不支持。
+- **rev6（依 review-R0005，P1=0）**：`prestige` 移入不支持清单（`_scrape` 只接受 `/api/product/{uuid}` JSON，用户可得的是 `/goods/…` 页面）；支持清单改为闭集并说明 `d2pass` 子类继承方式；`OverrideMode` 枚举登记进 §3 且 `OFF` 写法统一为 `UNSUPPORTED`；建图前过滤改为类级初筛（不实例化 33 个站点）；URL 模式下 `field_blacklist` 不生效；§9 补 handler→aggregate 段断言与黑名单用例；`ScrapePayload.content_type` 默认值变更涉及 9 处既有测试构造（`test_auto_organize.py` 8 处、`test_write_capabilities.py`）需一并调整。
 
 ### 0.1 R0003 问题处理
 
@@ -124,9 +129,13 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 ### 5.3 支持清单（按各站 `_scrape` 真实语义）
 
-**支持清单（闭集）**：只有下列来源声明 `override_mode = SUPPORTED`，实现时逐个核对 `_scrape` 是否真接受其自身详情页 URL：
+**支持清单（闭集）**：下列来源声明 `override_mode = SUPPORTED`。均为 `Crawler` 的**直接子类**（不存在「h4610 的子类」这种关系，R6-P2-02）：
 
-`javbus`、`mgstage`、`javdb`、`h4610`（含 `heyzo`/`caribbeancom`/`d2pass` 子类若继承其实现则同样支持）、`getchu`。
+`javbus`、`mgstage`、`javdb`、`h4610`、`heyzo`、`caribbeancom`、`kin8`。
+
+依据：`heyzo._load`（`heyzo.py`）与 `caribbeancom._load`（`caribbeancom.py`）都以传入 URL 取页；`kin8._scrape` 接受自身详情页 URL（`kin8.py`）。`getchu` 暂不支持（见下「有意取舍」）。
+
+`d2pass` 仍属不支持（其 `_load` 从 URL 末段取番号，用户详情页会取到文件片段），与其 `_load` 是否需加 `egress` 形参无关——它不进 URL 模式，无需该形参。
 
 判定后不满足「`_scrape` 接受 URL 形态 = 用户可获得的详情页 URL」者，一律归入不支持清单。**注意**：`hbox`、`madv` 不存在于 `SiteName` / `registry.sites()`，不得写入清单（R4-P3-04）。
 
@@ -136,20 +145,28 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 |---|---|
 | `r18dev` | `_scrape` 恒返回 `None`（本源无 HTTP 上游） |
 | `theporndb` | `_scrape` 只接受 `gql://scene/<id>` 内部形态 |
-| `d2pass` | 从 URL 末段取番号，用户给的详情页会取到文件片段 |
+| `d2pass` | `_load` 从 URL 末段取番号，用户给的详情页会取到文件片段 |
 | `dmm` | `_scrape` 走 GraphQL API（`api.video.dmm.co.jp`），不抓页面 |
 | `prestige` | `_scrape` 只接受 `/api/product/{uuid}` JSON；用户可获得的详情页是 `/goods/{uuid}?skuId=…`（`_goods_url` 产出的来源链接），提交必然失败（R5-P2） |
 | `avsox` / `iqqtv` 等仅经内部取页方法且无番号判据的来源 | URL 模式下不参与 |
 
+**有意取舍**：`kin8` 支持（其 `_scrape` 接受自身详情页 URL）；`getchu` 在补 URL 形态校验前**暂不支持**（用 `leading_token(title)` 当番号且不校验，同域非目标页会反填错号，R6-P3-05）。
+
 **不支持来源**的通用处理：`override_mode = UNSUPPORTED`（**§3 已登记该枚举**），在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（缺该字段按 `False`，R3-P3-05）。
 
-**建图前的获取途径（R5-P3）**：不支持清单靠 `Crawler` 类属性判定，无需构造实例；`declared_hosts()` 也是类级信息（来自 `profile()`）。因此「建图前过滤」只需在**类/注册表级**做一遍筛选，仅对通过初筛的来源实例化并调用 `accepts_override_url`——避免把 33 个站点全部实例化。
+**建图前的获取途径（R5-P3 / R6-P2-03）**：`override_mode` 是类属性，可先做**类级初筛**（不实例化）；但 `declared_hosts()` **不能**纯类级判定——`SiteConfig.base_url` 是用户可配项（UI「自定义域名」），构造期由 `_resolve_config` 覆盖实例值。故流程为：
+
+1. 类级初筛：按 `override_mode` 剔除不支持者（无实例化）。
+2. 实例化通过初筛者，用**实例的** `declared_hosts()`（含用户覆盖的 base_url）与 `accepts_override_url` 判定。
+3. 只有通过第 2 步的来源进入 route。
+
+这样既避免实例化全部站点，也不会把镜像域 URL 提前剔除（R6-P2-03）。
 
 测试分两组：支持清单逐项断言「给定其域 URL 时 `_search` 未被调用且 `_scrape` 收到该 URL」；不支持清单断言「给定其域 URL 时直接返回 `None` 且无出站请求」。
 
 ### 5.4 反填
 
-- 反填来源：URL 模式下实际返回非空 `MediaMetadata.number` 的来源；多个命中时取字段优先级链上首个。**`number` 不在 `SCALAR_FIELDS` 中**，故聚合阶段需单独采集：`ExecutionState` 记录「首个给出非空 number 的来源 id」（按 `sites_queried` 顺序），汇总进 `AggregateResult.number_source: str | None`。实现不得依赖 `_resolve_scalars`。
+- 反填来源：URL 模式下实际返回非空 `MediaMetadata.number` 的来源；多个命中时按**来源查询顺序**（`ExecutionState.sites_queried`）取首个非空（`number` 不在 `SCALAR_FIELDS`，不能走字段优先级链——R6-P3-02；§5.4 旧稿「字段优先级链首个」的说法作废）。**`number` 不在 `SCALAR_FIELDS` 中**，故聚合阶段需单独采集：`ExecutionState` 记录「首个给出非空 number 的来源 id」（按 `sites_queried` 顺序），汇总进 `AggregateResult.number_source: str | None`。
 - URL 模式下 `AggregatedMetadata.number` 不用 `query.number`（此时为空串），而用 `number_source` 给出的番号；无任何来源给出番号 → 任务失败并提示可改 URL 重试。
 - 写入顺序（P2-04 修正）：
   1. `upsert_metadata(number=反填番号, ...)`（元数据先落库）；
@@ -171,7 +188,7 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 4. `_fetch_one` 构造选项改为 `FetchOptions(lang, egress)`；即 options 在 URL 模式下**恒非 None**（egress 与 lang 两个来源独立，任一非空即构造）。
 5. `ScrapeHandler` 在 URL 模式构造 `EgressPolicy(allow_private=False, max_redirects=3)`，经 `aggregate(..., egress=policy)` 下传。
 6. `WebClient.get_text` / `get_json` / `post_json` 及 `HttpClient.get_html` / `get_text` / `get_json` / `post_json` 补 `egress` 形参并转交 `request`。
-7. 各支持 URL 模式的来源把 `options.egress` 透传给取页调用；**`h4610` / `caribbeancom` / `heyzo` 的 `_load(self, url)` 需增加 `options` 形参**（R3 指出的签名缺口），其 `_scrape` 同步传参。**嵌套取页点也要透传**（R4-P3-01）：`avsox._api`、`iqqtv._get_html`、`prestige` 直调 `get_json` 的位置；其余 `_scrape` 若当前不使用 `options`，需在签名上保留并在取页时透传（实现期逐个核对，计划任务内列出清单）。
+7. 各支持 URL 模式的来源把 `options.egress` 透传给取页调用：`h4610`/`caribbeancom`/`heyzo` 的 `_load(self, url)` 需增加 `options` 形参，其 `_scrape` 同步传参。（`prestige`/`avsox`/`iqqtv` 已随 §5.3 移入不支持清单，不再要求；R6-P3-01。）其余支持清单来源若当前不使用 `options`，需在签名上保留并在取页时透传（实现期逐个核对，计划任务内列出清单）。
 8. 不使用实例属性或 `Crawler` 状态（无状态 + 工厂缓存 + 并发 10，会串扰）。
 
 浏览器：URL 模式下以 `use_browser=off` 的 `SiteConfig` 派生 `HttpClient` 视图（`for_source(source, config)` 的 `browser_mode` 来自 `config.use_browser`），并令 `egress` 非空时跳过 `should_render` 与升级分支；solver / CDP 同属渲染通道，一并禁用。后果：需要 Cloudflare 渲染的站点在 URL 模式失败，改用番号（§1 非目标）。
@@ -185,6 +202,8 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 3. **route** = 过滤后的来源列表（保持内置注册顺序）；`compile_priority` 用它建图。
 4. 若 route 为空 → 任务失败，error「没有来源声明支持该地址」。**注意 `field_blacklist`**：`compile_priority` 会按字段黑名单剔除来源（`ScrapeHandler` 已传 `field_blacklist`），可能把唯一匹配该 URL 的来源剔掉，退化为「未找到 的元数据」。故 URL 模式下 `field_blacklist` **不生效**（用户已明确指定站点，屏蔽无意义），§9 补一条黑名单不生效用例（R5-P3）。
 5. 多语言来源：URL 模式传 `multi_lang_sites=frozenset()`，使 `build_graph` 不按 `site:lang` 展开（R4-P3-03）。
+6. **跳过缓存复用（R6-P3-03）**：URL 模式下 `use_metadata_cache` 强制关闭（用户明确指定页面应真实抓取）；`db_cache` 为空，`_fetch_one` 不会走「命中缓存不调 `fetch`」路径，也不会产生 `number_source`。
+7. **反填番号后确定 `content_type`**：仅用于 payload 展示与后续常规任务。
 
 **`override_mode` 与 `fetch` 的衔接（R4-P2-04）**：不用「类属性或覆写」的模糊表述，定为**基类类属性 + `override_target` 内统一判定**：
 
@@ -224,16 +243,21 @@ URL 模式 `content_type` 初始为 `None`，而 `materialize_images` 形参是�
 
 ```
 number: str | None
-if self.url:
-    number = self.number or ""              # 不推导
-    content_type = self.content_type        # 保持 None, 不 infer
+if self.number:                     # 显式番号优先: 常规路径(含 URL 时也只记录)
+    number = self.number
+    content_type = self.content_type or infer_content_type(number)
+elif self.url:                      # 仅 URL: 不推导番号, content_type 保持 None
+    number = ""
+    content_type = self.content_type
 else:
-    number = self.number or 推导(media.path)
+    number = 推导(media.path)
     content_type = self.content_type or infer_content_type(number)
 ```
 
+关键修正（R6-P2-01）：**「番号 + URL」时仍按番号推断 `content_type`**，走常规路由（URL 仅随 payload 保存、不注入 `SearchQuery`）；否则 `content_type=None` 会让 `content_routes.get(None)` 直接报「内容类型 None 没有可用来源」，§8 的「番号优先」变成不可用。**只有「仅 URL」才保持 `None`**。
+
 - 提交期校验（`ScrapeRequest._check_source` 放宽）：`number`、`media_id`、`url` 三者至少一个；三者全空 → 422。
-- 显式番号 + URL → 番号优先：handler 不注入 `override_url`，URL 仅随 payload 保存。
+- handler 判据：`payload.number` 非空 → 常规路径；`payload.number == "" and payload.url` → URL 模式。
 
 ### 6.2 入口与批量
 
