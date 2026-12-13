@@ -1,6 +1,6 @@
 # 指定页面刮削（覆盖 URL）与番号反填 设计
 
-> 日期: 2026-12-14（rev8，依 review-R0007 修订） · 状态: 待审核
+> 日期: 2026-12-14（rev9，依 review-R0008 修订） · 状态: 待审核
 > 来源: MDC-NG v1.43.3 对照（`.research/mdc/v1433/comparison-amane.md` 项 F）。
 
 ## 0. 修订历史
@@ -12,17 +12,22 @@
 - **rev5（依 review-R0004，P1=0）**：
   - R4-P2-01 `ScrapePayload.content_type` 改为可空（现状 `ContentType = CENSORED`，URL 模式的 `None` 原不可达）。
   - R4-P2-02 `SearchQuery` 正式声明 `override_url` 字段（带默认值，兼容 `copy.copy` 与位置构造）。
-  - R4-P2-03/04 §5.6 重写：候选集过滤在**建图前**完成，route 由过滤结果给出；`override_mode` 定为基类类属性并在 `override_target` 内统一判定（与 `fetch` 同一处逻辑）。
+  - R4-P2-03/04 §5.6 重写：候选集过滤在**建图前**完成，route 由过滤结果给出；启用判定与 `fetch` 读同一处逻辑（rev9 起为 `OVERRIDE_URL_SITES` 白名单）。
   - R4-P2-05 §9 增加端到端回归：断言 `_fetch_one` 传给 `fetch` 的 `options.egress is policy`，URL 模式 `language=None` 时 options 仍非空。
   - R4-P3-01..05：嵌套取页点透传、URL 模式跳过缓存复用、`multi_lang_sites=frozenset()`、`hbox`/`madv` 不存在于 `SiteName`、以链接重试须清空 number。
 - **rev6（依 review-R0005，P1=0）**：`prestige` 移入不支持清单（`_scrape` 只接受 `/api/product/{uuid}` JSON，用户可得的是 `/goods/…` 页面）；支持清单改为闭集；`OverrideMode` 枚举登记进 §3 且 `OFF` 写法统一为 `UNSUPPORTED`；建图前过滤改为类级初筛；URL 模式下 `field_blacklist` 不生效；§9 补 handler→aggregate 段断言与黑名单用例；`ScrapePayload.content_type` 默认值变更涉及 9 处既有测试构造需一并调整。
 - **rev7（依 review-R0006，P1=0）**：
   - R6-P2-01「番号+URL」时 `content_type` 仍按番号推断（此前无条件置 None，会让常规路由 `content_routes.get(None)` 直接失败，§8 的番号优先不可用）；仅「仅 URL」保持 None。
   - R6-P2-02 支持清单改为列举 `Crawler` 直接子类（`heyzo`/`caribbeancom`/`kin8` 等），删除错误的「h4610 子类」表述；`d2pass` 的不支持理由改为 `_load` 取末段。
-  - R6-P2-03 建图前过滤改为「类级初筛 `override_mode` → 实例化后用实例 `declared_hosts()`（含用户自定义 base_url）→ 进 route」，避免镜像域被提前剔除。
+  - R6-P2-03 建图前过滤改为「无实例化初筛 → 实例化后用实例 `declared_hosts()`（含用户自定义 base_url）→ 进 route」，避免镜像域被提前剔除。
   - R6-P3-01..05：`prestige`/`avsox`/`iqqtv` 不再要求透传；`number_source` 统一为 `sites_queried` 顺序；跳过缓存复用写入 §5.6 正文；`kin8` 明确支持；`getchu` 因番号不校验暂不支持。
-- **rev8（本次，依 review-R0007，P1=0）**：
-  - R7-P2-01 `override_mode` 默认改为 `UNSUPPORTED`——原默认 `SUPPORTED` 会让 15 个未列举来源「未声明即生效」，与闭集矛盾；`official`（29 厂牌域）与 `giga`（绕过 egress）两类副作用一并挡掉；新增 §5.3.1 多域集群来源说明。
+- **rev9（本次，依 review-R0008，P1=0）**：
+  - R8-P2-01 核实 `C0930Crawler`/`H0930Crawler` 确为 `H4610Crawler` 子类，故放弃类属性方案，改用 `OVERRIDE_URL_SITES: frozenset[str]` 来源 id 白名单（§3/§5.2/§5.3/§5.6 引用同一常量），继承关系与判定彻底解耦；补元测试断言集合恰等于清单。
+  - R8-P3-01 §5.1 简版 `override_target` 补白名单判定。
+  - R8-P3-02 `getchu`「暂不支持」说明去重。
+  - R8-P3-03 §5.4 `number_source` 说明去重。
+- **rev8（依 review-R0007，P1=0）**：
+  - R7-P2-01 URL 模式启用判定收敛为闭集（详见 rev9 的白名单方案）；`official`（29 厂牌域）与 `giga`（绕过 egress）两类副作用一并挡掉；新增 §5.3.1 多域集群来源说明。
   - R7-P2-02 §5.5 第 7 条改为「支持清单 7 项逐个核对取页调用并透传」。
   - R7-P3-01..04：修订历史按时间排序；§5.4 去重并删除迁移动机表述；§9 补 `content_type is not None` 断言；§5.3.1 说明多域来源归属。
 
@@ -31,7 +36,7 @@
 | ID | 处理 |
 |---|---|
 | **R3-P1-01** egress 未接入 `aggregate` 调用链 | §5.5 重写：参数贯穿 `aggregate → execute_graph → _fetch_phase → _fetch_one`，URL 模式下 `FetchOptions` 恒构造；`h4610`/`caribbeancom`/`heyzo` 的 `_load(url)` 补 `options` 形参 |
-| **R3-P2-01** 候选集与支持清单矛盾 | §5.6 改为「全部已启用来源」+ 来源自身 `override_mode` 标记；`getchu` 移入支持；`madv` 删除（不存在于 `SiteName`）；不支持者不再靠域名判定 |
+| **R3-P2-01** 候选集与支持清单矛盾 | §5.6 改为「全部已启用来源」+ 来源白名单；`getchu` 移入支持；`madv` 删除（不存在于 `SiteName`）；不支持者不再靠域名判定 |
 | **R3-P2-02** `build_payload` 读不到子类 `url` | §6.1：`url` 移到父类 `ScrapeRequest`，批量侧按行为剥离 |
 | **R3-P2-03** `content_type=None` 与下游必需类型冲突 | 新增 §5.7：固定「反填番号 → `infer_content_type` → 物化/落库」顺序 |
 | R3-P3-01 | `_load` 签名缺口 → §5.5 第 7 条 |
@@ -74,7 +79,7 @@
 
 - `ScrapePayload`：`number: str = ""`；`content_type: ContentType | None = None`（**改为可空**——现状是 `ContentType = CENSORED` 非可空，URL 模式需表达「尚未确定」）；新增 `url: str | None = None`（已校验的地址）。
 - `SearchQuery`：新增 `override_url: str | None = None`（**必须带默认值**——`engine.py::_fetch_one` 用 `copy.copy(query)` 并就地改 `partial_result`，既有位置构造不传该字段）。
-- `OverrideMode`（StrEnum：`SUPPORTED` / `UNSUPPORTED`）：新增枚举，作为 `Crawler.override_mode` 类属性的取值域（R5-P3：§5.3 的 `OFF` 写法统一为 `UNSUPPORTED`）。
+- `OVERRIDE_URL_SITES: frozenset[str]`：支持 URL 模式的来源 id 白名单（定义于 `crawlers/registry.py`，§5.3/§5.6 引用同一常量）。**不使用类属性**，以免子类继承导致集合记账失真（R8-P2-01）。
 - 不新增 `Task.override_url` 列：URL 唯一真值是 payload。
 - 反填写回 `payload["number"]` 与（仅当原值为空时）`payload["content_type"]`，经 `update_task_payload_number(task_id, number, content_type)`，仅允许 `RUNNING` 行。
 - `AggregateResult` 增 `number_source: str | None`。
@@ -104,7 +109,10 @@ def accepts_override_url(self, url: str) -> bool:
 
 def override_target(self, query: SearchQuery) -> str | None:
     """返回本次应直接抓取的 URL; None 表示"不适用覆盖模式".
-    调用方在 None 时按 number 判空决定跳过或常规搜索 —— 本方法不表达这两者的区别."""
+    调用方在 None 时按 number 判空决定跳过或常规搜索 —— 本方法不表达这两者的区别.
+    完整版(含 OVERRIDE_URL_SITES 白名单判定)见 §5.2."""
+    if self.name not in OVERRIDE_URL_SITES:
+        return None
     if not query.override_url:
         return None
     return query.override_url if self.accepts_override_url(query.override_url) else None
@@ -113,6 +121,17 @@ def override_target(self, query: SearchQuery) -> str | None:
 （落地须补全类型标注；伪代码仅为表达判定顺序。）
 
 ### 5.2 `Crawler.fetch` 统一结构
+
+`override_target` 的完整定义（§5.1 简版以本节为准）：
+
+```python
+def override_target(self, query: SearchQuery) -> str | None:
+    if self.name not in OVERRIDE_URL_SITES:      # 按来源 id 白名单, 不看继承
+        return None
+    if not query.override_url:
+        return None
+    return query.override_url if self.accepts_override_url(query.override_url) else None
+```
 
 ```python
 async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -> MediaMetadata | None:
@@ -131,13 +150,17 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 
 语义唯一：有 URL 属本站 → 只抓；有 URL 不属本站 → 跳过；无 URL 无番号 → 跳过；其余 → 常规搜索。`number` 非空时 handler 不注入 `override_url`，故不存在 URL 压过番号。
 
+**为什么用 id 白名单而非类属性默认值（R8-P2-01）**：`C0930Crawler` 与 `H0930Crawler` 是 `H4610Crawler` 的子类（`sites/h4610.py`）——任何基于类属性继承的方案都会让子类意外继承父类的支持状态，使「7 支持 / 26 不支持」的记账与运行时不符。改用 `OVERRIDE_URL_SITES: frozenset[str]`（来源 id 集合，定义于 `crawlers/registry.py`），继承关系与判定完全解耦；该集合与 §5.3 清单是同一条事实，只定义一处。补元测试：运行时 `name in OVERRIDE_URL_SITES` 的集合恰等于 §5.3 清单。
+
 ### 5.3 支持清单（按各站 `_scrape` 真实语义）
 
-**支持清单（闭集）**：下列来源声明 `override_mode = SUPPORTED`。均为 `Crawler` 的**直接子类**（不存在「h4610 的子类」这种关系，R6-P2-02）：
+**支持清单（闭集）**：即 `OVERRIDE_URL_SITES` 的内容（不靠类属性、不受子类继承影响，R8-P2-01）：
 
 `javbus`、`mgstage`、`javdb`、`h4610`、`heyzo`、`caribbeancom`、`kin8`。
 
-依据：`heyzo._load`（`heyzo.py`）与 `caribbeancom._load`（`caribbeancom.py`）都以传入 URL 取页；`kin8._scrape` 接受自身详情页 URL（`kin8.py`）。`getchu` 暂不支持（见下「有意取舍」）。
+`c0930`、`h0930` 虽继承 `H4610Crawler`，但**不**在白名单内，故不参与 URL 模式（它们的页面结构与 h4610 不同，未经验证）。
+
+依据：`heyzo._load`（`heyzo.py`）与 `caribbeancom._load`（`caribbeancom.py`）都以传入 URL 取页；`kin8._scrape` 接受自身详情页 URL（`kin8.py`）。`getchu` 暂不支持，理由见下。
 
 `d2pass` 仍属不支持（其 `_load` 从 URL 末段取番号，用户详情页会取到文件片段），与其 `_load` 是否需加 `egress` 形参无关——它不进 URL 模式，无需该形参。
 
@@ -154,13 +177,13 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 | `prestige` | `_scrape` 只接受 `/api/product/{uuid}` JSON；用户可获得的详情页是 `/goods/{uuid}?skuId=…`（`_goods_url` 产出的来源链接），提交必然失败（R5-P2） |
 | `avsox` / `iqqtv` 等仅经内部取页方法且无番号判据的来源 | URL 模式下不参与 |
 
-**有意取舍**：`kin8` 支持（其 `_scrape` 接受自身详情页 URL）；`getchu` 在补 URL 形态校验前**暂不支持**（用 `leading_token(title)` 当番号且不校验，同域非目标页会反填错号，R6-P3-05）。
+**有意取舍**：`getchu` 在补 URL 形态校验前**暂不支持**——其番号取自 `leading_token(title)` 且不校验，同域非目标页会反填错号（R6-P3-05）。
 
-**不支持来源**的通用处理：`override_mode = UNSUPPORTED`（**§3 已登记该枚举**），在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（缺该字段按 `False`，R3-P3-05）。
+**不支持来源**的通用处理：不在 `OVERRIDE_URL_SITES` 内即在 URL 模式下跳过（不报错、不计 `failed_sites`）。插件来源（`FilmSourceProvider`）不继承本基类；插件协议新增可选 `supports_override_url: bool = False`，未声明者同「不支持」；描述符加版本兼容判定（缺该字段按 `False`，R3-P3-05）。
 
-**建图前的获取途径（R5-P3 / R6-P2-03）**：`override_mode` 是类属性，可先做**类级初筛**（不实例化）；但 `declared_hosts()` **不能**纯类级判定——`SiteConfig.base_url` 是用户可配项（UI「自定义域名」），构造期由 `_resolve_config` 覆盖实例值。故流程为：
+**建图前的获取途径（R5-P3 / R6-P2-03）**：`OVERRIDE_URL_SITES` 是常量集合，可先做**无实例化初筛**；但 `declared_hosts()` **不能**纯类级判定——`SiteConfig.base_url` 是用户可配项（UI「自定义域名」），构造期由 `_resolve_config` 覆盖实例值。故流程为：
 
-1. 类级初筛：按 `override_mode` 剔除不支持者（无实例化）。
+1. 无实例化初筛：`site_id not in OVERRIDE_URL_SITES` 直接剔除。
 2. 实例化通过初筛者，用**实例的** `declared_hosts()`（含用户覆盖的 base_url）与 `accepts_override_url` 判定。
 3. 只有通过第 2 步的来源进入 route。
 
@@ -202,39 +225,34 @@ async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -
 `compile_priority(route, ...)` 以 route 为**资格真值**（`aggregate/engine.py::compile_priority`），`ScrapeHandler` 现状从 `content_routes[content_type]` 取 route。URL 模式下 content_type 未知，故 route 的确定规则为：
 
 1. **候选集** = 全部内置站点 + 已启用插件来源（不经 `content_routes`）。
-2. **来源自筛（建图前完成）**：按 `declared_hosts()` + `accepts_override_url` + `override_mode` 三方判定，**在构造 route 前**过滤。不入 route 的来源根本进不了图，因此不会被 `_fetch_phase` 记失败——解决「不计 `failed_sites`」与「进图后跳过」的矛盾（R4-P2-03）。
+2. **来源自筛（建图前完成）**：按 `OVERRIDE_URL_SITES` + `declared_hosts()` + `accepts_override_url` 判定，**在构造 route 前**过滤。不入 route 的来源根本进不了图，因此不会被 `_fetch_phase` 记失败——解决「不计 `failed_sites`」与「进图后跳过」的矛盾（R4-P2-03）。
 3. **route** = 过滤后的来源列表（保持内置注册顺序）；`compile_priority` 用它建图。
 4. 若 route 为空 → 任务失败，error「没有来源声明支持该地址」。**注意 `field_blacklist`**：`compile_priority` 会按字段黑名单剔除来源（`ScrapeHandler` 已传 `field_blacklist`），可能把唯一匹配该 URL 的来源剔掉，退化为「未找到 的元数据」。故 URL 模式下 `field_blacklist` **不生效**（用户已明确指定站点，屏蔽无意义），§9 补一条黑名单不生效用例（R5-P3）。
 5. 多语言来源：URL 模式传 `multi_lang_sites=frozenset()`，使 `build_graph` 不按 `site:lang` 展开（R4-P3-03）。
 6. **跳过缓存复用（R6-P3-03）**：URL 模式下 `use_metadata_cache` 强制关闭（用户明确指定页面应真实抓取）；`db_cache` 为空，`_fetch_one` 不会走「命中缓存不调 `fetch`」路径，也不会产生 `number_source`。
 7. **反填番号后确定 `content_type`**：仅用于 payload 展示与后续常规任务。
 
-**`override_mode` 与 `fetch` 的衔接（R4-P2-04）**：不用「类属性或覆写」的模糊表述，定为**基类类属性 + `override_target` 内统一判定**：
+**`OVERRIDE_URL_SITES` 白名单（R8-P2-01，取代此前的 `override_mode` 类属性方案）**：
 
 ```python
-class Crawler:
-    override_mode: OverrideMode = OverrideMode.UNSUPPORTED   # 默认关闭: 闭集靠显式声明
-
-    def override_target(self, query: SearchQuery) -> str | None:
-        if self.override_mode is OverrideMode.UNSUPPORTED:
-            return None                     # 未声明或不支持 → 一律不走 URL 模式
-        if not query.override_url:
-            return None
-        return query.override_url if self.accepts_override_url(query.override_url) else None
+# crawlers/registry.py —— 与 §5.3 支持清单是同一条事实, 只定义一处
+OVERRIDE_URL_SITES: frozenset[str] = frozenset({
+    "javbus", "mgstage", "javdb", "h4610", "heyzo", "caribbeancom", "kin8",
+})
 ```
 
-**默认值定为 `UNSUPPORTED`（R7-P2-01）**：§5.3 的清单是**闭集**，因此未显式声明 `override_mode = SUPPORTED` 的来源一律不参与。`registry.sites()` 共 33 项，除 §5.3 支持的 7 项外其余 26 项（含 `airav`/`avbase`/`c0930`/`dahlia`/`faleno`/`fc2*`/`freejavbt`/`giga`/`h0930`/`jav321`/`javlibrary`/`official`/`xcity` 等）均为未声明 = 不参与。
+判定在 `override_target`（§5.2）：`self.name not in OVERRIDE_URL_SITES` 即 `None`。**不使用类属性**，因此 `c0930`/`h0930` 继承 `H4610Crawler` 也不会被误纳入。
 
-这一默认值同时挡掉两类已知副作用：
+`registry.sites()` 共 33 项，白名单 7 项之外其余 26 项（含 `airav`/`avbase`/`c0930`/`dahlia`/`faleno`/`fc2*`/`freejavbt`/`giga`/`h0930`/`jav321`/`javlibrary`/`official`/`xcity` 等）均不参与。这同时挡掉两类已知副作用：
 
-- `official` 的 `base_url=""` 且 `urls` 含 29 个厂牌域，若默认开放会接受任意厂牌站 URL，与「只让对应站点接管」相悖；
+- `official` 的 `base_url=""` 且 `urls` 含 29 个厂牌域，若纳入会接受任意厂牌站 URL，与「只让对应站点接管」相悖；
 - `giga` 的年龄门直调 `web_client.request`（不经 `get_html`），会绕过 egress 逐跳校验。
 
-将来要把某站纳入，须：声明 `SUPPORTED`、确认其 `_scrape` 接受用户可得的详情页 URL、并让全部取页调用透传 `options.egress`。
+将来要把某站纳入，须：加入该 frozenset、确认其 `_scrape` 接受用户可得的详情页 URL、并让全部取页调用透传 `options.egress`。
 
 ### 5.3.1 多域集群来源
 
-`official` 这类一个来源覆盖多个厂牌域的站点，`declared_hosts()` 会返回 29 个域。它当前 `UNSUPPORTED`，故不受影响；若将来启用，须额外限定「URL 域必须属于该站 `urls` 声明集合」之外的更强判据（例如页面结构校验），否则会把任意厂牌页当成该站详情页。本设计不启用它。
+`official` 这类一个来源覆盖多个厂牌域的站点，`declared_hosts()` 会返回 29 个域。它不在白名单，故不受影响；若将来启用，须额外限定更强判据（例如页面结构校验），否则会把任意厂牌页当成该站详情页。本设计不启用它。
 
 ### 5.7 `content_type` 为 None 的下游顺序（R3-P2-03）
 
