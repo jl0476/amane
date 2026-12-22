@@ -8,7 +8,7 @@
 
 **技术栈：** FastAPI + Pydantic v2 / SQLModel / WebClient (curl_cffi) / parsel / React + Mantine + TanStack Query / schema 驱动设置表单。
 
-**规格：** `docs/superpowers/specs/2026-12-22-subtitle-center-design.md`（rev4，设计 PASS 于 `review-R0004.md`，快照 `bb66a70b…f9f6`；下述 § 均指该文件。另吸收 review-R0004 的两条可选建议：`has_latin` 区间排除 `×`/`÷`；全部失败文案用「字幕下载、校验或翻译全部失败」）。
+**规格：** `docs/superpowers/specs/2026-12-22-subtitle-center-design.md`（rev4，设计 PASS 于 `review-R0004.md`，快照 `bb66a70b…f9f6`；下述 § 均指该文件。实现细节吸收 review-R0004 的 `has_latin` 区间排除 `×`/`÷`，不改设计文本；失败文案保持设计 §7 原文「字幕下载或校验全部失败」，文案修订若需要留待设计阶段单独处理）。
 
 **分支：** 从含规格与计划的当前 HEAD 建 `feature/subtitle-center` 工作树（如 `/data/u01/workspace/amane-subtitle`）。
 
@@ -85,7 +85,7 @@ async def test_get_masks_and_patch_backfills_cookie(client):
     assert (await client.patch("config", json={"subtitle": {"sources": [src2]}})).status_code == 200
     assert (await client.get("config")).json()["subtitle"]["sources"][0]["cookie"] == "***"
     # 持久化文件仍保存真实 cookie(读 config.toml 断言), 内存 config 也保留真值
-    # "" 或 null 清除 → GET cookie is None; 未知 id + "***" → 422; 来源顺序交换仍按 id 回填; 删除源 → GET 无该源
+    # "" 或 null 清除 → GET cookie is None; 未知 id + "***" → 422; 已知 id 但已存 cookie 为 None + "***" → None; 来源顺序交换仍按 id 回填; 删除源 → GET 无该源
 ```
 
 - [ ] **步骤 2：运行测试验证失败**
@@ -123,12 +123,12 @@ class SubtitleConfig(BaseModel):
 校验：
 
 - `SubtitleSourceConfig`：`id` 匹配 `^[a-z0-9_-]+$`；`cookie` before-validator `strip()` 空→None、拒绝换行/非 ASCII/`len>8192`；after-validator：`cookie is not None` 仅 `kind=="avsubtitles"` 合法，`allow_machine_translated=True` 仅 `kind=="subtitlecat"` 合法。
-- `SubtitleConfig`：`sources` 中 `id` 唯一、`kind` 唯一且 `id == kind`（本期仅内置两源，禁自定义 id/重复 kind）。
+- `SubtitleConfig`：`sources` 中 `id` 唯一、`kind` 唯一，且内置两源要求 id 与 kind 一一对应（`avsubtitles`↔`avsubtitles`、`subtitlecat`↔`subtitlecat`；本期仅内置两源，拒绝其它 id 组合）。
 
 - `observability/redact.py`：`needs_secrets_file` 检查 `subtitle.sources` 任一非空 `cookie`；`redact_hot` 把非空 `cookie` 置 `REDACTION_PLACEHOLDER`。
 - `api/routes/config.py`：
   - `def _masked_hot(hot: HotSettings) -> HotSettings`: `model_copy(deep=True)` 后把非空 subtitle cookie 置 `REDACTION_PLACEHOLDER`；GET/PATCH 均返回它。
-  - `def _normalize_subtitle_cookies(req: dict[str, Any], current: SubtitleConfig) -> dict[str, Any]`：复制 req；仅当 `subtitle` 为 dict 且含 `sources` 列表时处理每个条目 dict：按 `id` 匹配 `current.sources`；`cookie == "***"` 时用匹配源的已存 cookie 回填（id 不存在或已存 cookie 为 None → 抛 `HTTPException(422, detail=...)`）；`cookie` 缺失/`None`/`""` → 置 `None`；其它原样。识别不了的结构留给 Pydantic 422。在 `update_config` 的 `preview = config.preview(snapshot)` 前处理，并注意不要让 `preview` 看到掩码串；`config.update` 仍用归一后的 patch。
+  - `def _normalize_subtitle_cookies(req: dict[str, Any], current: SubtitleConfig) -> dict[str, Any]`：复制 req；仅当 `subtitle` 为 dict 且含 `sources` 列表时处理每个条目 dict：按 `id` 匹配 `current.sources`；`cookie == "***"` 时：id 在 `current.sources` 中 → 回填该源已存 cookie（已存为 None 时结果仍为 None），id 不在当前配置 → 抛 `HTTPException(422, detail=...)`；`cookie` 缺失/`None`/`""` → 置 `None`；其它原样。识别不了的结构留给 Pydantic 422。在 `update_config` 的 `preview = config.preview(snapshot)` 前处理，并注意不要让 `preview` 看到掩码串；`config.update` 仍用归一后的 patch。
 - 测试里配置 API 的 `config.toml` 通过 `client` 夹具目录 `data_dir` 读取；如现有 fixture 不暴露路径，用 `app.state` 或临时目录读取。
 
 - [ ] **步骤 4：运行测试验证通过**
@@ -195,8 +195,10 @@ def test_cookie_change_invalidates_cooldown():
 
 @pytest.mark.parametrize("cookie_value", [None, "PHPSESSID=a", "PHPSESSID=b"])
 def test_reconcile_only_clears_changed_fingerprint(cookie_value): ...  # 设置 a 冷却, reconcile 传相同→仍冷却; 传不同/匿名→清除
+def test_reconcile_clears_deleted_source(): ...  # 设置 a/b 冷却, reconcile 只传 {a: None} → b 被 clear
 def test_cooldown_zero_seconds_not_cooling(): ...
 def test_clear_removes_entry(): ...
+async def test_source_wrappers_enter_limiter_and_set_max_attempts(): ...
 ```
 
 - [ ] **步骤 2：运行测试验证失败**
@@ -217,13 +219,23 @@ class SubtitleSource(ABC):
         self._limiter = AsyncLimiter(1, 1 / config.rate_limit)
     @property
     def source_id(self) -> str: return self.config.id
+    def _cookies(self) -> dict[str, str]: return {}
+    def _use_proxy(self) -> bool: return self.config.use_proxy
+    async def _get_text(self, url: str, *, headers: dict[str, str] | None = None) -> str:
+        async with self._limiter:
+            resp = await self._web.request("GET", url, headers=headers, cookies=self._cookies(), use_proxy=self._use_proxy(), max_attempts=1)
+        return resp.text
+    async def _download(self, url: str, dest: Path, *, headers: dict[str, str] | None = None, max_bytes: int) -> bool:
+        async with self._limiter:
+            return await self._web.download_bounded(url, dest, headers=headers, cookies=self._cookies(), use_proxy=self._use_proxy(), max_bytes=max_bytes)
     @abstractmethod
     async def search(self, number: str) -> list[SubtitleCandidate]: ...
     @abstractmethod
     async def download(self, candidate: SubtitleCandidate) -> SubtitleFile: ...
 ```
+统一包装保证每个源的每次出站（HTML GET + 二进制下载）都过 `_limiter` 且 `max_attempts=1`（重试预算集中在 handler）。
 
-- `state.py`：`SubtitleSourceState(clock: Callable[[], float] = time.monotonic)`，内部 `dict[str, tuple[float, str]]`（`cooldown_until`, `cookie_fp`）；`_cookie_fp(cookie) -> str`（`"anon"` 或 `hashlib.sha256(cookie.encode()).hexdigest()`，不存明文）；`is_cooling(source_id, *, cookie)`（到期/指纹不符→False 并清过期或陈旧条目）、`cooldown(source_id, seconds, *, cookie)`（`seconds <= 0` 不入表）、`clear(source_id)`、`reconcile(cookies: Mapping[str, str | None])`（对每个源：当前指纹与已存不符→clear）。
+- `state.py`：`SubtitleSourceState(clock: Callable[[], float] = time.monotonic)`，内部 `dict[str, tuple[float, str]]`（`cooldown_until`, `cookie_fp`）；`_cookie_fp(cookie) -> str`（`"anon"` 或 `hashlib.sha256(cookie.encode()).hexdigest()`，不存明文）；`is_cooling(source_id, *, cookie)`（到期/指纹不符→False 并清过期或陈旧条目）、`cooldown(source_id, seconds, *, cookie)`（`seconds <= 0` 不入表）、`clear(source_id)`、`reconcile(cookies: Mapping[str, str | None])`（先 clear 所有不在 `cookies` 键中的旧源条目（删除源），再对每个传入源：当前指纹与已存不符→clear）。
 - `plugins/models.py` 加枚举值。
 
 - [ ] **步骤 4：运行测试验证通过**
@@ -331,7 +343,7 @@ pytest.param(
 pytest.param(SubtitleFetchResult(metadata_id=8, skipped="no_media"), id="subtitle_fetch_skipped"),
 ```
 
-`tests/db/test_task_enqueue_batch.py` 加参数化行：`TaskType.SUBTITLE_FETCH, {"metadata_id": 5}` 两次 `create_task` 返回同一 id；`{"metadata_id": 6}` 得到新 id；`{"metadata_id": True}`（bool）不互斥（两次不同 id）。`tests/api/test_tasks.py` 加 `POST /tasks {"type":"subtitle_fetch","metadata_id":1}` → 422。
+`tests/db/test_task_enqueue_batch.py` 加参数化行：`TaskType.SUBTITLE_FETCH, {"metadata_id": 5}` 两次 `create_task` 返回同一 id；`{"metadata_id": 6}` 得到新 id；`{"metadata_id": True}`（bool）不互斥（两次不同 id）。`tests/api/test_tasks.py` 加 `POST /tasks {"type":"subtitle_fetch","metadata_id":1}` → 422；并把一个 `SUBTITLE_FETCH` 任务置 failed 后 `POST /tasks/batch {"action":"retry","task_ids":[id]}`，断言新任务 type/payload（含 metadata_id/覆盖字段）一致。
 
 - [ ] **步骤 2：运行测试验证失败**
 
@@ -359,8 +371,9 @@ git commit -m "feat(tasks): SUBTITLE_FETCH 任务类型、互斥键与结果模�
 ### 任务 5：WebClient.download_bounded、目录扫描 helper 与刷新标记扩展
 
 **文件：**
-- 修改：`src/amane/net/http.py`（新增公开 `download_bounded`；`_download_bounded` 增 `headers`/`cookies` 形参）
+- 修改：`src/amane/net/http.py`（新增公开 `download_bounded`，传输失败传播 `RequestError`、内部 `max_attempts=1`；`_download_bounded` 增 `headers`/`cookies`/`raise_transport` 形参）
 - 修改：`src/amane/library/rules.py`（拆出 `has_subtitle_in_dir`，`has_companion_subtitle` 复用）
+- 修改：`src/amane/library/__init__.py`（导出 `has_subtitle_in_dir`）
 - 修改：`src/amane/handlers/_common.py`（`refresh_external_subtitle(..., *, consume_path: Path | None = None)`）
 - 测试：`tests/net/test_http.py`、`tests/library/test_rules.py`、`tests/handlers/test_common.py`
 
@@ -381,10 +394,21 @@ async def test_download_bounded_passes_headers_cookies_and_caps(monkeypatch, tmp
     call = session.calls[0]
     assert call["headers"]["Referer"].endswith("download_page.php?subid=1&revid=2")
     assert call["cookies"] == {"PHPSESSID": "abc"} and call["stream"] is True
+
+async def test_download_bounded_propagates_request_error_without_inner_retry(monkeypatch, tmp_path):
+    client = WebClient(limiters=RateLimiters(default_rate=100), max_retries=2)
+    session = _StubSession()
+    monkeypatch.setattr(session, "request", AsyncMock(side_effect=CurlError("unexpected eof")))
+    monkeypatch.setattr(client, "_session", session)
+    with pytest.raises(RequestError):
+        await client.download_bounded("https://www.avsubtitles.com/x", tmp_path / "x", max_bytes=10)
+    assert session.calls and len(session.calls) == 1  # max_attempts=1，不叠加 WebClient 内置重试
+
 async def test_download_bounded_success_writes_exact_bytes(...): assert ok True, dest.read_bytes() == b"12345"
+async def test_download_legacy_still_returns_false_on_request_error(...): ...  # download(..., max_bytes=...) 行为不变
 ```
 
-`tests/library/test_rules.py` 加 `has_subtitle_in_dir.sync` 表测试（目录内有 `.srt`/空扩展名/目录不可读）。`tests/handlers/test_common.py` 加：视频目录无字幕、字幕在链接侧目录（`consume_path=link_dir / "ABC-123.srt"`）→ `refresh_external_subtitle(..., consume_path=...)` 写回 True；默认 `consume_path=None` 时只查视频目录不变；链接侧陈旧路径（不存在但视频目录有）也 True。
+`tests/library/test_rules.py` 加 `has_subtitle_in_dir.sync` 表测试（从 `amane.library` 导入，与 `has_companion_subtitle` 同面；目录内有 `.srt`/空扩展名/目录不可读）。`tests/handlers/test_common.py` 加：视频目录无字幕、字幕在链接侧目录（`consume_path=link_dir / "ABC-123.srt"`）→ `refresh_external_subtitle(..., consume_path=...)` 写回 True；默认 `consume_path=None` 时只查视频目录不变；链接侧陈旧路径（不存在但视频目录有）也 True。
 
 - [ ] **步骤 2：运行测试验证失败**
 
@@ -393,12 +417,13 @@ async def test_download_bounded_success_writes_exact_bytes(...): assert ok True,
 
 - [ ] **步骤 3：实现**
 
-- `net/http.py`：`_download_bounded` 签名加 `headers: dict[str, str] | None = None, cookies: dict[str, str] | None = None`，`request("GET", url, headers=headers, cookies=cookies, use_proxy=..., egress=..., stream=True)`；现有 `download` 调用保持不变。新增：
+- `net/http.py`：`_download_bounded` 签名加 `headers: dict[str, str] | None = None, cookies: dict[str, str] | None = None, raise_transport: bool = False`；内部 `request("GET", url, headers=headers, cookies=cookies, max_attempts=1, use_proxy=..., egress=..., stream=True)`；`except RequestError` 时记日志，`raise_transport=True` 则重新抛出（`download_bounded` 用），否则返回 False（既有 `download` 用）；现有 `download` 调用不变。新增：
 
 ```python
 async def download_bounded(self, url, dest, *, headers=None, cookies=None, use_proxy=True, egress=None, max_bytes) -> bool:
-    """带 headers/cookies 的限长流式下载; 失败或超限时删除 dest 残留."""
-    ok = await self._download_bounded(url, dest, use_proxy=use_proxy, egress=egress, max_bytes=max_bytes, headers=headers, cookies=cookies)
+    """带 headers/cookies 的限长流式下载; 传输/HTTP 失败抛 RequestError; 超限或流/写盘失败返回 False 并删除 dest."""
+    ok = await self._download_bounded(url, dest, use_proxy=use_proxy, egress=egress, max_bytes=max_bytes,
+                                      headers=headers, cookies=cookies, raise_transport=True)
     if not ok:
         with contextlib.suppress(OSError): dest.unlink(missing_ok=True)
     return ok
@@ -415,7 +440,7 @@ async def download_bounded(self, url, dest, *, headers=None, cookies=None, use_p
 - [ ] **步骤 5：Commit**
 
 ```bash
-git add src/amane/net/http.py src/amane/library/rules.py src/amane/handlers/_common.py tests/net/test_http.py tests/library/test_rules.py tests/handlers/test_common.py
+git add src/amane/net/http.py src/amane/library/rules.py src/amane/library/__init__.py src/amane/handlers/_common.py tests/net/test_http.py tests/library/test_rules.py tests/handlers/test_common.py
 git commit -m "feat(net): 带请求头的有界下载与字幕目录扫描扩展"
 ```
 
@@ -427,7 +452,7 @@ git commit -m "feat(net): 带请求头的有界下载与字幕目录扫描扩展
 
 - [ ] **步骤 1：编写失败的测试**
 
-用 `FakeWeb`（异步 `request(method, url, **kwargs)` 记录调用并返回带 `text`/`status_code`/`headers` 的对象；`download_bounded(url, dest, **kwargs)` 写 fixture 字节到 `dest`）与内置夹具：
+用 `FakeWeb`（异步 `request(method, url, **kwargs)` 记录调用并返回带 `text`/`status_code`/`headers` 的对象；`download_bounded(url, dest, **kwargs)` 写 fixture 字节到 `dest`，可配置抛 `RequestError` 或返回 False）与内置夹具：
 
 ```python
 SEARCH_HTML = """<div class="card"><a href="/movie123/ssis-123">SSIS-123 ...</a><span class="title">[SSIS-123] title</span></div>
@@ -457,6 +482,10 @@ async def test_quota_html_raises_quota_error():
     with pytest.raises(SubtitleQuotaExceededError): await src.download(cand)
 async def test_download_rejects_foreign_ref():
     # ref["movie"]="https://evil.example/x" 或 subid="../1" → 抛 SubtitleSourceError, 不发请求
+async def test_download_request_error_propagates_and_false_becomes_validation_error():
+    # FakeWeb.download_bounded 抛 RequestError → 源不吞, 原样传播; 返回 False(超限/写盘) → 抛 SubtitleValidationError（不重试不冷却）
+async def test_all_outbound_calls_enter_limiter_and_use_max_attempts_1():
+    # 替换 src._limiter 为计数替身: 详情/下载页/下载各进入一次; request 收到 max_attempts==1; download_bounded 收到 headers/cookies/use_proxy/max_bytes
 ```
 
 - [ ] **步骤 2：运行测试验证失败**
@@ -467,9 +496,9 @@ async def test_download_rejects_foreign_ref():
 - [ ] **步骤 3：实现**
 
 `class AVSubtitlesSource(SubtitleSource)`，`BASE_URL = "https://www.avsubtitles.com"`：
-- cookie 解析 helper `_cookie_dict(cookie: str | None) -> dict[str, str]`（按 `;` 分段、`partition("=")`，忽略空/无 `=` 段）；每次请求带 `cookies=...`、`use_proxy=self.config.use_proxy`，HTML GET 走 `async with self._limiter: resp = await self._web.request("GET", url, cookies=..., use_proxy=...)`；`_check_quota(text)`（大小写不敏感含 `Due to abuse, a download limit` → 抛 `SubtitleQuotaExceededError` 文案「今日匿名下载额度已用完/受限；在设置填写并保存 AVSubtitles Cookie 后立即生效，或稍后再试」）。
-- `search(number)`：查询串 `_search_query(number)`（`FC2-PPV-<id>` → `FC2-<id>`，其余原样）；`GET /search_results.php?search={quote(query)}`；parsel 解析 `.card`，找 card 内 `/movie\d+/[^/]+` 链接与标题文本，`number_matches(title + " " + href, number)` 精确过滤；逐匹配 movie GET 详情页；解析 `a[href*="/subtitles/"]`，正则 `^/movie\d+/[^/]+/subtitles/([^/]+)/([^/]+)$` 取 lang/subid；行文本含 `ass`/`ssa`/`vtt`（大小写不敏感）过滤；返回候选（`source_id=self.source_id`、`language=normalize_subtitle_language(lang)`、`raw_language=lang`、`origin=NATIVE_CHINESE if language in {ZH,ZH_CN,ZH_TW} else NATIVE_FOREIGN`、`fmt="srt"`、`title=行文本.strip()`、`score=None`、`ref={"movie": movie_path, "lang": lang, "subid": subid}`）。
-- `download(candidate)`：校验 `ref` 键集合与值形态（`movie` 匹配 `^/movie\d+/[^/]+$`、`lang` `^[a-z0-9_-]+$`、`subid` `^\d+$`；不通过抛 `SubtitleSourceError`）；`detail_url = f"{BASE}{movie}/subtitles/{lang}/{subid}"` GET（带 cookie，检查 quota）；parsel 取 `input[name="subid"]`/`input[name="revid"]` 的 `value`（缺失抛 `SubtitleSourceError`）；`page_url = f"{BASE}/download_page.php?subid={subid}&revid={revid}"` GET（`headers={"Referer": detail_url}`，检查 quota）；在 `with tempfile.TemporaryDirectory(prefix="amane-subtitle-") as td:` 内 `dest = Path(td)/"payload"`，`await self._web.download_bounded(f"{BASE}/download_sub.php?subid={subid}&revid={revid}", dest, headers={"Referer": page_url}, cookies=_cookie_dict(self.config.cookie), use_proxy=self.config.use_proxy, max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)`；False → 抛 `SubtitleSourceError`；读 bytes，先以 UTF-8/errors=ignore 解出片段判 quota → 抛 quota；再 `validate_subtitle_bytes(payload, is_zip=True)` 返回 `SubtitleFile`（zip 成员名保留为 `name`）。
+- cookie 解析 helper `_cookie_dict(cookie: str | None) -> dict[str, str]`（按 `;` 分段、`partition("=")`，忽略空/无 `=` 段）；重写 `_cookies(self)` 返回它；所有 HTML GET 统一走 `await self._get_text(url, headers=...)`、二进制下载统一走 `await self._download(url, dest, headers=..., max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)`（两者内部都有 `_limiter` 与 `max_attempts=1`）；`_check_quota(text)`（大小写不敏感含 `Due to abuse, a download limit` → 抛 `SubtitleQuotaExceededError` 文案「今日匿名下载额度已用完/受限；在设置填写并保存 AVSubtitles Cookie 后立即生效，或稍后再试」）。
+- `search(number)`：查询串 `_search_query(number)`（`FC2-PPV-<id>` → `FC2-<id>`，其余原样）；`await self._get_text(f"{BASE}/search_results.php?search={quote(query)}")`；parsel 解析 `.card`，找 card 内 `/movie\d+/[^/]+` 链接与标题文本，`number_matches(title + " " + href, number)` 精确过滤；逐匹配 movie 用 `_get_text` GET 详情页；解析 `a[href*="/subtitles/"]`，正则 `^/movie\d+/[^/]+/subtitles/([^/]+)/([^/]+)$` 取 lang/subid；行文本含 `ass`/`ssa`/`vtt`（大小写不敏感）过滤；返回候选（`source_id=self.source_id`、`language=normalize_subtitle_language(lang)`、`raw_language=lang`、`origin=NATIVE_CHINESE if language in {ZH,ZH_CN,ZH_TW} else NATIVE_FOREIGN`、`fmt="srt"`、`title=行文本.strip()`、`score=None`、`ref={"movie": movie_path, "lang": lang, "subid": subid}`）。
+- `download(candidate)`：校验 `ref` 键集合与值形态（`movie` 匹配 `^/movie\d+/[^/]+$`、`lang` `^[a-z0-9_-]+$`、`subid` `^\d+$`；不通过抛 `SubtitleSourceError`）；`detail_url = f"{BASE}{movie}/subtitles/{lang}/{subid}"` 用 `self._get_text(detail_url)`（检查 quota）；parsel 取 `input[name="subid"]`/`input[name="revid"]` 的 `value`（缺失抛 `SubtitleSourceError`）；`page_url = f"{BASE}/download_page.php?subid={subid}&revid={revid}"` 用 `self._get_text(page_url, headers={"Referer": detail_url})`（检查 quota）；在 `with tempfile.TemporaryDirectory(prefix="amane-subtitle-") as td:` 内 `dest = Path(td)/"payload"`，`ok = await self._download(f"{BASE}/download_sub.php?subid={subid}&revid={revid}", dest, headers={"Referer": page_url}, max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)`；`RequestError` 由 `_download` 原样传播；`ok is False`（超限/写盘失败）→ 抛 `SubtitleValidationError("字幕下载失败或超过大小上限")`（候选级不重试）；读 bytes，先以 UTF-8/errors=ignore 解出片段判 quota → 抛 quota；再 `validate_subtitle_bytes(payload, is_zip=True)` 返回 `SubtitleFile`（zip 成员名保留为 `name`）。
 
 - [ ] **步骤 4：运行测试验证通过**
 
@@ -508,6 +537,8 @@ async def test_search_machine_candidates_only_when_allowed():
 ])
 async def test_orig_language_heuristic(body, expected): ...  # 前 2000 字采样; OTHER 不作为原生中文
 async def test_download_builds_url_from_ref_and_decodes(): ...  # URL 用 quote; ref 非法(.. / 绝对 URL)抛 SubtitleSourceError
+async def test_request_error_propagates_and_all_calls_enter_limiter():
+    # _fetch_bytes/下载遇 RequestError 不吞; 替换 _limiter 计数: search/item/orig fetch/download 每次都进入; request 收到 max_attempts==1
 ```
 
 - [ ] **步骤 2：运行测试验证失败**
@@ -518,10 +549,10 @@ async def test_download_builds_url_from_ref_and_decodes(): ...  # URL 用 quote;
 - [ ] **步骤 3：实现**
 
 `class SubtitleCatSource(SubtitleSource)`，`BASE_URL = "https://www.subtitlecat.com"`：
-- `search(number)`：GET `/index.php?search={quote(number)}`（use_proxy）；解析锚点 `/subs/<folder>/<file>.html`，`number_matches(anchor_text, number)` 精确过滤；对匹配条目 GET `/subs/{folder}/{file}.html`；解析 `/subs/<folder>/<name>-orig.srt` 与 `/subs/<folder>/<name>-<lang>.srt` 链接（unquote 后匹配）。
-  - orig：用共享 `_fetch_bytes(url, ...)`（`download_bounded` 到临时目录 + `validate_subtitle_bytes(is_zip=False)`，返回 text；quota 不适用；网络错误向上抛；validation 错误该候选跳过 warning 日志）；取 `text[:2000]` 按 `has_kana→JA`、`has_han→ZH`、`has_latin→EN`、否则 `OTHER`；候选 `origin = NATIVE_CHINESE if language is ZH else NATIVE_FOREIGN`、`raw_language="orig"`、`ref={"folder": folder, "name": name, "lang": "orig"}`、`title` 取条目标题。
+- `search(number)`：`await self._get_text(f"{BASE}/index.php?search={quote(number)}")`；解析锚点 `/subs/<folder>/<file>.html`，`number_matches(anchor_text, number)` 精确过滤；对匹配条目用 `_get_text` GET `/subs/{folder}/{file}.html`；解析 `/subs/<folder>/<name>-orig.srt` 与 `/subs/<folder>/<name>-<lang>.srt` 链接（unquote 后匹配）。
+  - orig：用共享 `_fetch_bytes(url)`（`self._download(url, dest, max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)` 到临时目录，`RequestError` 向上抛；返回 False 视为 `SubtitleValidationError`；`validate_subtitle_bytes(is_zip=False)` 返回 text；validation 错误该候选跳过 warning 日志）；取 `text[:2000]` 按 `has_kana→JA`、`has_han→ZH`、`has_latin→EN`、否则 `OTHER`；候选 `origin = NATIVE_CHINESE if language is ZH else NATIVE_FOREIGN`、`raw_language="orig"`、`ref={"folder": folder, "name": name, "lang": "orig"}`、`title` 取条目标题。
   - machine：仅 `self.config.allow_machine_translated` 时，对每个 `<name>-<lang>.srt` 生成候选；`language=normalize_subtitle_language(lang)`、`raw_language=lang`、`origin=MACHINE`、`ref={"folder": folder, "name": name, "lang": lang}`。
-- `download(candidate)`：校验 ref 三段（`^[A-Za-z0-9_.-]+$` 且非 `..`/不以 `.` 开头？folder/name 宽松排除 `/`；`lang` 为 `orig` 或 `^[a-z]{2}(-[a-z]{2})?$`），不通过抛 `SubtitleSourceError`；URL `/subs/{quote(folder)}/{quote(name)}-{lang}.srt`（`lang=="orig"` 即 `-orig.srt`）；有界下载到临时文件后 `validate_subtitle_bytes(payload, is_zip=False, name=...)` 返回 `SubtitleFile`。
+- `download(candidate)`：校验 ref 三段（`^[A-Za-z0-9_.-]+$` 且非 `..`/不以 `.` 开头？folder/name 宽松排除 `/`；`lang` 为 `orig` 或 `^[a-z]{2}(-[a-z]{2})?$`），不通过抛 `SubtitleSourceError`；URL `/subs/{quote(folder)}/{quote(name)}-{lang}.srt`（`lang=="orig"` 即 `-orig.srt`）；用 `self._download(url, dest, max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)` 到临时文件（`RequestError` 向上抛；False → 抛 `SubtitleValidationError`）后 `validate_subtitle_bytes(payload, is_zip=False, name=...)` 返回 `SubtitleFile`。
 
 - [ ] **步骤 4：运行测试验证通过**
 
@@ -555,13 +586,14 @@ async def test_translate_subtitle_uses_fixed_prompt_and_no_cache(monkeypatch):
     # 不读写 cache/coalescer(传 cache 实例断言未被调用); _ask 返回 None 时 translate_subtitle 返回 None
 ```
 
-`tests/handlers/test_subtitle_fetch.py`：fixture `library/media/metadata`（`repo.create_library`、`repo.create_metadata`/`upsert_metadata`、`repo.create_media_file`、写真实视频与目录文件）+ `FakeSubtitleSource`（带 `config`、`source_id`，`search`/`download` 返回预设或抛异常）；`monkeypatch.setattr("amane.handlers.subtitle_fetch.build_subtitle_sources", lambda web, configs: fake_sources_for(configs))`（按配置顺序返回）。测试矩阵（表测试优先）：
+`tests/handlers/test_subtitle_fetch.py`：fixture `library/media/metadata`（`repo.create_library`、`repo.upsert_metadata`、`repo.create_media_file`、写真实视频与目录文件）+ `ParseRuleProvider(repo)`（或 fake provider 返回 `ParseRuleSet`）+ `FakeSubtitleSource`（带 `config`、`source_id`，`search`/`download` 返回预设或抛异常）；`monkeypatch.setattr("amane.handlers.subtitle_fetch.build_subtitle_sources", lambda web, configs: fake_sources_for(configs))`（按配置顺序返回）；handler 测试显式注入 `parse_rules=provider`、`placeholder_specs=lambda: mapping`，并有一条用默认 `parse_rules=None` 的构造用例。测试矩阵（表测试优先）：
 
 ```python
 # 流程/错误:
 async def test_metadata_missing(): ...  # success False, error == "元数据 99 不存在"
 async def test_no_media(): ...  # success True, skipped == "no_media", files == []
 async def test_no_enabled_source(): ...  # False, error == "未启用可用字幕源"
+async def test_allow_download_false_not_built_or_called(): ...  # avsubtitles enabled=True allow_download=False → configured 为空, build_subtitle_sources 未收到该配置, 无请求
 async def test_all_sources_cooling(): ...  # False, error == "字幕源冷却中，请稍后再试或更换/填写 Cookie"; 断言未调用 search
 
 # 选择三档:
@@ -574,7 +606,7 @@ async def test_llm_unavailable_skips_tier2(): ...  # translator None + 只 tier2
 async def test_tier3_machine_when_allowed(): ...  # origin MACHINE, translated False
 async def test_candidate_failure_falls_through_and_no_intermediate_failed(): ...
     # 首候选 download 抛 SubtitleValidationError, 第二候选成功 → 文件 written, 无 failed outcome
-async def test_translation_failure_falls_through(): ...  # 首候选翻译返回 None/解析失败 → 下一候选成功 → written; 全失败 → success False error "字幕下载、校验或翻译全部失败", 各文件 failed
+async def test_translation_failure_falls_through(): ...  # 首候选翻译返回 None/解析失败 → 下一候选成功 → written; 全失败 → success False error "字幕下载或校验全部失败", 各文件 failed
 async def test_no_candidates_at_all(): ...  # success True skipped "no_candidate"
 
 # 缓存/生效覆盖:
@@ -587,17 +619,29 @@ async def test_shared_dir_a_has_subtitle_b_not_skipped(): ...
 async def test_discover_subtitles_in_link_target_dir_skips(): ...  # 链接/自定义目标目录已有同视频不同名字幕 → skip
 async def test_overwrite_replaces_target_atomically_and_leaves_no_tmp(): ...  # overwrite; 内容替换; 目录无 .tmp
 async def test_link_mode_writes_link_dir_and_refreshes_mark(): ...
-    # library link_template + video.link_path 文件存在; 字幕落链接目录; refresh 后 media.has_external_subtitle True
+    # library link_template + video.link_path 文件存在; 显式传 safe_dirs=[links_root] 允许链接目录; 字幕落链接目录; refresh 后 media.has_external_subtitle True
 async def test_stale_link_path_falls_back_to_video_dir(): ...  # link_path 指向不存在文件 → 写视频目录并刷新 True
 async def test_library_missing_fails_file(): ...  # failed(reason="媒体库不存在")
-async def test_path_escape_fails_file(): ...  # subtitle_template "../x.srt" 越界 → failed; 其它文件不受影响
+async def test_global_subtitle_template(): ...  # HotSettings.naming.subtitle_template="{video_dir}/{video_name}.sub.{ext}" → 目标在视频目录 *.sub.srt
+async def test_library_subtitle_template_requires_template_overrides(): ...
+    # library.subtitle_template 未进 template_overrides 时仍用全局; update_library(template_overrides=["subtitle_template"]) 后生效
+async def test_effective_naming_from_config_override(): ...  # repo.upsert_config_override(library_id, "naming", {"subtitle_template": "{video_dir}/{video_name}.ov.{ext}"}) → 目标 *.ov.srt
+async def test_plugin_placeholder_reaches_subtitle_template(): ...  # placeholder_specs=lambda: {"plugin_field": PluginPlaceholder(...)}; 模板含 {plugin_field} → 目标含插件值; spy 断言 actor_genders 与 file_info 来自 repo/parse_rules
+async def test_unnumbered_shared_dir_ambiguity(): ...  # 两个无番号视频 + 同目录 chs.srt → 按既有 _belongs 口径两者均命中(记录既定行为)
+async def test_default_parse_rules_none_runs(): ...  # handler 不注入 parse_rules 也能解析目标
+async def test_path_escape_fails_file(): ...
+    # 显式设置 HotSettings.naming.subtitle_template = "../x.srt"（或库级 override + template_overrides）使有效模板生效 → 该文件 failed; 其它文件不受影响
 
 # 冷却/重试:
 async def test_quota_exception_sets_cooldown_with_quota_seconds(): ...
     # fake 抛 SubtitleQuotaExceededError → state.is_cooling(id, cookie) True, 时长用 quota_cooldown_seconds; 下一次任务不再调用该源
 async def test_transport_retries_then_cooldown(monkeypatch): ...
-    # monkeypatch amane.handlers.subtitle_fetch.asyncio.sleep; RequestError 两次失败后成功 → sleep await 2 次 (1.0, 2.0)
+    # monkeypatch amane.handlers.subtitle_fetch.asyncio.sleep; 假源 download 抛 RequestError 两次后成功 → sleep await 2 次 (1.0, 2.0)
     # 三次失败 → cooldown 用 cooldown_seconds
+async def test_real_download_bounded_failure_retries_once_per_layer_and_cools(monkeypatch): ...
+    # 真实 WebClient + _StubSession.request 抛 CurlError, fake source 的 download 调 web.download_bounded; handler 驱动
+    # 断言 session.calls 总数 3（每次 download_bounded max_attempts=1，handler 再重试 2 次）+ sleep 2 次 + state.is_cooling(..., cookie) True
+async def test_validation_error_not_retried_and_no_cooldown(monkeypatch): ...  # SubtitleValidationError/False 超限 → sleep 未调用, is_cooling False
 async def test_refresh_called_with_consume_path(monkeypatch): ...  # spy refresh_external_subtitle 断言 consume_path == 落盘目标
 
 # 运行时生命期:
@@ -633,17 +677,26 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
                  *, parse_rules: ParseRuleProvider | None = None,
                  translator: LLMTranslator | None = None,
                  subtitle_source_state: SubtitleSourceState | None = None,
-                 placeholder_specs: Callable[[], Mapping[str, PluginPlaceholder]] | None = None) -> None: ...
+                 placeholder_specs: Callable[[], Mapping[str, PluginPlaceholder]] | None = None) -> None:
+        super().__init__(payload_t=SubtitleFetchPayload, result_t=SubtitleFetchResult)
+        self._repo, self._hot, self._web_client = repo, hot, web_client
+        self._safe_dirs = safe_dirs
+        self._parse_rules = parse_rules
+        self._translator = translator
+        self._state = subtitle_source_state if subtitle_source_state is not None else SubtitleSourceState()
+        self._placeholder_specs = placeholder_specs
+    def _placeholders(self) -> Mapping[str, PluginPlaceholder]:
+        return self._placeholder_specs() if self._placeholder_specs is not None else {}
 ```
 
 处理流程逐条照 §5：
 
 1. `metadata = await repo.get_metadata(payload.metadata_id)`；None → `TaskResult(success=False, error=f"元数据 {payload.metadata_id} 不存在")`。
 2. `media_files = await repo.get_media_by_metadata_id(payload.metadata_id)`；空 → `TaskResult(success=True, result=SubtitleFetchResult(metadata_id=..., skipped="no_media"))`。
-3. 生效 `existing_policy` / `translate_foreign`（payload None 继承 `self._hot.subtitle`）；`configured = [c for c in hot.subtitle.sources if c.enabled and c.allow_download]`；空 → False `"未启用可用字幕源"`；`sources = build_subtitle_sources(self._web_client, configured)`；再过滤 `not state.is_cooling(source.config.id, cookie=source.config.cookie)`；空 → False `"字幕源冷却中，请稍后再试或更换/填写 Cookie"`。
-4. 逐 media 解析 library（None → failed("媒体库不存在")）、`file_info = parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=await parse_rules.for_library(media.library_id))`、`naming = await ConfigResolver(self._hot, self._repo).resolve(NamingConfig, scope=library, library=library)`、`target = resolve_subtitle_path(library, metadata, Path(f"{Path(media.path).stem}.srt"), video_dir=Path(media.path).parent, link_dir=..., link_name=..., video_name=Path(media.path).stem, video_dest=Path(media.path), source_path=Path(media.path), file_info=file_info, safe_dirs=self._safe_dirs, actor_genders=..., naming=naming, placeholders=self._placeholders(), category_mapping=naming.category_mapping, category_rules=naming.category_rules)`；`link_dir/link_name` 仅当 `media.link_path` 非空且 `Path(link_path).exists()`；`resolve_subtitle_path` 抛 `ValueError` → 该文件 failed。`existing_policy == "skip"` 时：`target.exists()` 或 `await discover_subtitles(Path(media.path), library.subtitle_extensions, file_info)` 非空，或目标目录 ≠ 视频目录且 `await discover_subtitles(target, library.subtitle_extensions, file_info)` 非空 → skipped("existing")。全部 skipped → success True + files。
-5. 有写入文件时收集候选：逐可用源 `await self._retry(lambda: source.search(metadata.number))`；`SubtitleQuotaExceededError` → `state.cooldown(id, c.quota_cooldown_seconds, cookie=c.cookie)`, warning, 跳过该源剩余候选；`RequestError` 重试用尽 → `state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`, warning；其它异常 warning。`_retry` 捕获 `RequestError`，按 `_TRANSPORT_RETRY_DELAYS` `await asyncio.sleep(delay)` 重试，最后一次仍失败则抛出。
-   分档尝试（§5.1）：档1 `NATIVE_CHINESE` 且语言 ∈ {ZH,ZH_CN,ZH_TW}，排序键 `(chinese_language_rank(language, preference), source_index, score is None, -(score or 0.0), original_index)`；档2 仅 `translate_foreign` 生效且候选语言 ∈ {JA,EN}，排序 `(0 if JA else 1, source_index, score is None, -(score or 0.0), original_index)`；`translator is None` 跳过档2并记 warning；档3 `MACHINE` 按 `(source_index, original_index)`。逐候选 `download`（同样 `_retry`）→ `validate`（源内完成）→（档2）翻译 → 第一个成功的候选落盘；候选失败 warning 继续；`SubtitleQuotaExceededError` 设冷却并跳过该源剩余候选；`RequestError` 用尽设 `cooldown_seconds`。轮完无成功时按 §7：全部失败 → `TaskResult(success=False, error="字幕下载、校验或翻译全部失败", result=SubtitleFetchResult(..., files=[每文件 failed(reason=...)])`；无候选或仅 LLM 不可用 → success True + `skipped="no_candidate"` / `skipped="llm_unavailable"`（仅当档2候选存在、translate_foreign 生效、translator None 且档3无候选时用 llm_unavailable）。
+3. 生效 `existing_policy` / `translate_foreign`（payload None 继承 `self._hot.subtitle`）；`configured = [c for c in self._hot.subtitle.sources if c.enabled and c.allow_download]`；空 → False `"未启用可用字幕源"`；`sources = build_subtitle_sources(self._web_client, configured)`；再过滤 `not self._state.is_cooling(source.config.id, cookie=source.config.cookie)`；空 → False `"字幕源冷却中，请稍后再试或更换/填写 Cookie"`。
+4. 逐 media 解析 library（None → failed("媒体库不存在")）；`rules = await self._parse_rules.for_library(media.library_id) if self._parse_rules is not None else None`；`file_info = parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=rules)`；`actor_genders = {a.name: a.gender for a in await self._repo.get_actors_by_names(metadata.actors)}`；`naming = await ConfigResolver(self._hot, self._repo).resolve(NamingConfig, scope=library, library=library)`；`target = resolve_subtitle_path(library, metadata, Path(f"{Path(media.path).stem}.srt"), video_dir=Path(media.path).parent, link_dir=..., link_name=..., video_name=Path(media.path).stem, video_dest=Path(media.path), source_path=Path(media.path), file_info=file_info, safe_dirs=self._safe_dirs, actor_genders=actor_genders, naming=naming, placeholders=self._placeholders(), category_mapping=naming.category_mapping, category_rules=naming.category_rules)`；`link_dir/link_name` 仅当 `media.link_path` 非空且 `Path(link_path).exists()`；`resolve_subtitle_path` 抛 `ValueError` → 该文件 failed。`existing_policy == "skip"` 时：`target.exists()` 或 `await discover_subtitles(Path(media.path), library.subtitle_extensions, file_info)` 非空，或目标目录 ≠ 视频目录且 `await discover_subtitles(target, library.subtitle_extensions, file_info)` 非空 → skipped("existing")。全部 skipped → success True + files。
+5. 有写入文件时收集候选：逐可用源 `await self._retry(lambda: source.search(metadata.number))`；`SubtitleQuotaExceededError` → `self._state.cooldown(id, c.quota_cooldown_seconds, cookie=c.cookie)`, warning, 跳过该源剩余候选；`RequestError` 重试用尽 → `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`, warning；其它异常 warning。`_retry` 捕获 `RequestError`（源的所有 HTML GET 与 `download_bounded` 都以 `max_attempts=1` 发一次，重试预算只在 handler），按 `_TRANSPORT_RETRY_DELAYS` `await asyncio.sleep(delay)` 重试 2 次，最后一次仍失败则抛出并由调用方 `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`。`SubtitleValidationError`/`SubtitleSourceError`（超限、HTML、非 SRT、ref 非法）不重试、不设冷却，只记 warning 并继续下一候选。
+   分档尝试（§5.1）：档1 `NATIVE_CHINESE` 且语言 ∈ {ZH,ZH_CN,ZH_TW}，排序键 `(chinese_language_rank(language, preference), source_index, score is None, -(score or 0.0), original_index)`；档2 仅 `translate_foreign` 生效且候选语言 ∈ {JA,EN}，排序 `(0 if JA else 1, source_index, score is None, -(score or 0.0), original_index)`；`translator is None` 跳过档2并记 warning；档3 `MACHINE` 按 `(source_index, original_index)`。逐候选 `download`（同样 `_retry`）→ `validate`（源内完成）→（档2）翻译 → 第一个成功的候选落盘；候选失败 warning 继续；`SubtitleQuotaExceededError` 设冷却并跳过该源剩余候选；`RequestError` 用尽设 `cooldown_seconds`。轮完无成功时按 §7：全部失败 → `TaskResult(success=False, error="字幕下载或校验全部失败", result=SubtitleFetchResult(..., files=[每文件 failed(reason=...)])`；无候选或仅 LLM 不可用 → success True + `skipped="no_candidate"` / `skipped="llm_unavailable"`（仅当档2候选存在、translate_foreign 生效、translator None 且档3无候选时用 llm_unavailable）。
    翻译：`parse_srt(text)` → `chunk_srt(cues)`（默认 200 cue/200,000 字符）→ 每块 `render_srt` 交 `translator.translate_subtitle(chunk_text, language_preference)` → None/异常/解析失败 → 该候选翻译失败；`apply_translated_chunk` → 合并 cues → `render_srt` → `validate_srt_text`。
    落盘：每个需写文件用同目录 `tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")` 写 UTF-8 文本后 `os.replace(tmp, target)`；异常清理 tmp 并该文件 `failed(reason=...)`，不影响其它文件。写入成功 outcome `SubtitleFileOutcome(media_file_id=media.id, status="written", path=str(target))`。
 6. 每个 written 文件调用 `await refresh_external_subtitle(self._repo, media, library, consume_path=target)`；异常记 warning 不改 outcome。结果 `SubtitleFetchResult` 填 `metadata_id`、命中 `source_id`、`language`（档1 候选语言；档2 目标 `language_preference`；档3 候选语言）、`origin`、`translated`（仅档2 True）、`raw_language`、`files`、`skipped`；按表 above 设置 success/error（至少一个 written 或 skipped 成功 → success True；无 written 且有 failed → False）。
@@ -710,8 +763,8 @@ async def test_save_cookie_clears_quota_cooldown(client, app):
 
 - 模型：`SubtitleFetchRequest(existing_policy: Literal["skip","overwrite"] | None = None, translate_foreign: bool | None = None)`；`MetadataBatchSubtitleRequest(ids: list[int] = Field(min_length=1, max_length=1000), existing_policy..., translate_foreign...)`；`MetadataBatchSubtitleResponse(submitted:int, missing:int, skipped:int, task_ids:list[int])`。
 - `routes/metadata.py`：
-  - `@router.post("/batch/subtitle", status_code=202)`（放在 `/batch/scrape` 附近、动态 `/{metadata_id}` 之前）：`ids = unique_ids(req.ids)`；`metadata_by_id = {m.id: m for m in await repo.get_metadata_by_ids(ids) if m.id is not None}`；构建 `SubtitleFetchPayload(metadata_id=id, existing_policy=req.existing_policy, translate_foreign=req.translate_foreign)`；`repo.create_tasks(TaskType.SUBTITLE_FETCH, payloads)`；返回计数（同 `batch_scrape_metadata` 口径，`skipped = len(req.ids) - len(ids)`）。
-  - `@router.post("/{metadata_id}/subtitle", status_code=202)`：`metadata = await repo.get_metadata(metadata_id)`；None → `HTTPException(404, detail="影片不存在")`；`task = await repo.create_task(TaskType.SUBTITLE_FETCH, SubtitleFetchPayload(...))`；返回 `to_resp(TaskResponse, task).model_copy(update={"title": metadata.number})`。
+  - `@router.post("/batch/subtitle", status_code=202)`，函数名固定 `async def batch_subtitle_metadata(...)`（放 `/batch/scrape` 附近、动态 `/{metadata_id}` 之前；生成 client 名 `batchSubtitleMetadataMutation`）：`ids = unique_ids(req.ids)`；`metadata_by_id = {m.id: m for m in await repo.get_metadata_by_ids(ids) if m.id is not None}`；构建 `SubtitleFetchPayload(metadata_id=id, existing_policy=req.existing_policy, translate_foreign=req.translate_foreign)`；`repo.create_tasks(TaskType.SUBTITLE_FETCH, payloads)`；返回计数（同 `batch_scrape_metadata` 口径，`skipped = len(req.ids) - len(ids)`）。
+  - `@router.post("/{metadata_id}/subtitle", status_code=202)`，函数名固定 `async def subtitle_metadata(...)`（生成 client 名 `subtitleMetadataMutation`）：`metadata = await repo.get_metadata(metadata_id)`；None → `HTTPException(404, detail="影片不存在")`；`task = await repo.create_task(TaskType.SUBTITLE_FETCH, SubtitleFetchPayload(...))`；返回 `to_resp(TaskResponse, task).model_copy(update={"title": metadata.number})`。
 - `routes/tasks.py::_task_titles`：收集 `SUBTITLE_FETCH` 任务的 `metadata_id`（int）批量 `await repo.get_metadata_by_ids(sorted(ids))` 建 `{id: number}`；分支设 title。
 - `just generate` 重生成 OpenAPI + TS client（确认生成物包含 `subtitle_fetch` TaskType、`SubtitleFetchResult`、两新端点）。
 
@@ -733,8 +786,8 @@ git commit -m "feat(api): 补字幕单条/批量端点与任务标题"
 - 修改：`web/src/lib/exhaustive-maps.ts`（`TASK_TYPES` 加 `"subtitle_fetch"`）
 - 修改：`web/src/lib/task/display.ts`（`TASK_ICONS` 加 `subtitle_fetch: IconFileText` 并 import）
 - 修改：`web/src/components/task/task-result-panel.tsx`（`case "subtitle_fetch"` 分支）
-- 修改：`web/src/routes/meta.$metadataId.tsx`（详情页「补字幕」按钮）
-- 修改：`web/src/components/media/meta-table.tsx`（批量「补字幕」按钮）
+- 修改：`web/src/routes/meta.$metadataId.tsx`（详情页「补字幕」按钮；`@tabler/icons-react` import 加 `IconFileText`）
+- 修改：`web/src/components/media/meta-table.tsx`（批量「补字幕」按钮；import 列表加 `IconFileText`）
 - 修改：`web/src/i18n/locales/{zh-CN,en}/settings.json`、`tasks.json`、`metadata.json`、`common.json`
 - 测试：无前端单测体系 → `pnpm check`（tsc + oxlint + oxfmt + i18n:ci）
 
@@ -799,4 +852,5 @@ git commit -m "docs(subtitle): 字幕中心开发文档与决策记录"
 - **规格覆盖**：§3.1/§3.2 任务 1/2；§3.3/§3.4 任务 2/4；§4/§4.1/§4.2/§4.3 任务 2/3/6/7；§4.4 任务 2/8/9；§5/§5.1/§5.2/§5.3/§5.4 任务 5/8；§6 任务 8/9/10；§7 任务 8；§8 任务 1–10 各表测试；§9 任务 11；§10（无 schema 迁移，任务 9 `just generate`）。
 - **类型一致性**：`SubtitleLanguage` / `SubtitleOrigin`（任务 2）→ 任务 4 结果模型 → 任务 6/7 候选 → 任务 8 结果赋值；`SubtitleSourceState`（任务 2）→ 任务 8/9；`SubtitleSourceConfig`（任务 1）→ 任务 6/7 构造；`download_bounded` / `has_subtitle_in_dir` / `refresh_external_subtitle(consume_path)`（任务 5）→ 任务 6/7/8。
 - **审查重点**：5 条各自在任务 1/6+7/2+8+9/5+8/3+5+6+8 有对应断言测试；无未覆盖项。
-- **P3-15/16**：`has_latin` 区间已在任务 3 排除 `×`/`÷` 并测；全部失败文案在任务 8 用「字幕下载、校验或翻译全部失败」。
+- **review-R0004 P3**：`has_latin` 区间已在任务 3 排除 `×`/`÷` 并测；失败文案保持设计原文「字幕下载或校验全部失败」。
+- **计划 R1 修复**：任务 2 增加统一 `_get_text`/`_download` 包装（限速 + `max_attempts=1`）；任务 5 `download_bounded` 传播 `RequestError` 并清理 dest；任务 6/7 所有出站经包装；任务 8 `parse_rules` 可空回退、`actor_genders`/`_placeholders` 有明确来源、测试显式注入 provider，补路径/模板/无番号/robots/限速/真实 `download_bounded` 失败用例；任务 9 固定路由函数名；任务 4 补 retry 克隆测试。
