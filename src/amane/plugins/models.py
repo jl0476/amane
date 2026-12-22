@@ -62,6 +62,7 @@ class SourceCapability(StrEnum):
     ACTOR_IMAGE = "actor_image"
     PLAYBACK = "playback"
     POSTER_SOURCE = "poster_source"
+    SUBTITLE_SOURCE = "subtitle_source"
 
 
 class ExtensionKind(StrEnum):
