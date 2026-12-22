@@ -182,7 +182,9 @@ class TestSubmitTask:
         schema = await client.get("tasks/schema")
         assert schema.status_code == 200
         covered = set(schema.json()["discriminator"]["mapping"].keys())
-        missing = set(TaskType) - covered
+        # SUBTITLE_FETCH 是内部任务: 只经专用端点与 retry 入队, 不进提交联合.
+        internal = {TaskType.SUBTITLE_FETCH}
+        missing = set(TaskType) - covered - internal
         assert not missing, f"TaskSubmission missing: {missing}. Add submission model to TaskSubmission union."
 
     @pytest.mark.asyncio(loop_scope="function")
@@ -193,6 +195,13 @@ class TestSubmitTask:
         body = response.json()
         assert body["type"] == "semantic_benchmark"
         assert body["payload"] == {}
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_submit_subtitle_fetch_rejected(self, client: AsyncClient, stop_worker: None):
+        """SUBTITLE_FETCH 是内部任务: 不能经 POST /tasks 手动提交."""
+        response = await client.post("tasks", json={"type": "subtitle_fetch", "metadata_id": 1})
+
+        assert response.status_code == 422
 
     @pytest.mark.asyncio(loop_scope="function")
     async def test_submit_organize_creates_new_when_active(
@@ -259,6 +268,27 @@ class TestBatchTasks:
         retried = await client.post("tasks/batch", json={"action": "retry", "task_ids": [failed.id]})
         assert retried.status_code == 200
         assert retried.json()["submitted"] == 1
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_batch_retry_subtitle_fetch_clones_payload(
+        self, client: AsyncClient, repo: Repository, stop_worker: None
+    ):
+        """内部任务同样可 retry: 新任务 type/payload (含互斥键与覆盖字段) 原样克隆."""
+        payload = {"metadata_id": 7, "existing_policy": "overwrite", "translate_foreign": True}
+        task = await repo.create_task(task_type=TaskType.SUBTITLE_FETCH, payload=payload)
+        assert task.id is not None
+        assert await repo.fail_task(task.id, error="boom") is True
+
+        retried = await client.post("tasks/batch", json={"action": "retry", "task_ids": [task.id]})
+
+        assert retried.status_code == 200
+        assert retried.json()["submitted"] == 1
+        (new_id,) = retried.json()["task_ids"]
+        assert new_id != task.id
+        clone = await repo.get_task(new_id)
+        assert clone is not None
+        assert clone.type == TaskType.SUBTITLE_FETCH
+        assert clone.payload == payload
 
 
 class TestTaskWorker:

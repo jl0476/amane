@@ -166,6 +166,27 @@ async def test_create_tasks_exclusive_reuse(repo: Repository, payloads: list[dic
 
 
 @pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("first_payload", "second_payload", "same_id"),
+    [
+        ({"metadata_id": 5}, {"metadata_id": 5}, True),
+        ({"metadata_id": 5}, {"metadata_id": 6}, False),
+        ({"metadata_id": True}, {"metadata_id": True}, False),
+    ],
+    ids=["同键复用", "不同键新建", "布尔不互斥"],
+)
+async def test_subtitle_fetch_exclusive_reuse(
+    repo: Repository, first_payload: dict[str, object], second_payload: dict[str, object], same_id: bool
+) -> None:
+    """SUBTITLE_FETCH 按 metadata_id 互斥: 同键复用活跃行, bool 键不参与互斥."""
+    first = await repo.create_task(TaskType.SUBTITLE_FETCH, first_payload)
+    second = await repo.create_task(TaskType.SUBTITLE_FETCH, second_payload)
+    assert first.id is not None and second.id is not None
+    assert (first.id == second.id) is same_id
+    assert await repo.count_tasks(task_types=[TaskType.SUBTITLE_FETCH]) == (1 if same_id else 2)
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_create_tasks_reuses_existing_active_rows(repo: Repository) -> None:
     """已有 queued / running 行按 actor_id 复用, 终态行不复用."""
     parent = await repo.create_task(TaskType.REFRESH, {"library_id": 1})

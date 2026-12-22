@@ -33,6 +33,7 @@ from ...handlers import (
     ScrapeResult,
     SemanticBenchmarkResult,
     SemanticIndexResult,
+    SubtitleFetchResult,
     UpscalePayload,
     UpscaleResult,
 )
@@ -66,7 +67,8 @@ TaskResultPayload = Annotated[
     | ActorPushResult
     | RescrapeResult
     | SemanticIndexResult
-    | SemanticBenchmarkResult,
+    | SemanticBenchmarkResult
+    | SubtitleFetchResult,
     Field(discriminator="type"),
 ]
 """任务结果按任务类型判别; 各成员自带 `type` 字面量, 前端据此收窄."""
