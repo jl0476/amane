@@ -94,13 +94,13 @@ CrawlerFactory (缓存实例)
 
 ## 字幕源
 
-`crawlers/subtitle/` 的 `SubtitleSource` 是独立于刮削爬虫的接口 (`search(number)` → 候选, `download(candidate)` → 校验后的 `SubtitleFile`). 候选 `ref` 只由同一来源解释, 下载地址只从 `BASE_URL` 与校验过的 ref 片段构造, 拒绝任意 URL 与路径逃逸. 出站只经基类 `_get_text` / `_download` (本源 `AsyncLimiter` 按 `rate_limit`, `max_attempts=1`), 传输重试预算集中在 handler (`SubtitleFetchHandler._retry`), 源内不重试; 冷却状态不在源实例内, 按 `(source_id, cookie 指纹)` 存在会话级 `SubtitleSourceState`, 独立于 `RateLimiters` / `HostCooldowns` (后者的 host 来自 `scraping.site_config`, 不含字幕源).
+`crawlers/subtitle/` 的 `SubtitleSource` 是独立于刮削爬虫的接口 (`search(number)` → 候选, `download(candidate)` → 校验后的 `SubtitleFile`). 候选 `ref` 只由同一来源解释, 下载地址只从 `BASE_URL` 与校验过的 ref 片段构造, 拒绝任意 URL 与路径逃逸. 出站只经基类 `_get_text` / `_download` (本源 `AsyncLimiter` 按 `rate_limit`, `max_attempts=1`), 传输重试预算集中在 handler (`SubtitleFetchHandler._retry`), 源内不重试; 冷却状态不在源实例内, 按 `(source_id, cookie 指纹)` 存在会话级 `SubtitleSourceState`, 独立于 `RateLimiters` / `HostCooldowns` (后者的 host 来自 `scraping.site_config`, 不含字幕源); 字幕源请求仍经 `WebClient` 取 host 级限速器, 本源的 `AsyncLimiter` 是额外的每源约束.
 
 参与字幕任务的判据是 `enabled && allow_download`: 未允许下载的源在搜索与下载阶段都不发请求. AVSubtitles 的 robots.txt 禁止其下载与翻译端点 (`/download_page.php`、`/download_sub.php`), 仍保留该源但要求显式确认 `allow_download` (默认关); SubtitleCat 的 robots.txt 允许, 默认 `allow_download=true`.
 
 - **AVSubtitles**: 检索番号保留连字符, FC2 用 `FC2-<id>`; 下载按详情页 → `download_page.php` → `download_sub.php` 同会话与 Referer 顺序执行, zip 载荷交给校验器; 命中配额限额页文案抛 `SubtitleQuotaExceededError` 触发配额冷却; `cookie` (PHPSESSID) 随请求发送.
-- **SubtitleCat**: 检索结果含模糊噪声, 必须按番号精确 token 匹配过滤; `-orig.srt` 无语言码, 由正文前 2000 字的字符证据判 JA / ZH / EN / OTHER (韩文、西里尔文落 OTHER); 站点机翻候选仅在 `allow_machine_translated` 为真时返回.
-- **校验** (`validator.py`): 下载流超过 10 MiB 中止; zip 限条目数、成员名 (拒绝 `..` / 绝对路径 / 反斜杠) 与解压体积, 须恰含 1 个 `.srt` 成员; 编码依次尝试 UTF-8 (BOM) / UTF-8 / GB18030 / Big5 / Shift_JIS / EUC-JP; 拒绝空内容、HTML 页面与无 SRT 时间码的正文; 番号比对用 `normalize_number` / `number_matches` 整 token 精确匹配.
+- **SubtitleCat**: 检索结果含模糊噪声, 必须按番号精确 token 匹配过滤; `-orig.srt` 无语言码, 由正文前 2000 字的字符证据判 JA / ZH / EN / OTHER (韩文、西里尔文归入 OTHER); 站点机翻候选仅在 `allow_machine_translated` 为真时返回.
+- **校验** (`validator.py`): 下载流有字节上限; zip 经安全解包 (`_extract_zip_member`: 限条目数、成员名拒绝 `..` / 绝对路径 / 反斜杠、限解压体积、须恰含 1 个 `.srt` 成员); 文本经编码探测 (`decode_subtitle`) 解码并归一换行; `validate_srt_text` 拒绝空内容、HTML 页面与无 SRT 时间码的正文; 番号比对用 `normalize_number` / `number_matches` 整 token 精确匹配.
 
 ## 代理
 

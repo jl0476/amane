@@ -186,9 +186,9 @@ Face 检测的并发来源有两处: 刮削物化在事件循环内同步调用,
 
 `SubtitleFetchHandler` 按番号从参与源全局收集候选 (不逐源即停), 分三档选择: 原生中文 (按 `language_preference` 排序) → 外语原轴 (仅当 `translate_foreign` 生效且 LLM 可用, 经 `LLMTranslator.translate_subtitle` 翻译) → 站点机翻 (源 `allow_machine_translated`). 同一候选下载 / 校验 / 翻译失败只记 warning 并落入同档下一个, 候选级失败不产生文件 outcome, 全部档失败才把文件置 `failed`. 该类型是内部任务: 不加入 `TaskSubmission` / `RoutineSubmission`, 只经专用端点与 retry 入队; 注册于 `build_handlers`, 结果联合含 `SubtitleFetchResult` (`api/models/tasks.py::TaskResultPayload`), 列表标题由 `_task_titles` 取条目番号.
 
-- **skip 判定**: `existing_policy=skip` 时按目标文件已存在, 或视频目录 / 目标目录 (不同时) 经 `discover_subtitles` 命中属于该视频自己的字幕 (番号+CD 配对) 置 `skipped("existing")`. 不使用目录级 `media.has_external_subtitle` (同目录其它影片的字幕会误判). `overwrite` 走同目录临时文件 + 原子替换, 不走 `place_subtitles` 冲突判定.
-- **落盘后刷新**: 每个 written 文件调 `refresh_external_subtitle(repo, media, library, consume_path=目标字幕路径)`, 同时检测写入侧目录与视频目录 (链接模式下写到链接目录也能点亮标记), 异常记 warning 不使任务失败.
-- **错误语义**: 无配置可参与源 → 失败「未启用可用字幕源」; 有可参与源但全部冷却中 → 失败「字幕源冷却中，请稍后再试或更换/填写 Cookie」; 全部候选失败 → 失败「字幕下载或校验全部失败」; LLM 不可用且无外语原轴翻译 → 成功 + `skipped="llm_unavailable"`; 无候选 → `skipped="no_candidate"`; 无媒体文件 → `skipped="no_media"`.
+- **skip 判定**: `existing_policy=skip` 时按目标文件已存在, 或视频目录 (以及目标目录与视频目录不同时的目标目录) 经 `discover_subtitles` 命中属于该视频自己的字幕 (番号+CD 配对) 置 `skipped("existing")`. 不使用目录级 `media.has_external_subtitle` (同目录其它影片的字幕会误判). `overwrite` 经同目录临时文件 + 原子替换写入, 不沿用 `place_subtitles` 的冲突判定.
+- **落盘后刷新**: 每个 written 文件调 `refresh_external_subtitle(repo, media, library, consume_path=目标字幕路径)`, 同时检测写入侧目录与视频目录 (链接模式下写到链接目录也能写回 `has_external_subtitle`), 异常记 warning 不使任务失败.
+- **错误语义**: 无配置可参与源 → 失败「未启用可用字幕源」; 有可参与源但全部冷却中 → 失败「字幕源冷却中，请稍后再试或更换/填写 Cookie」; 全部候选失败 → 失败「字幕下载或校验全部失败」; 无媒体文件 → `skipped="no_media"`; 无候选 → `skipped="no_candidate"`; `skipped="llm_unavailable"` 仅在 `translator is None`、`translate_foreign` 生效、存在外语原轴候选、无站点机翻候选且没有任何候选被尝试过时出现.
 
 ## ACTOR_SCRAPE
 
