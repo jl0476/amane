@@ -292,6 +292,8 @@ def test_apply_translated_chunk_preserves_original_timecode():  # 译文改时�
 def test_apply_translated_chunk_rejects(bad_translated): ...
 ```
 
+`test_validator.py` 再加 `validate_srt_text(text: str) -> str` 用例：正常 SRT 返回 LF 归一文本；空串/`<html>`（含 BOM/空白前缀）/无时间码行 → 抛 `SubtitleValidationError`。
+
 `test_utils.py` 加表：`has_latin` 对 `"English"` True，`"こんにちは"`/`"汉字"`/`"한국어"`/`"Кириллица"`/`"×÷"` False。
 
 - [ ] **步骤 2：运行测试验证失败**
@@ -301,7 +303,7 @@ def test_apply_translated_chunk_rejects(bad_translated): ...
 
 - [ ] **步骤 3：实现**
 
-- `validator.py`：常量 `MAX_SUBTITLE_DOWNLOAD_BYTES = 10 * 1024 * 1024`、`MAX_SUBTITLE_ZIP_ENTRIES = 16`、`MAX_SUBTITLE_UNCOMPRESSED_BYTES = 10 * 1024 * 1024`；`class SubtitleValidationError(ValueError)`；`decode_subtitle(raw: bytes) -> str`（顺序 `utf-8-sig`/`utf-8`/`gb18030`/`big5`/`shift_jis`/`euc_jp`，全部失败抛错；换行归一 LF）；`validate_subtitle_bytes(payload: bytes, *, is_zip: bool, name: str = "") -> SubtitleFile`：zip 分支检查条目数、总解压字节（声明值与实际读取都限长）、成员名（拒绝空、绝对路径、含 `..` 段、反斜杠路径段逃逸）、恰 1 个 `.srt`（大小写不敏感、跳过目录）；zlib 解压错误转 `SubtitleValidationError`；普通分支直接解码；随后 `validate_srt_text`（非空、去 BOM/空白后不以 `<html`/`<!doctype` 开头、至少一行 `^\d{2}:\d{2}:\d{2}[,.]\d{3} --> `）并返回 `SubtitleFile(name=..., text=...)`。
+- `validator.py`：常量 `MAX_SUBTITLE_DOWNLOAD_BYTES = 10 * 1024 * 1024`、`MAX_SUBTITLE_ZIP_ENTRIES = 16`、`MAX_SUBTITLE_UNCOMPRESSED_BYTES = 10 * 1024 * 1024`；`class SubtitleValidationError(ValueError)`；`decode_subtitle(raw: bytes) -> str`（顺序 `utf-8-sig`/`utf-8`/`gb18030`/`big5`/`shift_jis`/`euc_jp`，全部失败抛错；换行归一 LF）；`validate_subtitle_bytes(payload: bytes, *, is_zip: bool, name: str = "") -> SubtitleFile`：zip 分支检查条目数、总解压字节（声明值与实际读取都限长）、成员名（拒绝空、绝对路径、含 `..` 段、反斜杠路径段逃逸）、恰 1 个 `.srt`（大小写不敏感、跳过目录）；zlib 解压错误转 `SubtitleValidationError`；普通分支直接解码；随后调用公开 `validate_srt_text(text: str) -> str`（非空、去 BOM/空白后不以 `<html`/`<!doctype` 开头、至少一行 `^\d{2}:\d{2}:\d{2}[,.]\d{3} --> `；通过则返回 LF 归一文本，失败抛 `SubtitleValidationError`）并返回 `SubtitleFile(name=..., text=...)`。`validate_srt_text` 在 `validator.py` 模块级导出，任务 8 译文校验复用同一函数。
 - 番号 helper 同放 `validator.py`：`normalize_number(s: str) -> str`（只留字母数字、casefold）；`number_matches(text: str, target: str) -> bool`（用正则 `(?i)(?<![A-Za-z0-9])(?:FC2-)?[A-Za-z0-9]+-\d+(?:-\d+)*|\b\d{6}-\d{3}\b` 抽 token，任一 `normalize_number(token) == normalize_number(target)`；`SAMPLE` 里 `SSIS-328-123` 抽完整 token 不匹配 `SSIS-123`）。
 - `srt.py`：`SrtCue` dataclass（`index: str`、`timecode: str`、`text: str`）；`parse_srt(text) -> list[SrtCue]`（空行分块，首行纯数字、次行含 `-->`，剩余为正文；非法抛 `SubtitleValidationError`）；`render_srt(cues) -> str`（块间空行、末尾换行）；`chunk_srt(cues, *, max_cues=SUBTITLE_TRANSLATE_CHUNK_CUES, max_chars=SUBTITLE_TRANSLATE_CHUNK_CHARS) -> list[list[SrtCue]]`（常量 `SUBTITLE_TRANSLATE_CHUNK_CUES = 200`、`SUBTITLE_TRANSLATE_CHUNK_CHARS = 200_000`；按顺序打包，任一单 cue 文本字符 > max_chars 抛错）；`apply_translated_chunk(original: Sequence[SrtCue], translated_text: str) -> list[SrtCue]`（解析译文，要求 cue 数相等且 `index` 序列一致，否则抛错；返回原 index/timecode + 译文 text 的新 cue 列表）。
 - `utils/language.py`：`LATIN = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")`；`has_latin(s) -> bool`。
@@ -395,17 +397,39 @@ async def test_download_bounded_passes_headers_cookies_and_caps(monkeypatch, tmp
     assert call["headers"]["Referer"].endswith("download_page.php?subid=1&revid=2")
     assert call["cookies"] == {"PHPSESSID": "abc"} and call["stream"] is True
 
+class _RecordingFailingSession(_StubSession):
+    async def request(self, method: str, url: str, **kwargs):
+        self.calls.append({"method": method, "url": url, **kwargs})
+        raise CurlError("unexpected eof")
+
 async def test_download_bounded_propagates_request_error_without_inner_retry(monkeypatch, tmp_path):
     client = WebClient(limiters=RateLimiters(default_rate=100), max_retries=2)
-    session = _StubSession()
-    monkeypatch.setattr(session, "request", AsyncMock(side_effect=CurlError("unexpected eof")))
+    session = _RecordingFailingSession()
     monkeypatch.setattr(client, "_session", session)
     with pytest.raises(RequestError):
         await client.download_bounded("https://www.avsubtitles.com/x", tmp_path / "x", max_bytes=10)
-    assert session.calls and len(session.calls) == 1  # max_attempts=1，不叠加 WebClient 内置重试
+    assert len(session.calls) == 1  # max_attempts=1，不叠加 WebClient 内置重试
+
+class _StreamFailingResponse(_StubResponse):
+    async def aiter_content(self):
+        yield b"partial"
+        raise CurlError("unexpected eof during stream")
+
+async def test_download_bounded_stream_error_becomes_request_error_and_cleans_dest(monkeypatch, tmp_path):
+    client = WebClient(limiters=RateLimiters(default_rate=100))
+    monkeypatch.setattr(client, "_session", _StubSession(_StreamFailingResponse(stream=True)))
+    dest = tmp_path / "x"
+    with pytest.raises(RequestError):
+        await client.download_bounded("https://example.com/x", dest, max_bytes=10)
+    assert not dest.exists()  # 流读取传输错误同样清理临时文件
 
 async def test_download_bounded_success_writes_exact_bytes(...): assert ok True, dest.read_bytes() == b"12345"
-async def test_download_legacy_still_returns_false_on_request_error(...): ...  # download(..., max_bytes=...) 行为不变
+async def test_download_legacy_bounded_keeps_inner_retries(monkeypatch, tmp_path):
+    client = WebClient(limiters=RateLimiters(default_rate=100), max_retries=2)
+    session = _RecordingFailingSession()
+    monkeypatch.setattr(client, "_session", session)
+    assert await client.download("https://pics.example/a.jpg", tmp_path / "a.jpg", max_bytes=10) is False
+    assert len(session.calls) == 3  # legacy download(..., max_bytes) 仍走 WebClient 默认 1+2 次重试
 ```
 
 `tests/library/test_rules.py` 加 `has_subtitle_in_dir.sync` 表测试（从 `amane.library` 导入，与 `has_companion_subtitle` 同面；目录内有 `.srt`/空扩展名/目录不可读）。`tests/handlers/test_common.py` 加：视频目录无字幕、字幕在链接侧目录（`consume_path=link_dir / "ABC-123.srt"`）→ `refresh_external_subtitle(..., consume_path=...)` 写回 True；默认 `consume_path=None` 时只查视频目录不变；链接侧陈旧路径（不存在但视频目录有）也 True。
@@ -417,17 +441,35 @@ async def test_download_legacy_still_returns_false_on_request_error(...): ...  #
 
 - [ ] **步骤 3：实现**
 
-- `net/http.py`：`_download_bounded` 签名加 `headers: dict[str, str] | None = None, cookies: dict[str, str] | None = None, raise_transport: bool = False`；内部 `request("GET", url, headers=headers, cookies=cookies, max_attempts=1, use_proxy=..., egress=..., stream=True)`；`except RequestError` 时记日志，`raise_transport=True` 则重新抛出（`download_bounded` 用），否则返回 False（既有 `download` 用）；现有 `download` 调用不变。新增：
+- `net/http.py`：`_download_bounded` 签名加 `headers: dict[str, str] | None = None, cookies: dict[str, str] | None = None, raise_transport: bool = False, max_attempts: int | None = None`；内部 `request("GET", url, headers=headers, cookies=cookies, max_attempts=max_attempts, use_proxy=..., egress=..., stream=True)`（`max_attempts=None` 保持既有 `download` 的 WebClient 默认重试）；初始 `request` 的 `except RequestError` 与流读取分支都按 `raise_transport` 归类：
+
+```python
+# 流读取分支（async for chunk in resp.aiter_content()）:
+#   except RequestError: if raise_transport: raise; log; return False
+#   except (CurlError, TimeoutError) as e:
+#       err = RequestError(url, RequestFailure(kind=FailureKind.CURL if isinstance(e, CurlError) else FailureKind.TIMEOUT, message=str(e)))
+#       if raise_transport: raise err
+#       log; return False
+#   except (OSError, Exception) as e: log; return False   # 写盘/其它非传输错误仍 False
+```
+
+新增：
 
 ```python
 async def download_bounded(self, url, dest, *, headers=None, cookies=None, use_proxy=True, egress=None, max_bytes) -> bool:
-    """带 headers/cookies 的限长流式下载; 传输/HTTP 失败抛 RequestError; 超限或流/写盘失败返回 False 并删除 dest."""
-    ok = await self._download_bounded(url, dest, use_proxy=use_proxy, egress=egress, max_bytes=max_bytes,
-                                      headers=headers, cookies=cookies, raise_transport=True)
+    """带 headers/cookies 的限长流式下载; 请求或流读取传输失败抛 RequestError; 超限/写盘失败返回 False 并删除 dest."""
+    try:
+        ok = await self._download_bounded(url, dest, use_proxy=use_proxy, egress=egress, max_bytes=max_bytes,
+                                          headers=headers, cookies=cookies, raise_transport=True, max_attempts=1)
+    except BaseException:
+        with contextlib.suppress(OSError): dest.unlink(missing_ok=True)
+        raise
     if not ok:
         with contextlib.suppress(OSError): dest.unlink(missing_ok=True)
     return ok
 ```
+
+既有 `download` 调用 `_download_bounded` 时不传 `headers`/`cookies`/`raise_transport`/`max_attempts`（保持原重试与返回 False 语义）。
 
 - `library/rules.py`：`@in_thread def has_subtitle_in_dir(directory: Path, subtitle_extensions: Sequence[str]) -> bool`（原 `has_companion_subtitle` 的目录扫描部分，空扩展名 False、OSError False）；`has_companion_subtitle` 保留自身后缀判定再调 `has_subtitle_in_dir(video_path.parent, ...)`。
 - `handlers/_common.py::refresh_external_subtitle`：`found = await has_companion_subtitle(Path(media.path), extensions)`；`if not found and consume_path is not None: found = await has_subtitle_in_dir(consume_path.parent, extensions)`；其余写回不变。
@@ -624,7 +666,7 @@ async def test_stale_link_path_falls_back_to_video_dir(): ...  # link_path 指�
 async def test_library_missing_fails_file(): ...  # failed(reason="媒体库不存在")
 async def test_global_subtitle_template(): ...  # HotSettings.naming.subtitle_template="{video_dir}/{video_name}.sub.{ext}" → 目标在视频目录 *.sub.srt
 async def test_library_subtitle_template_requires_template_overrides(): ...
-    # library.subtitle_template 未进 template_overrides 时仍用全局; update_library(template_overrides=["subtitle_template"]) 后生效
+    # 从 template_overrides=[] 的新库开始: 设 library.subtitle_template 仍用全局; update_library(template_overrides=["subtitle_template"])（追加语义，断言最终恰为 ["subtitle_template"]）后生效
 async def test_effective_naming_from_config_override(): ...  # repo.upsert_config_override(library_id, "naming", {"subtitle_template": "{video_dir}/{video_name}.ov.{ext}"}) → 目标 *.ov.srt
 async def test_plugin_placeholder_reaches_subtitle_template(): ...  # placeholder_specs=lambda: {"plugin_field": PluginPlaceholder(...)}; 模板含 {plugin_field} → 目标含插件值; spy 断言 actor_genders 与 file_info 来自 repo/parse_rules
 async def test_unnumbered_shared_dir_ambiguity(): ...  # 两个无番号视频 + 同目录 chs.srt → 按既有 _belongs 口径两者均命中(记录既定行为)
@@ -641,6 +683,8 @@ async def test_transport_retries_then_cooldown(monkeypatch): ...
 async def test_real_download_bounded_failure_retries_once_per_layer_and_cools(monkeypatch): ...
     # 真实 WebClient + _StubSession.request 抛 CurlError, fake source 的 download 调 web.download_bounded; handler 驱动
     # 断言 session.calls 总数 3（每次 download_bounded max_attempts=1，handler 再重试 2 次）+ sleep 2 次 + state.is_cooling(..., cookie) True
+async def test_real_download_bounded_stream_failure_retries_and_cools(monkeypatch): ...
+    # 响应头成功但 aiter_content 抛 CurlError → download_bounded 转 RequestError → handler 同样重试 2 次(总 3 次请求)并设 cooldown_seconds
 async def test_validation_error_not_retried_and_no_cooldown(monkeypatch): ...  # SubtitleValidationError/False 超限 → sleep 未调用, is_cooling False
 async def test_refresh_called_with_consume_path(monkeypatch): ...  # spy refresh_external_subtitle 断言 consume_path == 落盘目标
 
@@ -687,7 +731,18 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
         self._placeholder_specs = placeholder_specs
     def _placeholders(self) -> Mapping[str, PluginPlaceholder]:
         return self._placeholder_specs() if self._placeholder_specs is not None else {}
+    async def _retry[T](self, operation: Callable[[], Awaitable[T]]) -> T:
+        attempts = len(_TRANSPORT_RETRY_DELAYS) + 1
+        for index in range(attempts):
+            try:
+                return await operation()
+            except RequestError:
+                if index == attempts - 1:
+                    raise
+                await asyncio.sleep(_TRANSPORT_RETRY_DELAYS[index])
+        raise AssertionError("unreachable")
 ```
+`_retry` 只捕获 `RequestError`；`SubtitleQuotaExceededError`/`SubtitleValidationError`/`SubtitleSourceError`/其它异常立即穿透。调用方在 `_retry` 最终抛出 `RequestError` 时调用 `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)` 并记 warning；测试 monkeypatch `amane.handlers.subtitle_fetch.asyncio.sleep`。
 
 处理流程逐条照 §5：
 
@@ -695,9 +750,9 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
 2. `media_files = await repo.get_media_by_metadata_id(payload.metadata_id)`；空 → `TaskResult(success=True, result=SubtitleFetchResult(metadata_id=..., skipped="no_media"))`。
 3. 生效 `existing_policy` / `translate_foreign`（payload None 继承 `self._hot.subtitle`）；`configured = [c for c in self._hot.subtitle.sources if c.enabled and c.allow_download]`；空 → False `"未启用可用字幕源"`；`sources = build_subtitle_sources(self._web_client, configured)`；再过滤 `not self._state.is_cooling(source.config.id, cookie=source.config.cookie)`；空 → False `"字幕源冷却中，请稍后再试或更换/填写 Cookie"`。
 4. 逐 media 解析 library（None → failed("媒体库不存在")）；`rules = await self._parse_rules.for_library(media.library_id) if self._parse_rules is not None else None`；`file_info = parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=rules)`；`actor_genders = {a.name: a.gender for a in await self._repo.get_actors_by_names(metadata.actors)}`；`naming = await ConfigResolver(self._hot, self._repo).resolve(NamingConfig, scope=library, library=library)`；`target = resolve_subtitle_path(library, metadata, Path(f"{Path(media.path).stem}.srt"), video_dir=Path(media.path).parent, link_dir=..., link_name=..., video_name=Path(media.path).stem, video_dest=Path(media.path), source_path=Path(media.path), file_info=file_info, safe_dirs=self._safe_dirs, actor_genders=actor_genders, naming=naming, placeholders=self._placeholders(), category_mapping=naming.category_mapping, category_rules=naming.category_rules)`；`link_dir/link_name` 仅当 `media.link_path` 非空且 `Path(link_path).exists()`；`resolve_subtitle_path` 抛 `ValueError` → 该文件 failed。`existing_policy == "skip"` 时：`target.exists()` 或 `await discover_subtitles(Path(media.path), library.subtitle_extensions, file_info)` 非空，或目标目录 ≠ 视频目录且 `await discover_subtitles(target, library.subtitle_extensions, file_info)` 非空 → skipped("existing")。全部 skipped → success True + files。
-5. 有写入文件时收集候选：逐可用源 `await self._retry(lambda: source.search(metadata.number))`；`SubtitleQuotaExceededError` → `self._state.cooldown(id, c.quota_cooldown_seconds, cookie=c.cookie)`, warning, 跳过该源剩余候选；`RequestError` 重试用尽 → `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`, warning；其它异常 warning。`_retry` 捕获 `RequestError`（源的所有 HTML GET 与 `download_bounded` 都以 `max_attempts=1` 发一次，重试预算只在 handler），按 `_TRANSPORT_RETRY_DELAYS` `await asyncio.sleep(delay)` 重试 2 次，最后一次仍失败则抛出并由调用方 `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`。`SubtitleValidationError`/`SubtitleSourceError`（超限、HTML、非 SRT、ref 非法）不重试、不设冷却，只记 warning 并继续下一候选。
+5. 有写入文件时收集候选：逐可用源 `await self._retry(lambda: source.search(metadata.number))`；`SubtitleQuotaExceededError` → `self._state.cooldown(id, c.quota_cooldown_seconds, cookie=c.cookie)`, warning, 跳过该源剩余候选；`RequestError` 重试用尽 → `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`, warning；其它异常 warning。`_retry` 捕获 `RequestError`（源的所有 HTML GET 与 `download_bounded` 都以 `max_attempts=1` 发一次，重试预算只在 handler），按 `_TRANSPORT_RETRY_DELAYS` `await asyncio.sleep(delay)` 重试 2 次，最后一次仍失败则抛出并由调用方 `self._state.cooldown(id, c.cooldown_seconds, cookie=c.cookie)`；流读取阶段中断已由 `download_bounded` 归一为 `RequestError` 进入同一重试/冷却路径。`SubtitleValidationError`/`SubtitleSourceError`（超限、HTML、非 SRT、ref 非法）不重试、不设冷却，只记 warning 并继续下一候选。
    分档尝试（§5.1）：档1 `NATIVE_CHINESE` 且语言 ∈ {ZH,ZH_CN,ZH_TW}，排序键 `(chinese_language_rank(language, preference), source_index, score is None, -(score or 0.0), original_index)`；档2 仅 `translate_foreign` 生效且候选语言 ∈ {JA,EN}，排序 `(0 if JA else 1, source_index, score is None, -(score or 0.0), original_index)`；`translator is None` 跳过档2并记 warning；档3 `MACHINE` 按 `(source_index, original_index)`。逐候选 `download`（同样 `_retry`）→ `validate`（源内完成）→（档2）翻译 → 第一个成功的候选落盘；候选失败 warning 继续；`SubtitleQuotaExceededError` 设冷却并跳过该源剩余候选；`RequestError` 用尽设 `cooldown_seconds`。轮完无成功时按 §7：全部失败 → `TaskResult(success=False, error="字幕下载或校验全部失败", result=SubtitleFetchResult(..., files=[每文件 failed(reason=...)])`；无候选或仅 LLM 不可用 → success True + `skipped="no_candidate"` / `skipped="llm_unavailable"`（仅当档2候选存在、translate_foreign 生效、translator None 且档3无候选时用 llm_unavailable）。
-   翻译：`parse_srt(text)` → `chunk_srt(cues)`（默认 200 cue/200,000 字符）→ 每块 `render_srt` 交 `translator.translate_subtitle(chunk_text, language_preference)` → None/异常/解析失败 → 该候选翻译失败；`apply_translated_chunk` → 合并 cues → `render_srt` → `validate_srt_text`。
+   翻译：`parse_srt(text)` → `chunk_srt(cues)`（默认 200 cue/200,000 字符）→ 每块 `render_srt` 交 `translator.translate_subtitle(chunk_text, language_preference)` → None/异常/解析失败 → 该候选翻译失败；`apply_translated_chunk` → 合并 cues → `validate_srt_text(render_srt(...))`。
    落盘：每个需写文件用同目录 `tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")` 写 UTF-8 文本后 `os.replace(tmp, target)`；异常清理 tmp 并该文件 `failed(reason=...)`，不影响其它文件。写入成功 outcome `SubtitleFileOutcome(media_file_id=media.id, status="written", path=str(target))`。
 6. 每个 written 文件调用 `await refresh_external_subtitle(self._repo, media, library, consume_path=target)`；异常记 warning 不改 outcome。结果 `SubtitleFetchResult` 填 `metadata_id`、命中 `source_id`、`language`（档1 候选语言；档2 目标 `language_preference`；档3 候选语言）、`origin`、`translated`（仅档2 True）、`raw_language`、`files`、`skipped`；按表 above 设置 success/error（至少一个 written 或 skipped 成功 → success True；无 written 且有 failed → False）。
 
@@ -853,4 +908,5 @@ git commit -m "docs(subtitle): 字幕中心开发文档与决策记录"
 - **类型一致性**：`SubtitleLanguage` / `SubtitleOrigin`（任务 2）→ 任务 4 结果模型 → 任务 6/7 候选 → 任务 8 结果赋值；`SubtitleSourceState`（任务 2）→ 任务 8/9；`SubtitleSourceConfig`（任务 1）→ 任务 6/7 构造；`download_bounded` / `has_subtitle_in_dir` / `refresh_external_subtitle(consume_path)`（任务 5）→ 任务 6/7/8。
 - **审查重点**：5 条各自在任务 1/6+7/2+8+9/5+8/3+5+6+8 有对应断言测试；无未覆盖项。
 - **review-R0004 P3**：`has_latin` 区间已在任务 3 排除 `×`/`÷` 并测；失败文案保持设计原文「字幕下载或校验全部失败」。
+- **计划 R2 修复**：`download_bounded` 流读取 `CurlError`/`TimeoutError`/`RequestError` 归一为 `RequestError` 并清理 dest；`_download_bounded` 的 `max_attempts` 参数化（仅 `download_bounded` 传 1，legacy `download` 不变）；测试改用记录型失败会话并补流中断用例；handler `_retry` 给出泛型签名/实现；`validate_srt_text` 公开签名；`template_overrides` 测试从空状态开始。
 - **计划 R1 修复**：任务 2 增加统一 `_get_text`/`_download` 包装（限速 + `max_attempts=1`）；任务 5 `download_bounded` 传播 `RequestError` 并清理 dest；任务 6/7 所有出站经包装；任务 8 `parse_rules` 可空回退、`actor_genders`/`_placeholders` 有明确来源、测试显式注入 provider，补路径/模板/无番号/robots/限速/真实 `download_bounded` 失败用例；任务 9 固定路由函数名；任务 4 补 retry 克隆测试。
