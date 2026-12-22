@@ -16,6 +16,7 @@ from ..crawlers.base import CrawlerProfile
 from ..crawlers.factory import CrawlerFactory
 from ..crawlers.http import HttpClient
 from ..crawlers.r18dev import R18Database
+from ..crawlers.subtitle import SubtitleSourceState
 from ..db.models import TaskType
 from ..db.parse_rules import ParseRuleProvider
 from ..enums import BrowserBackendName, BrowserMode, SiteName
@@ -34,6 +35,7 @@ from ..handlers import (
     ScrapeHandler,
     SemanticBenchmarkHandler,
     SemanticIndexHandler,
+    SubtitleFetchHandler,
     UpscaleHandler,
 )
 from ..library import InventoryStore
@@ -257,6 +259,7 @@ class AppRuntime:
     browser: BrowserPool | None = None
     r18_handle: R18Handle | None = None
     parse_rules: ParseRuleProvider | None = None
+    subtitle_source_state: SubtitleSourceState = field(default_factory=SubtitleSourceState)
 
     _r18_config: R18Config | None = field(default=None, repr=False)
     _browser_key: tuple[BrowserConfig, str | None] | None = field(default=None, repr=False)
@@ -327,6 +330,9 @@ class AppRuntime:
         hot = self.config.hot
         paused = self.worker.is_paused
 
+        # 字幕源冷却按 cookie 指纹对账: 保存/更换/清除 Cookie 后冷却即失效
+        self.subtitle_source_state.reconcile({source.id: source.cookie for source in hot.subtitle.sources})
+
         # 日志级别即时生效, 无需重建
         logging.getLogger("amane").setLevel(hot.logging.level)
 
@@ -386,6 +392,7 @@ class AppRuntime:
                 inventory_store=self.inventory_store,
                 semantic=self.semantic,
                 parse_rules=self.parse_rules,
+                subtitle_source_state=self.subtitle_source_state,
             ),
             concurrency=hot.worker.concurrency,
             poll_interval=hot.worker.poll_interval,
@@ -595,6 +602,7 @@ def build_handlers(
     library_locks: LibraryTaskLocks | None = None,
     inventory_store: InventoryStore | None = None,
     parse_rules: ParseRuleProvider | None = None,
+    subtitle_source_state: SubtitleSourceState | None = None,
 ) -> dict[TaskType, TaskHandler[Any, Any]]:
     # 未启用/缺密钥时 translator 为 None, ScrapeHandler 跳过翻译.
     # 经 _rebuild() 热重载; 代理沿用 network.proxy.
@@ -614,6 +622,9 @@ def build_handlers(
     )
     if library_locks is None:
         library_locks = LibraryTaskLocks()
+    # 字幕源冷却状态是会话级的, 热重载时复用同一实例 (缺省自建只服务精简构造/测试).
+    if subtitle_source_state is None:
+        subtitle_source_state = SubtitleSourceState()
     # 缺省自建只服务精简构造 (测试); 生产必须传入 AppRuntime 的那一份, 否则扫描写进的清单
     # 不在面板读取的存放里, 删除任务只会得到「清单不存在」.
     if inventory_store is None:
@@ -669,6 +680,16 @@ def build_handlers(
         TaskType.RESCRAPE: RescrapeHandler(repo),
         TaskType.SEMANTIC_INDEX: SemanticIndexHandler(semantic),
         TaskType.SEMANTIC_BENCHMARK: SemanticBenchmarkHandler(semantic),
+        TaskType.SUBTITLE_FETCH: SubtitleFetchHandler(
+            repo,
+            hot,
+            web_client,
+            safe_dirs,
+            parse_rules=parse_rules,
+            translator=translator,
+            subtitle_source_state=subtitle_source_state,
+            placeholder_specs=placeholder_specs,
+        ),
     }
     # state_dir 缺省回退 cwd/data (精简构造场景).
     handlers[TaskType.R18_IMPORT] = R18ImportHandler(

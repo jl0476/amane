@@ -51,6 +51,9 @@ TARGET_LANG_PLACEHOLDER = "{target_lang}"
 
 _DEFAULT_SYSTEM_PROMPT = f"你是专业的影视元数据翻译. 将用户提供的文本翻译为{TARGET_LANG_PLACEHOLDER}."
 
+_SUBTITLE_SYSTEM_PROMPT = "你是专业字幕翻译. 将用户提供的 SRT 字幕翻译为{target_lang}. 保留 SRT 序号、时间轴与正文结构, 只输出译文本身, 不要解释或附加内容."
+"""字幕翻译提示词固定内置: 不开放配置, 字幕结构约束不可被自定义提示词覆盖."""
+
 _OUTPUT_CONSTRAINT = "只输出译文本身, 不要解释、不要引号、不要附加任何内容."
 
 
@@ -133,6 +136,18 @@ class LLMTranslator:
             return converted if converted != text else None
 
         return None
+
+    async def translate_subtitle(self, text: str, target: Language) -> str | None:
+        """整段 SRT 字幕翻译: 固定内置提示词, 单轮请求, 不经缓存与并发合并.
+
+        供字幕任务按 cue 分块逐块调用; 返回 ``None`` 表示请求失败或无内容, 调用方放弃该候选.
+        不做中文变体分流: 字幕原文是哪语种就译哪语种, 序号/时间轴由调用方重拼保全.
+        """
+        text = text.strip()
+        if not text:
+            return None
+        system = _SUBTITLE_SYSTEM_PROMPT.replace(TARGET_LANG_PLACEHOLDER, _LANG_NAME[target])
+        return await self._ask(system_prompt=system, user_prompt=text)
 
     async def _translate_llm(
         self, text: str, target: Language, field: MetadataField, system_prompt: str, *, use_cache: bool
