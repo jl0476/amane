@@ -1,6 +1,6 @@
 # 字幕中心（在线字幕源 + AI 翻译原轴）设计
 
-> 日期: 2026-12-22（rev3，依 review-R0002 修订） · 状态: 待审核
+> 日期: 2026-12-22（rev4，依 review-R0003 修订） · 状态: 待审核
 > 来源: MDC-NG v1.44.2 对照（`.research/mdc/v1433` 与 `.research/mdc/v1442/README.md`）；在线字幕源实测 `.research/mdc/v1442/subtitle-source-research.md`。
 > 已定决策：两个在线源（AVSubtitles + SubtitleCat）+ AI 翻译外语原轴；不做视频内嵌字幕提取；zh 不区分简繁照原样；应用后只刷新标记不联动改名；入口=详情页单条 + 媒体表批量；AI 译文只落译文不落原轴；**AVSubtitles 保留但需显式确认（robots 禁止下载端点，见 §3.1/§4.1）**。
 
@@ -25,7 +25,7 @@
 | P2-10 限流/冷却 | §3.1/§4/§7：`rate_limit`/`cooldown_seconds` 配置、进程内源冷却状态（runtime 持有）、AVSubtitles 配额冷却文案不承诺精确时间 |
 | P3-01..05 | §2 事实纠正（`_EXCLUSIVE_FIELDS` 只接受整数键且给路径；`translate` 的 `field` 用途；`default(...)` 改 `default_factory`；`SubtitleOrigin` 定义位置）；§7 跳过/成功语义表；§8 测试补全；§9 文档补 `llm.md`/`observability.md`/robots；§3.1/§4 配置校验与 `ref` 结构 |
 
-- **rev3（本次，依 review-R0002：P1=0、P2×4、P3×5）**：
+- **rev3（依 review-R0002：P1=0、P2×4、P3×5）**：
 
 | ID | 处理 |
 |---|---|
@@ -38,6 +38,17 @@
 | P3-08 | §5.3 `parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=parse_rules_for(library.id))`；`repo.get_library` 为 None → 该文件 `failed(reason="媒体库不存在")`；§3.3/§6 列出 handler 注入项（`repo`/`hot`/`web_client`/`safe_dirs`/`parse_rules`/`translator`/`subtitle_source_state`/`placeholder_specs`） |
 | P3-09 | §8 增补各新路径断言；修正「仅搜索结果不参与」为「启用但未允许下载时不参与（不发请求）」；前端穷举补 `task-result-panel.tsx` 与 `tasks.json` 键 |
 | P3-10 | §3.1 写清 PATCH 归一：按来源 `id` 匹配现有 cookie（非下标）、`_deep_merge` 为两级合并所以 `subtitle.sources` 列表须整体回传、对以 `"***"` 回传的条目回填已存 cookie、列表外删除即丢弃 cookie；cookie 仅 `kind=avsubtitles` 合法、`allow_machine_translated` 仅 `subtitlecat` 合法；补顺序变化/清空/重载测试 |
+
+
+- **rev4（本次，依 review-R0003：P1=0、P2×1、P3×4）**：
+
+| ID | 处理 |
+|---|---|
+| P2-12（新） | §4.4 冷却状态按 `(source_id, cookie 指纹)` 记录；`SubtitleSourceState` 增加 `reconcile(cookies)` / `clear(source_id)`，`_rebuild()` 对 cookie 发生变化（含匿名↔已配置）的源清除冷却，`is_cooling(source_id, cookie)` 对指纹不符也视为未冷却；§4.1 文案改为「填写并保存 Cookie 后立即生效」；§5 第 3 步与 §7 区分「未启用」与「全部冷却中」两种错误；§8 加「匿名限额→保存 Cookie→重建→下一任务可尝试」与错误区分用例 |
+| P3-11 | §4.2 `-orig.srt` 语言判定改用新增 `utils/language.py::has_latin`（拉丁字母区间，非 `has_letter`）；韩文/西里尔文原轴 → OTHER 且不作为原生中文；§8 加对应表测试 |
+| P3-12 | §5.1 明确候选级下载/校验/翻译失败只记 warning、不产生文件 outcome，全部候选/档失败才把该文件置 `failed`；§5.2 明确 200,000 字符是**单块**上限，单候选翻译失败按 §5.1 回退下一候选；§8 加「首候选翻译失败→下一候选成功→无 failed」用例 |
+| P3-13 | §4 文件清单补 `state.py`（`SubtitleSourceState` 定义处）；§5.3 `rules` 改用 `await parse_rules.for_library(media.library_id)`（避开 `Library.id` 可选）；§6 设置页字段补 `quota_cooldown_seconds`；§5.4 `consume_path` 统一表述为实际落盘目标字幕文件路径（非 `link_path` 本身） |
+| P3-14 | §5 第 4 步 skip 检测目录补目标目录：目标文件存在，或视频目录/目标目录（不同时）经 `discover_subtitles` 命中属于该视频的字幕；无番号多视频同目录的 `_belongs` 歧义沿用整理发现既有口径（列为非目标）；§8 加链接/自定义目录不同名字幕与无番号歧义用例 |
 
 ## 1. 目标
 
@@ -56,6 +67,7 @@
 - `.ass`/`.ssa` 等非 SRT 字幕（本次只接受并处理 `.srt`）；
 - 字幕时长校验（不做；仅番号 / 结构与编码校验）；
 - 质量过滤（调研所列「过滤 Draft/Wrong/低可靠性、混语/乱码、Transub 机器生成」本次均不做；仅做番号/编码/SRT 结构校验与 `allow_machine_translated` 开关）。
+- 不改进 `organize/subtitles.py::discover_subtitles` 对「视频与同目录字幕都无番号」时按 CD 归属的既有回退口径（整理发现与字幕跳过判定同源沿用）。
 
 ## 2. 现状事实（设计依据，已对照源码）
 
@@ -180,7 +192,7 @@ class SubtitleLanguage(StrEnum):
 
 ## 4. 字幕源接口
 
-`crawlers/subtitle/`：`models.py`（`SubtitleCandidate`/`SubtitleLanguage`/`SubtitleOrigin`/`SubtitleFile`）、`base.py`（`SubtitleSource` ABC）、`avsubtitles.py`、`subtitlecat.py`、`validator.py`。
+`crawlers/subtitle/`：`models.py`（`SubtitleCandidate`/`SubtitleLanguage`/`SubtitleOrigin`/`SubtitleFile`）、`base.py`（`SubtitleSource` ABC）、`avsubtitles.py`、`subtitlecat.py`、`validator.py`、`state.py`（`SubtitleSourceState`）。
 
 ```python
 class SubtitleOrigin(StrEnum):
@@ -211,14 +223,14 @@ class SubtitleFile(BaseModel):
 
 - `search(number)`：`GET /search_results.php?search=<number>`（查询番号形态：保留连字符；FC2 用 `FC2-<id>` 形）→ 仅取番号精确匹配的 movie 条目（按 slug/标题中提取的番号归一化相等）→ `GET /movie<id>/<slug>` → 解析 `/subtitles/<lang>/<subid>` 列表 → 返回候选（`language` 映射：`zh`→ZH、`ja`→JA、`en`→EN…；`origin`：中文→NATIVE_CHINESE，`ja`/`en`→NATIVE_FOREIGN；`ref={"movie": "/movie<id>/<slug>", "lang": "<lang>", "subid": "<subid>"}`；`title` 取条目名；`fmt` 非 `srt` 的候选过滤掉）。
 - `download(candidate)`：按 `ref.movie` 取字幕详情页（同会话）→ 取隐藏字段 `subid` + `revid` → `GET /download_page.php?subid=&revid=` → `GET /download_sub.php?subid=&revid=`（带 Referer、同 cookie/会话）→ zip 解压（§4.3）→ 取内部 `.srt`。
-- 限流/冷却：匿名每日 5 次；识别限额页（HTML 含 `Due to abuse, a download limit`）→ 设置本源配额冷却（§4.4），抛明确错误：「今日匿名下载额度已用完/受限；可在设置填写 AVSubtitles Cookie 解除限制，或稍后再试」（不承诺具体剩余次数/重置时刻）。
+- 限流/冷却：匿名每日 5 次；识别限额页（HTML 含 `Due to abuse, a download limit`）→ 设置本源配额冷却（§4.4），抛明确错误：「今日匿名下载额度已用完/受限；在设置填写并保存 AVSubtitles Cookie 后立即生效，或稍后再试」（不承诺具体剩余次数/重置时刻）。
 - 传输：TLS 断连/超时 → 退避重试 2 次（如 1s/2s）→ 仍失败 → 设本源短冷却并向上报错。
 - 未勾 `allow_download` 时该源不参与（不构造请求）。
 - **robots 记录**：下载端点被 Disallow——见 §3.1 的显式确认开关与文案。
 
 ### 4.2 SubtitleCat 源（`subtitlecat.py`）
 
-- `search(number)`：`GET /index.php?search=<number>` → 解析 `/subs/<folder>/<file>.html` 条目 → **按番号精确匹配过滤**（剔除 `SSIS-328-123` 类噪声）→ 解析该条目页语言文件链接（`<name>-<lang>.srt` 与原轴 `-orig.srt`）→ 返回候选（`language` 由文件名 lang 归一；**`-orig.srt` 文件名无语言码**，用 `utils/language.py` 的最小启发式采样正文前 2000 字判定：含假名→JA、含汉字且无假名→ZH、仅拉丁字母→EN、其它→OTHER（`raw_language="orig"`）；判不准时按 OTHER 且不作为原生中文候选；`machine` 候选仅当 `allow_machine_translated` 为真时返回，`origin=MACHINE`；`ref={"folder","name","lang"}`）。
+- `search(number)`：`GET /index.php?search=<number>` → 解析 `/subs/<folder>/<file>.html` 条目 → **按番号精确匹配过滤**（剔除 `SSIS-328-123` 类噪声）→ 解析该条目页语言文件链接（`<name>-<lang>.srt` 与原轴 `-orig.srt`）→ 返回候选（`language` 由文件名 lang 归一；**`-orig.srt` 文件名无语言码**，用 `utils/language.py` 的最小启发式采样正文前 2000 字判定：含假名→JA、含汉字且无假名→ZH、含拉丁字母→EN、其它→OTHER（`raw_language="orig"`）；拉丁字母判定用新增 `has_latin`（拉丁字母区间 `[A-Za-z\u00c0-\u024f\u1e00-\u1eff]`，不用任意文字的 `has_letter`，因此韩文/西里尔文原轴落 OTHER）；判不准时按 OTHER 且不作为原生中文候选；`machine` 候选仅当 `allow_machine_translated` 为真时返回，`origin=MACHINE`；`ref={"folder","name","lang"}`）。
 - `download(candidate)`：`GET /subs/<folder>/<name>-<lang>.srt`（或 orig）。
 - 限流：突发请求断 TLS → 退避重试 2 次；仍失败 → 本源冷却 `cooldown_seconds` 并记警告。
 
@@ -234,9 +246,10 @@ class SubtitleFile(BaseModel):
 ### 4.4 限流与冷却状态（P2-10）
 
 - 每源 `AsyncLimiter(1, 1/rate_limit)`（配置在 §3.1）。
-- **状态归属（P2-10）**：`AppRuntime` 新增会话级字段 `subtitle_source_state: SubtitleSourceState`（`app/runtime.py`；与 `translation_cache`/`translation_coalescer` 同层），bootstrap 创建一次；`build_handlers(...)` 新增参数 `subtitle_source_state` 并传给 `SubtitleFetchHandler`；`_rebuild()` 每次重建把**同一实例**传入（热重载保留冷却状态），进程重启清空。`SubtitleSourceState` 提供 `is_cooling(source_id) -> bool` 与 `cooldown(source_id, seconds)`（存 `cooldown_until: float`）。
-- AVSubtitles 配额冷却：触发限额页 → 设 `cooldown_until = now + quota_cooldown_seconds`（§3.1 配置字段，默认 3600s，`ge=0 le=86400`；保守，不依赖站点未验证的重置时区）；UI 文案不显示倒计时/剩余次数，仅提示可填 Cookie 解除。
-- 突发断连：重试 2 次仍失败 → 冷却 `cooldown_seconds`（§3.1 默认 60s）。
+- **状态归属（P2-10）**：`SubtitleSourceState` 定义在 `crawlers/subtitle/state.py`；`AppRuntime` 新增会话级字段 `subtitle_source_state: SubtitleSourceState`（`app/runtime.py`；与 `translation_cache`/`translation_coalescer` 同层），bootstrap 创建一次；`build_handlers(...)` 新增参数 `subtitle_source_state` 并传给 `SubtitleFetchHandler`；`_rebuild()` 每次重建把**同一实例**传入（热重载保留冷却状态），进程重启清空。
+- **冷却按 Cookie 指纹区分（P2-12）**：状态按 `source_id` 存 `(cooldown_until: float, cookie_fp: str)`，`cookie_fp = sha256(cookie.encode()).hexdigest()`，匿名用 `cookie_fp="anon"`（不存明文）。接口：`is_cooling(source_id, *, cookie: str | None) -> bool`（指纹不符即视为未冷却）、`cooldown(source_id, seconds, *, cookie: str | None) -> None`、`clear(source_id) -> None`、`reconcile(cookies: Mapping[str, str | None]) -> None`（清除指纹与当前配置不符的源冷却）。`_rebuild()` 用新 `hot.subtitle.sources` 调 `reconcile`：保存/更换/清除该源 Cookie 后冷却即失效，下一任务可用新 Cookie 立即重试；`is_cooling` 的指纹校验再兜一层。
+- AVSubtitles 配额冷却：触发限额页 → `cooldown(source.id, quota_cooldown_seconds, cookie=source.cookie)`（§3.1 配置字段，默认 3600s，`ge=0 le=86400`；保守，不依赖站点未验证的重置时区）；UI 文案不显示倒计时/剩余次数，仅提示可填 Cookie 解除（保存后按上条指纹口径立即生效）。
+- 突发断连：重试 2 次仍失败 → `cooldown(source.id, cooldown_seconds, cookie=source.cookie)`（§3.1 默认 60s）。
 - 冷却/限流与现有 `net/http.py` 的 `RateLimiters/HostCooldowns` 独立（后者 host 来自 `scraping.site_config`，`subtitle` 不在其中）。
 
 ## 5. 处理流程
@@ -245,8 +258,8 @@ class SubtitleFile(BaseModel):
 
 1. `metadata = repo.get_metadata(metadata_id)`；无 → `TaskResult(success=False, error="元数据 X 不存在")`。
 2. `media_files = repo.get_media_by_metadata_id(metadata_id)`（按 `metadata_id` 取全部）；为空 → 成功 + `skipped="no_media"`。
-3. 生效选项：`existing_policy` / `translate_foreign` 按 §3.3 规则；可用源 = `sources` 中 `enabled && allow_download` 且未冷却者；无可用源 → `TaskResult(success=False, error="未启用可用字幕源")`。
-4. 逐 `MediaFile` 解析目标路径（§5.3）并判定 skip：`existing_policy=skip` 时，仅在**目标文件已存在**，或 `await discover_subtitles(Path(media.path), library.subtitle_extensions, file_info)` 返回非空（命中属于该视频自己的字幕：番号+CD 配对，`organize/subtitles.py::discover_subtitles`）→ 该文件 outcome = skipped("existing")。**不使用目录级 `media.has_external_subtitle`**（同目录其它影片的字幕会造成误判；该列只作为 UI 无字幕筛选标记与刷新写入）。记录需要写入的文件集合；全部 skipped → 成功 + `files=[...skipped]`。
+3. 生效选项：`existing_policy` / `translate_foreign` 按 §3.3 规则；配置可参与源 = `sources` 中 `enabled && allow_download` 者；可用源 = 其中 `not subtitle_source_state.is_cooling(source.id, cookie=source.cookie)` 者。无可用源时区分原因：配置可参与源为空 → `TaskResult(success=False, error="未启用可用字幕源")`；存在配置可参与源但全部冷却中 → `TaskResult(success=False, error="字幕源冷却中，请稍后再试或更换/填写 Cookie")`。
+4. 逐 `MediaFile` 解析目标路径（§5.3）并判定 skip：`existing_policy=skip` 时，仅在**目标文件已存在**，或 `await discover_subtitles(Path(media.path), library.subtitle_extensions, file_info)` 返回非空（扫描视频目录），或目标目录 ≠ 视频目录时 `await discover_subtitles(target_path, library.subtitle_extensions, file_info)` 返回非空（扫描链接/自定义目标目录；以目标路径为锚，`discover_subtitles` 只取 `parent` 且排除锚自身）→ 该文件 outcome = skipped("existing")。命中判据为属于该视频自己的字幕（`organize/subtitles.py::discover_subtitles` 的番号+CD 配对；无番号多视频同目录的 `_belongs` 歧义沿用该函数既有口径，见 §1 非目标）。**不使用目录级 `media.has_external_subtitle`**（同目录其它影片的字幕会造成误判；该列只作为 UI 无字幕筛选标记与刷新写入）。记录需要写入的文件集合；全部 skipped → 成功 + `files=[...skipped]`。
 5. 对需要写入的文件，按 §5.1 全局选择 1 个候选（同一番号，多集共用同一候选）；下载 → 校验 → 翻译（若需要）→ 写目标文件（§5.3）→ 对每个 written 文件 `refresh_external_subtitle`（§5.4）。
 6. 组装 `SubtitleFetchResult`。
 
@@ -260,14 +273,14 @@ class SubtitleFile(BaseModel):
    - **档 2 外语原轴**（仅当档 1 无可用候选且 `translate_foreign` 生效）：`NATIVE_FOREIGN` 按 `(language_rank: ja=0, en=1, source_index, score, 原序)` 取第 1 个；需 LLM（`LLMTranslator` 已启用且配置了 key），下载→翻译→校验译文；失败取下一个。若 LLM 未配置/未启用 → 不进此档（记 warning，若也无档 3 则 `skipped="llm_unavailable"`）。
    - **档 3 站点机翻**（仅当档 1、2 均无可用且源 `allow_machine_translated` 为真）：`MACHINE` 按 `(source_index, 原序)` 取第 1 个，下载→校验→直接落盘（`origin=MACHINE`）。
    - 都无 → `skipped="no_candidate"`（成功）。
-3. 同一候选下载/校验失败：记 warning，继续该档下一个候选；某档全部失败则进入下一档。
+3. 同一候选下载/校验/**翻译**失败：记 warning，继续该档下一个候选；某档全部失败则进入下一档。候选级失败只记日志（warning），**不产生**文件 outcome；仅当所有候选/档均失败时，该文件最终 outcome = `failed(reason=…)`；若后续候选成功则该文件 outcome = `written`，`files` 只有该最终状态（不出现中间 failed）。
 4. 多集共用同一候选（同一番号）；目标路径逐文件各自解析。
 
 ### 5.2 AI 翻译细节
 
 - 复用 `LLMConfig` 的模型/限速设施；在 `llm/translator.py` 新增 `LLMTranslator.translate_subtitle(text: str, target: Language) -> str | None`：固定内置 system prompt（「把字幕翻译为{target_lang}，保留 SRT 序号与时间轴结构，只输出译文」），**不使用** `MetadataField` / `field_prompts` / `translate_fields` / `field_language`；**不使用**译文缓存与合并器（避免改 `MetadataField` 类型与缓存表）。
 - 翻译目标 = `subtitle.language_preference`（`Language.ZH_CN` / `ZH_TW`）
-- 分块：按 SRT cue 边界（空行）分组，每块 ≤ 200 cue（`SUBTITLE_TRANSLATE_CHUNK_CUES=200`）且总字符 ≤ 200,000（超限 → 翻译失败报错，不落盘）；逐块翻译后按 cue 重拼；任一块返回空/异常 → 整体失败，**不落盘**并存 `failed` outcome。
+- 分块：按 SRT cue 边界（空行）分组，每块 ≤ 200 cue（`SUBTITLE_TRANSLATE_CHUNK_CUES=200`）且**单块**字符 ≤ 200,000（`SUBTITLE_TRANSLATE_CHUNK_CHARS=200000`；是单 chunk 上限而非整份字幕上限，整份按 cue 分块后逐块检查，单块超限即该候选翻译失败）；逐块翻译后按 cue 重拼；任一块返回空/异常 → 该候选翻译失败、**不落盘**，按 §5.1 回退下一候选；全部候选失败时该文件最终 outcome = `failed`。
 - 保留原 SRT 的序号/时间码，只替换正文文本（按 cue 序号匹配）；若解析/重拼校验失败 → 失败。
 - **不落盘原轴文件**；译文直接作为落盘 `.srt`。
 
@@ -284,7 +297,7 @@ class SubtitleFile(BaseModel):
 | `video_dest` | `Path(media.path)`（当前视频实际路径；`{video_relpath}` 相对库根计算） |
 | `link_dir` / `link_name` | `media.link_path` 非空**且其磁盘文件存在**时取该路径 parent / stem；否则 None（回退视频侧，同 NFO 重写读取侧口径 `api/routes/metadata.py::_rewrite_media_nfo`） |
 | `source_path` | `Path(media.path)` |
-| `file_info` | `parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=await parse_rules.for_library(library.id))`（与整理/附件写入同源，按库识别词） |
+| `file_info` | `parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=await parse_rules.for_library(media.library_id))`（与整理/附件写入同源，按库识别词；用 `media.library_id` 避开 `Library.id` 可选类型） |
 | `safe_dirs` | 与整理入口相同的 `safe_dirs` |
 | `actor_genders` | 与整理入口同源（`repo.get_actors_by_names(metadata.actors)` 的 gender 字典） |
 | `naming` | `ConfigResolver(config, repo).resolve(NamingConfig, scope=library, library=library)`（与 `resolve_effective_config` 的 naming 层同一调用） |
@@ -298,8 +311,8 @@ class SubtitleFile(BaseModel):
 
 ### 5.4 落盘后刷新标记
 
-- `handlers/_common.py::refresh_external_subtitle(repo, media, library, *, consume_path: Path | None = None)` 扩展：默认 `None` 只查 `Path(media.path)` 目录（既有行为不变）；传入 `consume_path`（写入目标路径，如链接模式的 `media.link_path`）时同时检测写入侧目录与视频目录，任一命中即写回 `True`（P2-11：原实现只扫 `media.path`，链接模式写到链接目录会漏）。
-- 任务对每个 written 文件调用 `refresh_external_subtitle(repo, media, library, consume_path=written_path)`（`written_path` 为实际落盘目标路径）；异常记 warning 不使任务失败。
+- `handlers/_common.py::refresh_external_subtitle(repo, media, library, *, consume_path: Path | None = None)` 扩展：默认 `None` 只查 `Path(media.path)` 目录（既有行为不变）；传入 `consume_path`（**实际落盘的目标字幕文件路径**，链接模式下位于 `media.link_path` 所在链接目录，不是 `media.link_path` 本身）时同时检测写入侧目录与视频目录，任一命中即写回 `True`（P2-11：原实现只扫 `media.path`，链接模式写到链接目录会漏）。
+- 任务对每个 written 文件调用 `refresh_external_subtitle(repo, media, library, consume_path=written_path)`（`written_path` 为该文件实际落盘的目标字幕文件路径）；异常记 warning 不使任务失败。
 - 链接模式写链接目录后须点亮标记；`link_path` 陈旧/不存在时按 §5.3 回退视频侧写入，`consume_path` 即该回退路径。
 
 ## 6. 入口与 API
@@ -309,7 +322,7 @@ class SubtitleFile(BaseModel):
 - 前端（P2-02）：
   - 元数据详情页：加「补字幕」按钮（提交单条任务）。
   - 元数据列表（媒体表）：加「补字幕」批量操作（`useIdSelection` 同 `batch/scrape` 模式）。
-  - 设置页新增「字幕」区：sources（启用/允许下载/cookie/allow_machine_translated/use_proxy/rate_limit/cooldown_seconds）、`translate_foreign_subtitles`、`language_preference`、`existing_policy`；AVSubtitles 允许下载旁的 robots 警示文案；cookie 输入保存后不回显。
+  - 设置页新增「字幕」区：sources（启用/允许下载/cookie/allow_machine_translated/use_proxy/rate_limit/cooldown_seconds/quota_cooldown_seconds）、`translate_foreign_subtitles`、`language_preference`、`existing_policy`；AVSubtitles 允许下载旁的 robots 警示文案；cookie 输入保存后不回显。
   - 任务类型穷举：`web/src/lib/exhaustive-maps.ts::TASK_TYPES`、`web/src/lib/task/display.ts::TASK_ICONS`；`web/src/components/task/task-result-panel.tsx` 的 `switch (result.type)` 新增 `subtitle_fetch` 分支（展示 source/language/origin/translated/files/skipped）；i18n `tasks.json`（zh-CN + en）补 `filters.subtitle_fetch` 与结果/跳过文案。
   - `api/routes/tasks.py::_task_titles` 对 `SUBTITLE_FETCH` 返回对应元数据的番号（批量取 `metadata.number`，仿现有批量查库）。
 - 生成物：`just generate` 重生成 OpenAPI/TS client。
@@ -319,7 +332,8 @@ class SubtitleFile(BaseModel):
 | 场景 | TaskResult.success | error | result.skipped | files |
 |---|---|---|---|---|
 | metadata 不存在 | False | "元数据 X 不存在" | — | [] |
-| 无 `enabled && allow_download` 且未冷却的源 | False | "未启用可用字幕源" | — | [] |
+| 无 `enabled && allow_download` 的源 | False | "未启用可用字幕源" | — | [] |
+| 有配置可参与源但全部冷却中 | False | "字幕源冷却中，请稍后再试或更换/填写 Cookie" | — | [] |
 | 无 `MediaFile` | True | — | "no_media" | [] |
 | 全部媒体已有字幕（skip） | True | — | — | 各 `skipped(reason="existing")` |
 | 全部候选档均无可用 | True | — | "no_candidate" | [] |
@@ -334,17 +348,17 @@ class SubtitleFile(BaseModel):
 
 ## 8. 测试
 
-- 源单测（fixture HTML）：AVSubtitles search 解析与精确番号过滤、download 流程（详情页→download_page→download_sub，zip 解压、`subid`/`revid`、同会话）；下载请求携带 Cookie/Referer；超限中止并清理临时文件；SubtitleCat search 解析与精确过滤、download；限额页识别；TLS 断连重试。
+- 源单测（fixture HTML）：AVSubtitles search 解析与精确番号过滤、download 流程（详情页→download_page→download_sub，zip 解压、`subid`/`revid`、同会话）；下载请求携带 Cookie/Referer；超限中止并清理临时文件；SubtitleCat search 解析与精确过滤、download；`-orig.srt` 语言判定表（假名→JA、汉字无假名→ZH、拉丁→EN、韩文→OTHER、西里尔文→OTHER）；限额页识别；TLS 断连重试。
 - 校验：编码探测、HTML 拒绝（BOM/空白前缀）、SRT 时间码校验、空内容、zip 上限/条目数/成员名/多 `.srt` 拒绝、超大下载（`download_bounded` 的 `max_bytes`）拒绝并删除临时文件、非 `.srt` 拒绝。
-- 选择与回退链：跨源（AVSubtitles 只有外语、SubtitleCat 有中文 → 选中文）；原生中文偏好排序（`ZH_CN` 偏好下 `ZH_CN` > `ZH` > `ZH_TW`）；`translate_foreign` 开/关、LLM 不可用 → `llm_unavailable`；站点机翻档；候选下载失败落到下一个。
+- 选择与回退链：跨源（AVSubtitles 只有外语、SubtitleCat 有中文 → 选中文）；原生中文偏好排序（`ZH_CN` 偏好下 `ZH_CN` > `ZH` > `ZH_TW`）；`translate_foreign` 开/关、LLM 不可用 → `llm_unavailable`；站点机翻档；候选下载失败落到下一个；首个翻译候选分块失败 → 下一候选成功 → 文件 `written` 且无 `failed` outcome；全部候选失败 → 该文件 `failed`。
 - 生效选项：配置 true/请求省略 → 生效；配置 false/请求显式 true → 生效；批量带覆盖字段。
-- 逐文件：同目录 A 有字幕、B 无字幕 → B 不被 skip（A 使 `has_external_subtitle` 为真也不影响 B）；目标已存在 skip；`discover_subtitles` 命中自身字幕（番号+CD）skip；overwrite 原子替换；多集多文件独立 outcome；无媒体文件 `no_media`。
+- 逐文件：同目录 A 有字幕、B 无字幕 → B 不被 skip（A 使 `has_external_subtitle` 为真也不影响 B）；目标已存在 skip；`discover_subtitles` 命中自身字幕（番号+CD）skip；链接/自定义目标目录已有不同名但属于该视频的字幕 → skip；无番号多视频同目录歧义沿用既有 `_belongs` 口径（用例记录行为）；overwrite 原子替换；多集多文件独立 outcome；无媒体文件 `no_media`。
 - 结果字段：三档 `source`/`language`/`origin`/`translated`/`raw_language` 按 §3.3 赋值表逐一断言。
 - 路径/命名：全局模板、库级 `subtitle_template` 覆盖、`ConfigResolver` 生效配置、链接模式 `link_dir/link_name`、自定义占位符；`link_path` 非空但磁盘文件不存在 → 回退视频侧；`repo.get_library` 返回 None → 文件 failed。
 - 刷新标记：视频侧字幕命中写回 True；链接模式写链接目录后点亮；`link_path` 陈旧回退视频侧；`refresh_external_subtitle` 的 `consume_path` 同时检查两目录且默认行为不变。
 - 任务接线：`TaskResultPayload` 校验（`tests/handlers/test_protocol.py`）、`build_handlers` 注册、`SUBTITLE_FETCH` 不可经 `POST /tasks` 提交、retry 克隆、`_EXCLUSIVE_FIELDS` 去重、`_task_titles`。
 - 脱敏：`redact_hot`/`needs_secrets_file` 表测试、`build_record_zip` 默认导出不含明文 cookie、`include_secrets=True` 可用、GET/PATCH `/config` 不回显且可清除。
-- 限流/冷却：`SubtitleSourceConfig` 校验（`quota_cooldown_seconds` `ge=0 le=86400`、`extra=forbid`）；per-source rate limit；冷却跳过（不发请求）；AVSubtitles 限额冷却用 `quota_cooldown_seconds`；SubtitleCat 断连冷却用 `cooldown_seconds`；`AppRuntime` 同一 `SubtitleSourceState` 跨 `_rebuild()` 保留，重建 handler 后冷却仍生效。
+- 限流/冷却：`SubtitleSourceConfig` 校验（`quota_cooldown_seconds` `ge=0 le=86400`、`extra=forbid`）；per-source rate limit；冷却跳过（不发请求）；AVSubtitles 限额冷却用 `quota_cooldown_seconds`；SubtitleCat 断连冷却用 `cooldown_seconds`；`AppRuntime` 同一 `SubtitleSourceState` 跨 `_rebuild()` 保留，重建 handler 后冷却仍生效；匿名限额冷却 → 保存 Cookie 触发 `apply_rebuild`（`reconcile`）→ `is_cooling` 为 false 且下一任务调用该源；换回匿名不复活旧冷却；`未启用` 与 `全部冷却中` 两种 error 区分。
 - robots：默认配置（avsubtitles enabled=false + allow_download=false）不发起下载端点请求；源启用但未允许下载时**不参与（不发请求）**；设置页与文档文案存在。
 - 前端：`pnpm check`（tsc + i18n:ci）；`task-result-panel.tsx` 新分支渲染；`tasks.json`（zh-CN + en）键齐全。
 - 协议：`TaskType`/`TaskResultPayload` 新增对前端 exhaustiveness 的影响测试（编译期由 `TASK_TYPES`/`TASK_ICONS` 保证）。
