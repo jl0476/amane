@@ -81,7 +81,8 @@
     "semantic_index": "Semantic index",
     "semantic_benchmark": "Benchmark",
     "actor_push": "Push actors",
-    "actor_mapping_sync": "Actor name mapping sync"
+    "actor_mapping_sync": "Actor name mapping sync",
+    "subtitle_fetch": "Fetch subtitles"
   },
   "logView": {
     "empty": "No logs",
@@ -179,7 +180,47 @@
     "actorMappingAliasesSkipped": "Aliases skipped {{value}}",
     "actorMappingNameConflict": "Name conflict {{value}}",
     "actorMappingRowsUpdated": "Rows fixed {{value}}",
-    "actorMappingNoticesTruncated": "{{value}} more notices not shown"
+    "actorMappingNoticesTruncated": "{{value}} more notices not shown",
+    "subtitle": {
+      "source": "Source {{value}}",
+      "language": {
+        "zh": "Chinese",
+        "zh_cn": "Simplified Chinese",
+        "zh_tw": "Traditional Chinese",
+        "ja": "Japanese",
+        "en": "English",
+        "other": "Other"
+      },
+      "originNativeChinese": "Native Chinese",
+      "originNativeForeign": "Foreign original",
+      "originMachine": "Machine translated",
+      "translated": "Machine translated",
+      "rawLanguage": "Source language {{value}}",
+      "skip": {
+        "no_media": "No media files linked to this film",
+        "no_candidate": "No subtitle candidates found",
+        "llm_unavailable": "LLM unavailable, machine translation skipped"
+      },
+      "files": {
+        "written": "Written {{count}}",
+        "written_one": "Written {{count}}",
+        "written_other": "Written {{count}}",
+        "skipped": "Skipped {{count}}",
+        "skipped_one": "Skipped {{count}}",
+        "skipped_other": "Skipped {{count}}",
+        "failed": "Failed {{count}}",
+        "failed_one": "Failed {{count}}",
+        "failed_other": "Failed {{count}}"
+      },
+      "fileStatus": {
+        "written": "Written",
+        "skipped": "Skipped",
+        "failed": "Failed"
+      },
+      "reason": {
+        "existing": "Subtitle file already exists"
+      }
+    }
   },
   "status": {
     "queued": "Queued",
@@ -204,7 +245,7 @@
       "semantic_index": "Semantic index",
       "semantic_benchmark": "Benchmark",
       "actor_push": "Push actors",
-    "actor_mapping_sync": "Actor name mapping sync"
+      "actor_mapping_sync": "Actor name mapping sync"
     },
     "cleanup": {
       "remove_missing_files": {

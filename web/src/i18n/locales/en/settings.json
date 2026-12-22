@@ -11,6 +11,7 @@
     "logging": "Logging",
     "sr": "Super Resolution",
     "llm": "LLM Translation",
+    "subtitle": "Subtitles",
     "watermark": "Watermark",
     "semantic": "Semantic Search",
     "common": "Organize",
@@ -788,6 +789,73 @@
           "trailer_urls": "Trailer",
           "extrafanart": "Stills",
           "score": "Score"
+        }
+      }
+    },
+    "subtitle": {
+      "sources": {
+        "label": "Online subtitle sources",
+        "description": "The list is replaced wholesale on save",
+        "$": {
+          "id": {
+            "label": "ID"
+          },
+          "kind": {
+            "label": "Kind",
+            "options": {
+              "avsubtitles": "AVSubtitles",
+              "subtitlecat": "SubtitleCat"
+            }
+          },
+          "name": {
+            "label": "Display name"
+          },
+          "enabled": {
+            "label": "Enabled",
+            "description": "Enabled sources participate in subtitle lookups"
+          },
+          "allow_download": {
+            "label": "Allow download",
+            "description": "Opt in to request the source's download endpoints; AVSubtitles' robots.txt forbids its download and translation endpoints (/download_page.php, /download_sub.php); opting in means you acknowledge that restriction and proceed at your own risk"
+          },
+          "use_proxy": {
+            "label": "Use proxy"
+          },
+          "rate_limit": {
+            "label": "Requests per second"
+          },
+          "cooldown_seconds": {
+            "label": "Cooldown (seconds)"
+          },
+          "quota_cooldown_seconds": {
+            "label": "Quota cooldown (seconds)"
+          },
+          "cookie": {
+            "label": "Cookie",
+            "description": "Only supported by AVSubtitles; not echoed back after saving, clear with an empty value"
+          },
+          "allow_machine_translated": {
+            "label": "Allow machine translation",
+            "description": "Accept site machine-translated subtitles as a fallback (subtitlecat only)"
+          }
+        }
+      },
+      "translate_foreign_subtitles": {
+        "label": "Machine-translate foreign subtitles",
+        "description": "Foreign-language subtitles are machine-translated via LLM before being written"
+      },
+      "language_preference": {
+        "label": "Language preference",
+        "options": {
+          "zh_cn": "Simplified Chinese",
+          "zh_tw": "Traditional Chinese"
+        }
+      },
+      "existing_policy": {
+        "label": "Existing subtitles",
+        "options": {
+          "skip": "Skip",
+          "overwrite": "Overwrite"
         }
       }
     },

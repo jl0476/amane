@@ -4,6 +4,7 @@ import {
   IconCloudUpload,
   IconDatabase,
   IconEraser,
+  IconFileText,
   IconFolder,
   IconGauge,
   IconRefresh,
@@ -44,6 +45,7 @@ export const TASK_ICONS: Record<TaskType, Icon> = exhaustiveRecord<TaskType>()({
   semantic_benchmark: IconGauge,
   actor_push: IconCloudUpload,
   actor_mapping_sync: IconUserEdit,
+  subtitle_fetch: IconFileText,
 });
 
 const EMPTY_CHILD_STATUS: Required<TaskChildStatusCounts> = {

@@ -70,7 +70,9 @@
   },
   "actions": {
     "scrape": "Re-scrape",
+    "subtitle": "Fetch Subtitles",
     "batchScrape": "Batch Re-scrape",
+    "batchSubtitle": "Batch Fetch Subtitles",
     "batchDelete": "Batch Delete",
     "confirmBatchDeleteTitle": "Delete selected films?",
     "confirmBatchDeleteDesc_one": "This will permanently delete the selected films",

@@ -71,7 +71,8 @@
     "semantic_index": "语义索引",
     "semantic_benchmark": "性能测试",
     "actor_push": "推送演员",
-    "actor_mapping_sync": "演员名映射同步"
+    "actor_mapping_sync": "演员名映射同步",
+    "subtitle_fetch": "补字幕"
   },
   "logView": {
     "empty": "暂无日志",
@@ -152,7 +153,41 @@
     "actorMappingAliasesSkipped": "别名跳过 {{value}}",
     "actorMappingNameConflict": "撞名跳过 {{value}}",
     "actorMappingRowsUpdated": "校正行 {{value}}",
-    "actorMappingNoticesTruncated": "另有 {{value}} 条通知未展示"
+    "actorMappingNoticesTruncated": "另有 {{value}} 条通知未展示",
+    "subtitle": {
+      "source": "来源 {{value}}",
+      "language": {
+        "zh": "中文",
+        "zh_cn": "简体中文",
+        "zh_tw": "繁体中文",
+        "ja": "日语",
+        "en": "英语",
+        "other": "其它"
+      },
+      "originNativeChinese": "原生中文",
+      "originNativeForeign": "外语原轴",
+      "originMachine": "机翻",
+      "translated": "已机翻",
+      "rawLanguage": "来源声明语言 {{value}}",
+      "skip": {
+        "no_media": "该影片没有关联的媒体文件",
+        "no_candidate": "没有可用的字幕候选",
+        "llm_unavailable": "LLM 不可用, 无法机翻"
+      },
+      "files": {
+        "written": "已写入 {{count}}",
+        "skipped": "跳过 {{count}}",
+        "failed": "失败 {{count}}"
+      },
+      "fileStatus": {
+        "written": "已写入",
+        "skipped": "跳过",
+        "failed": "失败"
+      },
+      "reason": {
+        "existing": "已有字幕文件"
+      }
+    }
   },
   "status": {
     "queued": "排队中",
@@ -176,7 +211,7 @@
       "semantic_index": "语义索引",
       "semantic_benchmark": "性能测试",
       "actor_push": "推送演员",
-    "actor_mapping_sync": "演员名映射同步"
+      "actor_mapping_sync": "演员名映射同步"
     },
     "cleanup": {
       "remove_missing_files": {

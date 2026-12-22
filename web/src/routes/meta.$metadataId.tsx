@@ -24,6 +24,7 @@ import {
   IconCheck,
   IconCrop,
   IconExternalLink,
+  IconFileText,
   IconFolders,
   IconGitMerge,
   IconLock,
@@ -53,6 +54,7 @@ import {
   listMetadataQueryKey,
   setMetadataLocksMutation,
   submitTaskMutation,
+  subtitleMetadataMutation,
   updateMetadataMutation,
 } from "@/client/@tanstack/react-query.gen";
 import { getMetadataSchema } from "@/client/sdk.gen";
@@ -238,6 +240,20 @@ function TitleDetailPage() {
       notifications.show({ message: t("common:toast.metadataDeleted"), color: "blue" });
       void queryClient.invalidateQueries({ queryKey: listMetadataQueryKey() });
       void navigate({ to: "/meta" });
+    },
+    onError: (err) =>
+      notifications.show({
+        message: extractErrorMessage(err, t("common:toast.operationFailed")),
+        color: "red",
+      }),
+  });
+
+  const subtitleMutation = useMutation({
+    ...subtitleMetadataMutation(),
+    onSuccess: () => {
+      notifications.show({ message: t("common:toast.subtitleStarted"), color: "blue" });
+      invalidateDetail();
+      void queryClient.invalidateQueries({ queryKey: listMetadataQueryKey() });
     },
     onError: (err) =>
       notifications.show({
@@ -868,6 +884,15 @@ function TitleDetailPage() {
                 </Menu.Item>
               </Menu.Dropdown>
             </Menu>
+            <Button
+              size="xs"
+              variant="light"
+              leftSection={<IconFileText size={14} />}
+              loading={subtitleMutation.isPending}
+              onClick={() => subtitleMutation.mutate({ path: { metadata_id: id }, body: {} })}
+            >
+              {t("actions.subtitle")}
+            </Button>
             <Button
               size="xs"
               variant="light"

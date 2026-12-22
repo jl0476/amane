@@ -14,7 +14,14 @@ import {
   type MantineBreakpoint,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconArrowMerge, IconDots, IconRefresh, IconTag, IconTrash } from "@tabler/icons-react";
+import {
+  IconArrowMerge,
+  IconDots,
+  IconFileText,
+  IconRefresh,
+  IconTag,
+  IconTrash,
+} from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -23,6 +30,7 @@ import {
   batchDeleteMetadataMutation,
   batchMetadataUserTagsMutation,
   batchScrapeMetadataMutation,
+  batchSubtitleMetadataMutation,
   deleteMetadataMutation,
   getMetadataQueryKey,
   listFacetsOptions,
@@ -229,6 +237,25 @@ export function MetaTable({
       }),
   });
 
+  const batchSubtitle = useMutation({
+    ...batchSubtitleMetadataMutation(),
+    onSuccess: (res) => {
+      notifications.show({
+        message: t("common:toast.batchSubtitleStarted", {
+          count: res.submitted,
+        }),
+        color: "blue",
+      });
+      clear();
+      invalidate();
+    },
+    onError: (err) =>
+      notifications.show({
+        message: extractErrorMessage(err, t("common:toast.operationFailed")),
+        color: "red",
+      }),
+  });
+
   async function handleBatchDelete() {
     const ok = await confirm({
       title: t("actions.confirmBatchDeleteTitle"),
@@ -290,7 +317,11 @@ export function MetaTable({
   });
 
   const busy =
-    batchScrape.isPending || batchDelete.isPending || batchTags.isPending || mergeEntries.isPending;
+    batchScrape.isPending ||
+    batchDelete.isPending ||
+    batchTags.isPending ||
+    mergeEntries.isPending ||
+    batchSubtitle.isPending;
 
   async function handleMergeEntries(target: MetadataListItem) {
     const sourceIds = selectedIds.filter((id) => id !== target.id);
@@ -369,6 +400,16 @@ export function MetaTable({
                 />
               </Menu.Dropdown>
             </Menu>
+            <Button
+              size="xs"
+              variant="light"
+              leftSection={<IconFileText size={14} />}
+              loading={busy}
+              disabled={selected.size === 0}
+              onClick={() => batchSubtitle.mutate({ body: { ids: selectedIds } })}
+            >
+              {t("actions.batchSubtitle")}
+            </Button>
             <Button
               size="xs"
               variant="light"

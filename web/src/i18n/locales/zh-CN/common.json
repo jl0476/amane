@@ -112,6 +112,8 @@
     "mediaDeleted": "媒体已删除",
     "batchScrapeStarted": "批量刮削已开始",
     "batchScrapeFailed": "批量刮削失败",
+    "subtitleStarted": "补字幕任务已加入队列",
+    "batchSubtitleStarted": "已提交 {{count}} 个补字幕任务",
     "scheduleCreated": "定时任务已创建",
     "scheduleUpdated": "定时任务已更新",
     "scheduleDeleted": "定时任务已删除",
