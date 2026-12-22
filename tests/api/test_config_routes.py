@@ -15,6 +15,24 @@ if TYPE_CHECKING:
 
 _JINJA_NAMING = {"syntax": "jinja", "video_template": JINJA_VIDEO_TEMPLATE_DEFAULT, **JINJA_TEMPLATE_DEFAULTS}
 
+_MISSING = object()
+
+
+def _subtitle_source(source_id: str = "avsubtitles", *, cookie: str | None = None) -> dict[str, object]:
+    return {
+        "id": source_id,
+        "kind": source_id,
+        "name": "AVSubtitles" if source_id == "avsubtitles" else "SubtitleCat",
+        "enabled": True,
+        "allow_download": True,
+        "use_proxy": True,
+        "rate_limit": 1.0,
+        "cooldown_seconds": 60,
+        "quota_cooldown_seconds": 3600,
+        "cookie": cookie,
+        "allow_machine_translated": False,
+    }
+
 
 class TestConfigHttp:
     @pytest.mark.asyncio(loop_scope="function")
@@ -265,3 +283,121 @@ class TestSyntaxSwitchValidatesLibraries:
             json={"naming": {"syntax": "jinja", "video_template": JINJA_VIDEO_TEMPLATE_DEFAULT}},
         )
         assert resp.status_code == 200
+
+
+class TestSubtitleCookieMasking:
+    """GET/PATCH 响应掩码 subtitle cookie, 写入按来源 id 回填或清除."""
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_get_masks_and_patch_backfills_cookie(self, client: AsyncClient, app):
+        src = _subtitle_source(cookie="PHPSESSID=real")
+        resp = await client.patch("config", json={"subtitle": {"sources": [src], "existing_policy": "skip"}})
+        assert resp.status_code == 200
+        assert resp.json()["subtitle"]["sources"][0]["cookie"] == "***"
+        assert (await client.get("config")).json()["subtitle"]["sources"][0]["cookie"] == "***"
+
+        src2 = {**src, "cookie": "***", "rate_limit": 2.0}
+        resp = await client.patch("config", json={"subtitle": {"sources": [src2]}})
+        assert resp.status_code == 200
+        assert resp.json()["subtitle"]["sources"][0]["cookie"] == "***"
+        got = (await client.get("config")).json()["subtitle"]["sources"][0]
+        assert got["cookie"] == "***"
+        assert got["rate_limit"] == 2.0
+
+        config = app.state.runtime.config
+        assert config.hot.subtitle.sources[0].cookie == "PHPSESSID=real"
+        assert config.hot.subtitle.sources[0].rate_limit == 2.0
+        saved = tomllib.loads(config.cold.config_path.read_text(encoding="utf-8"))
+        assert saved["subtitle"]["sources"][0]["cookie"] == "PHPSESSID=real"
+
+    @pytest.mark.asyncio(loop_scope="function")
+    @pytest.mark.parametrize(
+        "clear_value",
+        [
+            pytest.param("", id="空串"),
+            pytest.param(None, id="null"),
+            pytest.param(_MISSING, id="字段缺失"),
+        ],
+    )
+    async def test_patch_clears_cookie(self, client: AsyncClient, app, clear_value: object):
+        src = _subtitle_source(cookie="PHPSESSID=real")
+        assert (await client.patch("config", json={"subtitle": {"sources": [src]}})).status_code == 200
+        cleared = (
+            {key: value for key, value in src.items() if key != "cookie"}
+            if clear_value is _MISSING
+            else {**src, "cookie": clear_value}
+        )
+        resp = await client.patch("config", json={"subtitle": {"sources": [cleared]}})
+        assert resp.status_code == 200
+        assert resp.json()["subtitle"]["sources"][0]["cookie"] is None
+        assert (await client.get("config")).json()["subtitle"]["sources"][0]["cookie"] is None
+        config = app.state.runtime.config
+        assert config.hot.subtitle.sources[0].cookie is None
+        saved = tomllib.loads(config.cold.config_path.read_text(encoding="utf-8"))
+        assert "cookie" not in saved["subtitle"]["sources"][0]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_mask_for_known_source_without_cookie_stays_none(self, client: AsyncClient, app):
+        src = _subtitle_source(cookie="***")
+        resp = await client.patch("config", json={"subtitle": {"sources": [src]}})
+        assert resp.status_code == 200
+        assert resp.json()["subtitle"]["sources"][0]["cookie"] is None
+        assert (await client.get("config")).json()["subtitle"]["sources"][0]["cookie"] is None
+        assert app.state.runtime.config.hot.subtitle.sources[0].cookie is None
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_unknown_id_with_mask_rejected(self, client: AsyncClient, app):
+        src = _subtitle_source(cookie="PHPSESSID=real")
+        assert (await client.patch("config", json={"subtitle": {"sources": [src]}})).status_code == 200
+        unknown = _subtitle_source("unknown", cookie="***")
+        resp = await client.patch("config", json={"subtitle": {"sources": [unknown]}})
+        assert resp.status_code == 422
+        assert "unknown" in resp.json()["detail"]
+        config = app.state.runtime.config
+        assert [s.id for s in config.hot.subtitle.sources] == ["avsubtitles"]
+        assert config.hot.subtitle.sources[0].cookie == "PHPSESSID=real"
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_source_order_swap_backfills_by_id(self, client: AsyncClient, app):
+        av = _subtitle_source("avsubtitles", cookie="PHPSESSID=real")
+        cat = _subtitle_source("subtitlecat")
+        assert (await client.patch("config", json={"subtitle": {"sources": [av, cat]}})).status_code == 200
+        swapped = [{**cat, "cookie": "***"}, {**av, "cookie": "***"}]
+        resp = await client.patch("config", json={"subtitle": {"sources": swapped}})
+        assert resp.status_code == 200
+        sources = resp.json()["subtitle"]["sources"]
+        assert [s["id"] for s in sources] == ["subtitlecat", "avsubtitles"]
+        by_id = {s["id"]: s for s in sources}
+        assert by_id["avsubtitles"]["cookie"] == "***"
+        assert by_id["subtitlecat"]["cookie"] is None
+        config = app.state.runtime.config
+        assert [(s.id, s.cookie) for s in config.hot.subtitle.sources] == [
+            ("subtitlecat", None),
+            ("avsubtitles", "PHPSESSID=real"),
+        ]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_removed_source_is_dropped(self, client: AsyncClient, app):
+        av = _subtitle_source("avsubtitles", cookie="PHPSESSID=real")
+        cat = _subtitle_source("subtitlecat")
+        assert (await client.patch("config", json={"subtitle": {"sources": [av, cat]}})).status_code == 200
+        resp = await client.patch("config", json={"subtitle": {"sources": [cat]}})
+        assert resp.status_code == 200
+        got = (await client.get("config")).json()["subtitle"]["sources"]
+        assert [s["id"] for s in got] == ["subtitlecat"]
+        config = app.state.runtime.config
+        assert [s.id for s in config.hot.subtitle.sources] == ["subtitlecat"]
+        assert "PHPSESSID=real" not in config.cold.config_path.read_text(encoding="utf-8")
+        # 删除后旧来源不在当前配置, 其掩码回传按未知 id 拒绝
+        resp = await client.patch("config", json={"subtitle": {"sources": [{**av, "cookie": "***"}]}})
+        assert resp.status_code == 422
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_patch_other_section_keeps_subtitle_cookie(self, client: AsyncClient, app):
+        src = _subtitle_source(cookie="PHPSESSID=real")
+        assert (await client.patch("config", json={"subtitle": {"sources": [src]}})).status_code == 200
+        resp = await client.patch("config", json={"worker": {"concurrency": 3}})
+        assert resp.status_code == 200
+        assert resp.json()["subtitle"]["sources"][0]["cookie"] == "***"
+        assert (await client.get("config")).json()["subtitle"]["sources"][0]["cookie"] == "***"
+        assert app.state.runtime.config.hot.subtitle.sources[0].cookie == "PHPSESSID=real"

@@ -1,13 +1,15 @@
 from collections.abc import Mapping
+from copy import deepcopy
 from typing import Any
 
 import structlog
 from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
-from ...config import HotSettings, NamingConfig
+from ...config import HotSettings, NamingConfig, SubtitleConfig
 from ...config.overrides import ConfigResolver
 from ...events import Event, EventType
+from ...observability.models import REDACTION_PLACEHOLDER
 from ...organize.path_templates import NAMING_TEMPLATE_FIELDS, validate_naming_templates
 from ...organize.template import PluginPlaceholder
 from ..deps import ConfigDep, PluginManagerDep, RuntimeDep
@@ -17,9 +19,18 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/config", tags=["config"])
 
 
+def _masked_hot(hot: HotSettings) -> HotSettings:
+    """响应副本: 非空 subtitle cookie 以掩码回显, 不暴露原值."""
+    masked = hot.model_copy(deep=True)
+    for source in masked.subtitle.sources:
+        if source.cookie:
+            source.cookie = REDACTION_PLACEHOLDER
+    return masked
+
+
 @router.get("")
 async def get_config(config: ConfigDep) -> HotSettings:
-    return config.hot
+    return _masked_hot(config.hot)
 
 
 async def _validate_naming_patch(
@@ -71,6 +82,37 @@ async def _validate_naming_patch(
         raise ValueError("语法切换将使以下库的生效模板无法按新语法渲染: " + "; ".join(failures))
 
 
+def _normalize_subtitle_cookies(req: dict[str, Any], current: SubtitleConfig) -> dict[str, Any]:
+    """PATCH 前按来源 id 归一 subtitle.sources 的 cookie.
+
+    掩码 ``"***"`` 回填该 id 已存 cookie (已存为空则仍为空); 未知 id 的掩码拒绝 422;
+    缺失 / null / 空串清除; 其余值原样交给模型校验.
+    """
+    normalized = deepcopy(req)
+    subtitle = normalized.get("subtitle")
+    if not isinstance(subtitle, dict):
+        return normalized
+    sources = subtitle.get("sources")
+    if not isinstance(sources, list):
+        return normalized
+    current_by_id = {source.id: source for source in current.sources}
+    for entry in sources:
+        if not isinstance(entry, dict):
+            continue
+        source_id = entry.get("id")
+        cookie = entry.get("cookie")
+        if cookie == REDACTION_PLACEHOLDER:
+            if not isinstance(source_id, str) or source_id not in current_by_id:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"subtitle 来源 {source_id!r} 不在当前配置中, 无法回填掩码 cookie",
+                )
+            entry["cookie"] = current_by_id[source_id].cookie
+        elif cookie is None or cookie == "":
+            entry["cookie"] = None
+    return normalized
+
+
 @router.patch("")
 async def update_config(req: dict[str, Any], config: ConfigDep, runtime: RuntimeDep) -> HotSettings:
     """先用当前会话的插件目录校验新路由和插件配置, 再持久化."""
@@ -79,8 +121,11 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
     previous_hot = config.hot.model_copy(deep=True)
 
     try:
-        preview = config.preview(req)
-        await _validate_naming_patch(req, config.hot.naming, preview, runtime.repo, runtime.factory.placeholder_specs())
+        normalized = _normalize_subtitle_cookies(req, config.hot.subtitle)
+        preview = config.preview(normalized)
+        await _validate_naming_patch(
+            normalized, config.hot.naming, preview, runtime.repo, runtime.factory.placeholder_specs()
+        )
         if runtime.plugin_manager is not None:
             # 显式写入路径 (设计 §4.7): require_available 保持 False (v1 语义零扰动), 四类新增
             # 引用按 strict 校验 (不存在/已禁用 → 422); 字段链与 hot.plugins 条目不受影响.
@@ -89,11 +134,11 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
                 preview,
                 require_available=False,
                 strict_reference_checks=True,
-                written_site_config_keys=config.changed_site_config_keys(req),
+                written_site_config_keys=config.changed_site_config_keys(normalized),
             )
         # 两阶段落盘: 先只换内存引用, 重建成功后才写盘.
         # 否则重建失败时磁盘上已是新配置 —— 界面报 500, 但下次启动会带着这份起不来的配置 BOOT FAILED.
-        config.update(req, persist=False)
+        config.update(normalized, persist=False)
     except (KeyError, ValidationError, ValueError) as e:
         logger.warning("config update rejected", error=str(e), sections=changed_sections)
         raise HTTPException(status_code=422, detail=str(e)) from e
@@ -112,7 +157,7 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
 
     await runtime.event_bus.broadcast(Event(type=EventType.LOG, data={"type": "config.updated"}))
 
-    return config.hot
+    return _masked_hot(config.hot)
 
 
 @router.get("/schema")

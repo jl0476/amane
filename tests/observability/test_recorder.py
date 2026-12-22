@@ -130,8 +130,10 @@ def test_recorder_success_keeps_http_with_debug(tmp_path: Path, task: Task):
 
 
 def test_build_record_zip_redacted_by_default(tmp_path: Path, task: Task):
+    task.type = TaskType.ORGANIZE  # 非 scrape 切片保留 subtitle 节, 使 cookie 进入记录配置
     hot = HotSettings()
     hot.llm.api_key = "sk-secret"
+    hot.subtitle.sources[0].cookie = "PHPSESSID=secret"
     rec = Recorder.begin(tmp_path, task, hot)
     task.status = TaskStatus.FAILED
     rec.finalize(task, success=False, error="boom", debug_capture=False)
@@ -140,15 +142,20 @@ def test_build_record_zip_redacted_by_default(tmp_path: Path, task: Task):
     with zipfile.ZipFile(BytesIO(data)) as zf:
         names = zf.namelist()
         assert all(SECRETS_HOT_FILENAME not in n for n in names)
-        cfg = json.loads(zf.read("task-42/config.hot.json"))
+        raw = zf.read("task-42/config.hot.json")
+        assert b"PHPSESSID=secret" not in raw
+        cfg = json.loads(raw)
         assert cfg["llm"]["api_key"] == "***"
+        assert cfg["subtitle"]["sources"][0]["cookie"] == "***"
         man = json.loads(zf.read("task-42/manifest.json"))
         assert man["redacted"] is True
 
 
 def test_build_record_zip_include_secrets(tmp_path: Path, task: Task):
+    task.type = TaskType.ORGANIZE  # 非 scrape 切片保留 subtitle 节, 使 cookie 进入记录配置
     hot = HotSettings()
     hot.llm.api_key = "sk-secret"
+    hot.subtitle.sources[0].cookie = "PHPSESSID=secret"
     rec = Recorder.begin(tmp_path, task, hot)
     task.status = TaskStatus.FAILED
     rec.finalize(task, success=False, error="boom", debug_capture=False)
@@ -157,6 +164,7 @@ def test_build_record_zip_include_secrets(tmp_path: Path, task: Task):
     with zipfile.ZipFile(BytesIO(data)) as zf:
         cfg = json.loads(zf.read("task-42/config.hot.json"))
         assert cfg["llm"]["api_key"] == "sk-secret"
+        assert cfg["subtitle"]["sources"][0]["cookie"] == "PHPSESSID=secret"
         man = json.loads(zf.read("task-42/manifest.json"))
         assert man["redacted"] is False
 

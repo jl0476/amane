@@ -1375,6 +1375,100 @@ class MetadataConfig(BaseModel):
     """整理/物化期把幕后图并入 extrafanart 候选."""
 
 
+class SubtitleSourceConfig(BaseModel):
+    """在线字幕源配置. cookie 仅 avsubtitles 支持, 机翻兜底仅 subtitlecat 支持."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(pattern=r"^[a-z0-9_-]+$")
+    kind: Literal["avsubtitles", "subtitlecat"]
+    name: str
+    enabled: bool = False
+    allow_download: bool = False
+    """显式允许请求该源的下载端点."""
+    use_proxy: bool = True
+    rate_limit: float = Field(default=1.0, ge=0.1, le=100)
+    cooldown_seconds: int = Field(default=60, ge=0, le=3600)
+    quota_cooldown_seconds: int = Field(default=3600, ge=0, le=86400)
+    """配额限额页触发后的冷却时长 (仅 avsubtitles 用)."""
+    cookie: str | None = None
+    """仅 avsubtitles: PHPSESSID 等单行 ASCII, 长度不超过 8192; 空 = 匿名."""
+    allow_machine_translated: bool = False
+    """仅 subtitlecat: 是否允许站点机翻作为末档兜底."""
+
+    @field_validator("cookie", mode="before")
+    @classmethod
+    def _normalize_cookie(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("cookie 必须是字符串")
+        text = value.strip()
+        if not text:
+            return None
+        if "\n" in text or "\r" in text:
+            raise ValueError("cookie 不能包含换行")
+        if not text.isascii():
+            raise ValueError("cookie 只能包含 ASCII 字符")
+        if len(text) > 8192:
+            raise ValueError("cookie 长度不能超过 8192 字符")
+        return text
+
+    @model_validator(mode="after")
+    def _validate_kind_fields(self) -> SubtitleSourceConfig:
+        if self.cookie is not None and self.kind != "avsubtitles":
+            raise ValueError(f"cookie 仅 avsubtitles 来源可配置 (kind={self.kind!r})")
+        if self.allow_machine_translated and self.kind != "subtitlecat":
+            raise ValueError(f"allow_machine_translated 仅 subtitlecat 来源可用 (kind={self.kind!r})")
+        return self
+
+
+class SubtitleConfig(BaseModel):
+    """在线字幕源与翻译策略. sources 列表整体替换, id 与 kind 一一对应."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sources: list[SubtitleSourceConfig] = Field(
+        default_factory=lambda: [
+            SubtitleSourceConfig(
+                id="avsubtitles",
+                kind="avsubtitles",
+                name="AVSubtitles",
+                enabled=False,
+                allow_download=False,
+                use_proxy=True,
+            ),
+            SubtitleSourceConfig(
+                id="subtitlecat",
+                kind="subtitlecat",
+                name="SubtitleCat",
+                enabled=False,
+                allow_download=True,
+                use_proxy=True,
+            ),
+        ]
+    )
+    translate_foreign_subtitles: bool = False
+    language_preference: Literal[Language.ZH_CN, Language.ZH_TW] = Language.ZH_CN
+    existing_policy: Literal["skip", "overwrite"] = "skip"
+
+    @field_validator("sources")
+    @classmethod
+    def _validate_sources(cls, value: list[SubtitleSourceConfig]) -> list[SubtitleSourceConfig]:
+        seen_ids: set[str] = set()
+        seen_kinds: set[str] = set()
+        for source in value:
+            if source.id in seen_ids:
+                raise ValueError(f"subtitle.sources 的 id 重复: {source.id!r}")
+            if source.kind in seen_kinds:
+                raise ValueError(f"subtitle.sources 的 kind 重复: {source.kind!r}")
+            if source.id != source.kind:
+                raise ValueError(f"subtitle.sources 的 id 必须与 kind 一致: id={source.id!r}, kind={source.kind!r}")
+            seen_ids.add(source.id)
+            seen_kinds.add(source.kind)
+        return value
+
+
 class HotSettings(BaseModel):
     """运行时可更新, 持久化到 TOML. extra=forbid, 未知字段须校验失败."""
 
@@ -1427,6 +1521,7 @@ class HotSettings(BaseModel):
     naming: NamingConfig = NamingConfig()
     nfo: NfoConfig = NfoConfig()
     metadata: MetadataConfig = MetadataConfig()
+    subtitle: SubtitleConfig = SubtitleConfig()
     media_server: MediaServerConfig = MediaServerConfig()
     actor_scraping: ActorScrapingConfig = ActorScrapingConfig()
     agent: AgentConfig = AgentConfig()
