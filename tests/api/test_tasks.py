@@ -238,6 +238,31 @@ class TestGetTask:
         cleanup = await repo.create_task(task_type=TaskType.CLEANUP, payload={})
         assert (await client.get(f"tasks/{cleanup.id}")).json()["title"] is None
 
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_subtitle_fetch_title_is_metadata_number(
+        self, client: AsyncClient, repo: Repository, stop_worker: None
+    ):
+        """SUBTITLE_FETCH 任务的标题取 payload.metadata_id 对应的元数据番号."""
+        meta = await repo.upsert_metadata(number="TITLE-9")
+        assert meta.id is not None
+        task = await repo.create_task(task_type=TaskType.SUBTITLE_FETCH, payload={"metadata_id": meta.id})
+        assert task.id is not None
+
+        assert (await client.get(f"tasks/{task.id}")).json()["title"] == "TITLE-9"
+        listed = await client.get("tasks")
+        assert any(i["title"] == "TITLE-9" for i in listed.json()["items"])
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_subtitle_fetch_title_requires_int_metadata_id(
+        self, client: AsyncClient, repo: Repository, stop_worker: None
+    ):
+        """payload 缺失或非整数的 metadata_id 不查库, 标题置空."""
+        payloads: list[dict[str, object]] = [{}, {"metadata_id": "7"}, {"metadata_id": True}]
+        for payload in payloads:
+            task = await repo.create_task(task_type=TaskType.SUBTITLE_FETCH, payload=payload)
+            assert task.id is not None
+            assert (await client.get(f"tasks/{task.id}")).json()["title"] is None
+
 
 class TestBatchTasks:
     """POST /tasks/batch 接线. 计数/跳过链/重试见 tests/db/test_task_batch.py."""

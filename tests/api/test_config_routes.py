@@ -401,3 +401,14 @@ class TestSubtitleCookieMasking:
         assert resp.json()["subtitle"]["sources"][0]["cookie"] == "***"
         assert (await client.get("config")).json()["subtitle"]["sources"][0]["cookie"] == "***"
         assert app.state.runtime.config.hot.subtitle.sources[0].cookie == "PHPSESSID=real"
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_save_cookie_clears_quota_cooldown(self, client: AsyncClient, app):
+        """保存配置触发冷却对账: cookie 指纹变化的来源冷却立即失效."""
+        state = app.state.runtime.subtitle_source_state
+        state.cooldown("avsubtitles", 3600, cookie=None)
+        assert state.is_cooling("avsubtitles", cookie=None)
+
+        src = _subtitle_source(cookie="PHPSESSID=x")
+        assert (await client.patch("config", json={"subtitle": {"sources": [src]}})).status_code == 200
+        assert state.is_cooling("avsubtitles", cookie="PHPSESSID=x") is False

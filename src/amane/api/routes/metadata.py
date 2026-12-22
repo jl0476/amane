@@ -14,7 +14,7 @@ from ...db.models import Metadata, MetadataSortField, SavedQueryEntity, SortOrde
 from ...db.repo_types import WriteMode
 from ...db.repos.media import file_phase_of
 from ...enums import ActorGender
-from ...handlers import ScrapePayload
+from ...handlers import ScrapePayload, SubtitleFetchPayload
 from ...media import NfoImagePaths, NfoOptions, manual_crop_image, write_nfo
 from ...organize.path_templates import ResolvedSidecars, SidecarKind, resolve_sidecar_paths
 from ...organize.template import PluginPlaceholder
@@ -34,6 +34,8 @@ from ..models import (
     MetadataBatchIdsRequest,
     MetadataBatchScrapeRequest,
     MetadataBatchScrapeResponse,
+    MetadataBatchSubtitleRequest,
+    MetadataBatchSubtitleResponse,
     MetadataDetailResponse,
     MetadataListItem,
     MetadataListResponse,
@@ -46,6 +48,8 @@ from ..models import (
     NfoRewriteResponse,
     PartialMetadata,
     SemanticHitInfo,
+    SubtitleFetchRequest,
+    TaskResponse,
     UserTagResponse,
     to_media_file_response,
 )
@@ -253,6 +257,48 @@ async def batch_scrape_metadata(req: MetadataBatchScrapeRequest, repo: RepoDep) 
     skipped = len(req.ids) - len(ids)
     logger.info("metadata batch scrape submitted", submitted=len(task_ids), missing=missing, skipped=skipped)
     return MetadataBatchScrapeResponse(submitted=len(task_ids), missing=missing, skipped=skipped, task_ids=task_ids)
+
+
+@router.post("/batch/subtitle", status_code=202)
+async def batch_subtitle_metadata(req: MetadataBatchSubtitleRequest, repo: RepoDep) -> MetadataBatchSubtitleResponse:
+    """按条目提交字幕任务; 重复 id 去重后只提交一次, 排队中的同条目任务按互斥复用."""
+    ids = unique_ids(req.ids)
+    metadata_by_id = {meta.id: meta for meta in await repo.get_metadata_by_ids(ids) if meta.id is not None}
+    missing = 0
+    payloads: list[SubtitleFetchPayload] = []
+    for metadata_id in ids:
+        if metadata_by_id.get(metadata_id) is None:
+            missing += 1
+            continue
+        payloads.append(
+            SubtitleFetchPayload(
+                metadata_id=metadata_id,
+                existing_policy=req.existing_policy,
+                translate_foreign=req.translate_foreign,
+            )
+        )
+    tasks = await repo.create_tasks(TaskType.SUBTITLE_FETCH, payloads)
+    task_ids = [task.id for task in tasks if task.id is not None]
+    skipped = len(req.ids) - len(ids)
+    logger.info("metadata batch subtitle submitted", submitted=len(task_ids), missing=missing, skipped=skipped)
+    return MetadataBatchSubtitleResponse(submitted=len(task_ids), missing=missing, skipped=skipped, task_ids=task_ids)
+
+
+@router.post("/{metadata_id}/subtitle", status_code=202)
+async def subtitle_metadata(metadata_id: int, req: SubtitleFetchRequest, repo: RepoDep) -> TaskResponse:
+    """按条目提交字幕任务; 同条目已有排队/进行中的任务时复用 (互斥键 metadata_id)."""
+    metadata = await repo.get_metadata(metadata_id)
+    if metadata is None:
+        raise HTTPException(status_code=404, detail="影片不存在")
+    task = await repo.create_task(
+        TaskType.SUBTITLE_FETCH,
+        SubtitleFetchPayload(
+            metadata_id=metadata_id,
+            existing_policy=req.existing_policy,
+            translate_foreign=req.translate_foreign,
+        ),
+    )
+    return to_resp(TaskResponse, task).model_copy(update={"title": metadata.number})
 
 
 @router.post("/batch/user-tags")

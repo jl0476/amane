@@ -71,6 +71,8 @@ from .metadata import (
     MetadataBatchIdsRequest,
     MetadataBatchScrapeRequest,
     MetadataBatchScrapeResponse,
+    MetadataBatchSubtitleRequest,
+    MetadataBatchSubtitleResponse,
     MetadataDetailResponse,
     MetadataListItem,
     MetadataListResponse,
@@ -83,6 +85,7 @@ from .metadata import (
     NfoRewriteResponse,
     PartialMetadata,
     SemanticHitInfo,
+    SubtitleFetchRequest,
 )
 from .network import (
     BackendEndpointProbeRequest,
@@ -255,6 +258,7 @@ __all__ = [
     "SemanticIndexSubmission",
     "SemanticModelCounts",
     "SemanticStatusResponse",
+    "SubtitleFetchRequest",
     "TaskBatchAction",
     "TaskBatchRequest",
     "TaskBatchResponse",

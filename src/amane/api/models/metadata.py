@@ -213,6 +213,34 @@ class MetadataBatchScrapeResponse(BaseModel):
     task_ids: list[int] = Field(description="提交的任务 id 列表")
 
 
+class SubtitleFetchRequest(BaseModel):
+    """单条字幕任务提交体; 覆盖项 None = 沿用 subtitle 配置节."""
+
+    existing_policy: Literal["skip", "overwrite"] | None = Field(
+        default=None, description="已存在字幕的处理策略; None = 继承 subtitle.existing_policy"
+    )
+    translate_foreign: bool | None = Field(
+        default=None, description="外语字幕是否机器翻译后落盘; None = 继承 subtitle.translate_foreign_subtitles"
+    )
+
+
+class MetadataBatchSubtitleRequest(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000, description="Metadata ID 列表")
+    existing_policy: Literal["skip", "overwrite"] | None = Field(
+        default=None, description="已存在字幕的处理策略; None = 继承 subtitle.existing_policy"
+    )
+    translate_foreign: bool | None = Field(
+        default=None, description="外语字幕是否机器翻译后落盘; None = 继承 subtitle.translate_foreign_subtitles"
+    )
+
+
+class MetadataBatchSubtitleResponse(BaseModel):
+    submitted: int = Field(description="成功提交的任务数")
+    missing: int = Field(description="不存在的 id 数量")
+    skipped: int = Field(default=0, description="请求内重复的 id 数量; 已去重")
+    task_ids: list[int] = Field(description="提交的任务 id 列表")
+
+
 class MetadataUserTagsRequest(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=1000, description="Metadata ID 列表")
     user_tag_ids: list[int] = Field(min_length=1, max_length=1000, description="用户标签 ID 列表")

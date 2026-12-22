@@ -8,6 +8,7 @@ from PIL import Image
 
 from amane.db.models import MediaFileStatus, Metadata, TaskType
 from amane.enums import ActorGender
+from amane.parsing import ContentType
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -443,6 +444,46 @@ class TestMetadataHttp:
         listed = await client.get("metadata?search=LOCK-102")
         assert listed.status_code == 200
         assert listed.json()["items"][0]["locked_fields"] == ["title"]
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_subtitle_endpoint_submits_internal_task(
+        self, client: AsyncClient, repo: Repository, stop_worker: None
+    ):
+        """POST /{id}/subtitle 提交内部 SUBTITLE_FETCH 任务; 同条目复用排队中的任务 (互斥)."""
+        meta = await repo.upsert_metadata("SSIS-123", content_type=ContentType.CENSORED)
+        assert meta.id is not None
+
+        resp = await client.post(
+            f"metadata/{meta.id}/subtitle",
+            json={"existing_policy": "overwrite", "translate_foreign": True},
+        )
+        assert resp.status_code == 202
+        body = resp.json()
+        assert body["type"] == "subtitle_fetch"
+        assert body["title"] == "SSIS-123"
+        assert body["payload"] == {
+            "metadata_id": meta.id,
+            "existing_policy": "overwrite",
+            "translate_foreign": True,
+        }
+
+        # 互斥键 metadata_id: 再提交同条目复用同一 queued 任务, 覆盖字段以首次提交为准
+        again = await client.post(f"metadata/{meta.id}/subtitle", json={"existing_policy": "skip"})
+        assert again.status_code == 202
+        assert again.json()["id"] == body["id"]
+        assert again.json()["payload"]["existing_policy"] == "overwrite"
+
+        tasks = await repo.list_tasks(task_types=[TaskType.SUBTITLE_FETCH])
+        assert len(tasks) == 1
+        assert tasks[0].payload == {
+            "metadata_id": meta.id,
+            "existing_policy": "overwrite",
+            "translate_foreign": True,
+        }
+
+        missing = await client.post("metadata/9999/subtitle", json={})
+        assert missing.status_code == 404
+        assert missing.json()["detail"] == "影片不存在"
 
 
 class TestMetadataPatch:

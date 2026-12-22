@@ -43,7 +43,7 @@ _LIBRARY_TASK_TYPES = (TaskType.REFRESH, TaskType.ORGANIZE, TaskType.SCAN_INVALI
 
 
 async def _task_titles(repo: RepoDep, tasks: Sequence[Task]) -> dict[int, str | None]:
-    """scrape→番号, actor_scrape→演员名, 库内任务→库名. 批量查库, 避免列表 N+1."""
+    """scrape→番号, actor_scrape→演员名, subtitle_fetch→条目番号, 库内任务→库名. 批量查库, 避免列表 N+1."""
     actor_ids = {
         int(p["actor_id"])
         for t in tasks
@@ -54,8 +54,18 @@ async def _task_titles(repo: RepoDep, tasks: Sequence[Task]) -> dict[int, str | 
         for t in tasks
         if t.type in _LIBRARY_TASK_TYPES and isinstance((p := t.payload or {}).get("library_id"), int)
     }
+    subtitle_ids = {
+        int(p["metadata_id"])
+        for t in tasks
+        if t.type == TaskType.SUBTITLE_FETCH
+        and isinstance((p := t.payload or {}).get("metadata_id"), int)
+        and not isinstance(p["metadata_id"], bool)
+    }
     actor_names = await repo.get_actor_names(list(actor_ids))
     library_names = await repo.get_library_names(list(library_ids))
+    subtitle_numbers = {
+        meta.id: meta.number for meta in await repo.get_metadata_by_ids(sorted(subtitle_ids)) if meta.id is not None
+    }
     out: dict[int, str | None] = {}
     for t in tasks:
         if t.id is None:
@@ -68,6 +78,13 @@ async def _task_titles(repo: RepoDep, tasks: Sequence[Task]) -> dict[int, str | 
         elif t.type == TaskType.ACTOR_SCRAPE:
             actor_id = payload.get("actor_id")
             title = actor_names.get(int(actor_id)) if isinstance(actor_id, int) else None
+        elif t.type == TaskType.SUBTITLE_FETCH:
+            metadata_id = payload.get("metadata_id")
+            title = (
+                subtitle_numbers.get(metadata_id)
+                if isinstance(metadata_id, int) and not isinstance(metadata_id, bool)
+                else None
+            )
         elif t.type in _LIBRARY_TASK_TYPES:
             library_id = payload.get("library_id")
             title = library_names.get(int(library_id)) if isinstance(library_id, int) else None
