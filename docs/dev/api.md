@@ -22,7 +22,7 @@ HTTP 宿主与 DI 在 `app.py` / `deps.py` / `middleware.py` / `spa.py`; `routes
 | `webhooks` | `/webhooks` | CloudDrive 回调; 见 [watcher.md](watcher.md) |
 | `feeds` | `/feeds` | 源 CRUD + 立即拉取 + 条目历史检索 / 批量操作 / 重刮削; 见 [feeds.md](feeds.md) |
 | `media` | `/media` | MediaFile + 记录批量删除 |
-| `metadata` | `/metadata` | 番号条目 + 字段 merge / 条目 merge / crop / NFO 重写 / facet 筛选 / user-tag / batch / schema |
+| `metadata` | `/metadata` | 番号条目 + 字段 merge / 条目 merge / crop / NFO 重写 / facet 筛选 / user-tag / batch / schema / 字幕 (`POST /{id}/subtitle` 与 `POST /batch/subtitle`) |
 | `actors` | `/actors` | 演员浏览 (含用户标签筛选)、人物 PATCH / 锁、批量性别与批量清空、用户标签挂载; 单条刮削与单条清空已弃用; 身份治理经由 facets |
 | `facets` | `/facets` | 分类目录与规则 |
 | `comments` | `/comments` | 评论修改与删除; 新建经由 metadata |
@@ -49,6 +49,7 @@ OpenAPI 列出参数, 不表达组合语义:
 - 手动裁切基准是源图**当前本地文件**像素 (含就地超分后尺寸): 海报以 `thumb_urls[0]` 为源并替换 `poster_urls`, 演员头像以 `image_urls[0]` 为源并前插保留原图; 库路径海报不受影响. locator 见 [data-model.md](data-model.md).
 - `PUT /metadata/{id}/locks` 与 `PUT /actors/{id}/locks` 整体替换锁定字段集合; 锁语义见 [data-model.md](data-model.md)「字段锁定」.
 - `GET /facets/{kind}` 的 `favorite` 过滤与 `POST /facets/{kind}/batch` 的收藏写入只在可收藏的分类上成立 (`db/models.py::FAVORITE_FACET_KINDS`; 链接型分类中的 `director` 与 `tag` 同样成立): 传入 `favorite` (与取值无关) 或对不支持的 kind 写收藏都是 400, 其余 kind 恒为 false. 写端点按 `action` 分派, 空 `facet_ids` 与未登记的 `action` 是 422, 取去重后的 `facet_ids`, 不存在的 id 计入 `missing` 而不报 404, 三个计数之和等于去重后的条目数. 见 [data-model.md](data-model.md).
+- 字幕两端点: `POST /metadata/{metadata_id}/subtitle` 提交 `SUBTITLE_FETCH` 任务, 条目不存在 404「影片不存在」, 同条目已有排队 / 运行中任务时按 `metadata_id` 互斥复用; `POST /metadata/batch/subtitle` 去重后批量入队, 计数口径同批量刮削 (`submitted` / `missing` / `skipped` / `task_ids`), 对整批接受可选的 `existing_policy` / `translate_foreign` 覆盖项. `SUBTITLE_FETCH` 是内部任务, 不能经 `POST /tasks` 与 `POST /tasks/batch/submit` 提交 (不在 `TaskSubmission` / `RoutineSubmission`), 只走上述两个端点与 retry.
 - 注册顺序有约束的五处: `/facets/{kind}/rules` 先于 `/{facet_id}` (否则 `rules` 被当成 facet_id); `/plugins/reload` 先于 `/plugins/{plugin_id}` (否则 `reload` 被当成插件 ID); `/tasks/batch` 与 `/tasks/worker*` 先于 `/{task_id}` (否则被当成非法整数 id); `/feeds/items` 先于 `/{feed_id}`; `/playback/sources` 先于 `/{source_id}`.
 - 播放端点的形状 (流的一行、`available` / `key` / `detail` 的三种组合、Range、HLS 分片与字幕路径、404 / 502 语义) 见 [plugins.md](plugins.md)「播放源」.
 - `/network/browser` 探测浏览器后端能否用于本实例: 本地引擎查模块是否在分发包内, `bsk` 调 CLI 的 `status` (HTTP 200 恒定, 结论就是响应体), Solver 只做一次 `sessions.list` 协议握手, CDP 只读一次 `/json/version` 取浏览器版本, 都不渲染页面 — 真实抓取由 `/network/check` 覆盖.

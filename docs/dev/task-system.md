@@ -17,6 +17,7 @@
 | `SEMANTIC_INDEX` | 遍历 Metadata 编码封面与剧照, 对账写 `{data_dir}/embeddings.db`; 首次运行会下载模型 | 不动文件、不写 Metadata |
 | `SEMANTIC_BENCHMARK` | 抽样本地封面与剧照测嵌入吞吐与文本查询延迟, 不写索引 | 不动文件、不写 Metadata / 向量 |
 | `ACTOR_PUSH` | 读取演员与已落盘头像, 匹配媒体服务器的同名人物并写回字段 / 主图 | 创建人物、修改影片、补下载头像 |
+| `SUBTITLE_FETCH` | 按番号从在线字幕源选档 / 下载 / 可选 LLM 翻译并写目标字幕文件, 刷新外挂字幕标记 | 移动视频、写 NFO、改元数据 |
 
 `CLEANUP` / `UPSCALE` 扫描 DB / Resource; `ACTOR_SCRAPE` 刮人物; `ACTOR_PUSH` 写媒体服务器; `R18_IMPORT` 导入 dump. 上述类型均不执行影片落盘.
 
@@ -24,7 +25,7 @@ ORGANIZE 的入队来源只有三处: API / Agent 提交, retry 重跑, 库开�
 
 ORGANIZE 只读取范围内的 `MediaFile` 行: 缺省为该库全部索引, 显式 `path` 按前缀过滤, `media_file_ids` 为勾选快照 (含其它库的 id 则 422); 后两者同时给出则 422. 库根必须是已存在的目录, 否则失败; `media_file_ids` 未给出且 path 为子目录时该子目录也必须存在 — 避免网络盘掉线时把选中行当失效索引删掉. 无 Metadata 的行与命中文件黑名单 / 最小视频大小 / 预告片规则的行跳过落盘; 路径落在 `.amane_trash` 内的行删除索引. SCAN_INVALID 的 `path` 同样可限定子目录. 整理默认与预告片跳过正则见 [data-model.md](data-model.md).
 
-入队互斥在 `create_task`: queued / running 的 ACTOR_SCRAPE 按 `payload.actor_id` 复用已有行; ORGANIZE 与 DELETE 每次提交都新建行, 禁止复用, 同库的二者共用 `LibraryTaskLocks` 在执行期串行 (都在同一棵树上动文件). 不同库 / 不同演员仍并行. `ACTOR_PUSH` 不做入队互斥: 重复推送按当前服务器状态重算, 是幂等的. API、Agent、链式入队、retry 都经由 `create_task`, Worker 不按类型加锁; 终态之后允许再入队; 互斥不比较 payload 其它字段. 检查与插入须在 Repository 上串行化 (单进程), 机制见 [database.md](database.md)「写入事务边界」.
+入队互斥在 `create_task`: queued / running 的 ACTOR_SCRAPE 按 `payload.actor_id` 复用已有行, SUBTITLE_FETCH 按 `payload.metadata_id` 复用; ORGANIZE 与 DELETE 每次提交都新建行, 禁止复用, 同库的二者共用 `LibraryTaskLocks` 在执行期串行 (都在同一棵树上动文件). 不同库 / 不同演员仍并行. `ACTOR_PUSH` 不做入队互斥: 重复推送按当前服务器状态重算, 是幂等的. API、Agent、链式入队、retry 都经由 `create_task`, Worker 不按类型加锁; 终态之后允许再入队; 互斥不比较 payload 其它字段. 检查与插入须在 Repository 上串行化 (单进程), 机制见 [database.md](database.md)「写入事务边界」.
 
 ## 任务图 (TaskLink)
 
@@ -180,6 +181,14 @@ Face 检测的并发来源有两处: 刮削物化在事件循环内同步调用,
 **即时** (`POST /tasks`): 接收 `TaskSubmission` (含全部即时 type), 经 `resolve_submission` 得到 `(TaskType, Payload)` 后建 Task. REFRESH / ORGANIZE / SCAN_INVALID 只接受 `library_id`, resolve 时由 library 派生 `path` (submission 可显式覆盖) 与 `recursive` / `patterns`; ORGANIZE 还可带 `media_file_ids`, 与显式 `path` 互斥且不含扫描字段. SCRAPE 采用 number / media_id, 二者可同时提交; **`content_type` 可空**, 为空时仅 media_id 按文件路径解析, 有 number 时按番号推断. 覆盖只作用于这一次 `POST /tasks`. ACTOR_SCRAPE 采用 `actor_id`.
 
 **定时** (`Schedule`): 仅接受 `RoutineSubmission` (`cleanup` / `upscale` / `r18_import` / `rescrape` / `semantic_index`). 触发时由 `CronScheduler` 用对应 Payload 的 `model_validate` 入队; 编辑只修改 name / cron / enabled, 修改任务类型或 payload 须删除后重建 (见 [api.md](api.md)). **批量的可执行状态集前后端各持一份**: 后端按 `api/support/task_batch.py` 的 `_ACTION_STATUSES` 决定哪些任务真的被处理, 其余静默跳过 (`affected=0, skipped=1`); 前端 `web/src/lib/task/display.ts` 的 `TASK_ACTION_STATUSES` 必须与之逐格一致 (取值见后端, 此处不复制) —— 前端据此决定行操作菜单的可用态, 不一致时用户点了只得到计数为 0 的提示. 两处改动须同步; 前端那处的键类型取 `TaskBatchAction`, 后端新增动作时前端编译报错.
+
+## SUBTITLE_FETCH
+
+`SubtitleFetchHandler` 按番号从参与源全局收集候选 (不逐源即停), 分三档选择: 原生中文 (按 `language_preference` 排序) → 外语原轴 (仅当 `translate_foreign` 生效且 LLM 可用, 经 `LLMTranslator.translate_subtitle` 翻译) → 站点机翻 (源 `allow_machine_translated`). 同一候选下载 / 校验 / 翻译失败只记 warning 并落入同档下一个, 候选级失败不产生文件 outcome, 全部档失败才把文件置 `failed`. 该类型是内部任务: 不加入 `TaskSubmission` / `RoutineSubmission`, 只经专用端点与 retry 入队; 注册于 `build_handlers`, 结果联合含 `SubtitleFetchResult` (`api/models/tasks.py::TaskResultPayload`), 列表标题由 `_task_titles` 取条目番号.
+
+- **skip 判定**: `existing_policy=skip` 时按目标文件已存在, 或视频目录 / 目标目录 (不同时) 经 `discover_subtitles` 命中属于该视频自己的字幕 (番号+CD 配对) 置 `skipped("existing")`. 不使用目录级 `media.has_external_subtitle` (同目录其它影片的字幕会误判). `overwrite` 走同目录临时文件 + 原子替换, 不走 `place_subtitles` 冲突判定.
+- **落盘后刷新**: 每个 written 文件调 `refresh_external_subtitle(repo, media, library, consume_path=目标字幕路径)`, 同时检测写入侧目录与视频目录 (链接模式下写到链接目录也能点亮标记), 异常记 warning 不使任务失败.
+- **错误语义**: 无配置可参与源 → 失败「未启用可用字幕源」; 有可参与源但全部冷却中 → 失败「字幕源冷却中，请稍后再试或更换/填写 Cookie」; 全部候选失败 → 失败「字幕下载或校验全部失败」; LLM 不可用且无外语原轴翻译 → 成功 + `skipped="llm_unavailable"`; 无候选 → `skipped="no_candidate"`; 无媒体文件 → `skipped="no_media"`.
 
 ## ACTOR_SCRAPE
 

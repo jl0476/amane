@@ -78,6 +78,7 @@ CrawlerFactory (缓存实例)
 - HTML 页用 `get_html`: `get_text` + `classify_block`, 命中拦截 / 空页抛出 `SourceError`.
 - JSON API 用 `get_json` / `post_json`, 不执行 HTML 启发式; `post_json` 载荷可以是 object 或 array (Yii 式 RPC).
 - `download` / `ResourceStore.acquire` 失败即跳过, 不阻断调用方: 调用方 `except RequestError: return None` / 返回 `bool`, 不经由第二套错误通道. `ResourceStore` 另按重定向终址拒收上游改派的占位图 (DMM 的 `now_printing`), 由多 URL 试探回退; quality 择优的独占临时下载共用此判定 (`resource_store.py::ResourceStore._placeholder_final_url`), 占位候选按该候选失败处理, 不落缓存.
+- `download_bounded` 是带 `headers` / `cookies` 的限长流式下载入口 (单次尝试, 边收边写): 请求或流读取的传输失败上抛 `RequestError` 并删除 `dest`, 超限或写盘失败返回 `False` 并删除 `dest`; 调用方据此区分传输失败 (可重试) 与载荷超限 (不可重试). 不带 `max_bytes` 的 `download` 不接受请求头与 Cookie, 字幕源不使用它.
 - 多 URL 试探可在子类 `except RequestError: continue`; 全部失败时抛出最后一次异常, 不允许静默忽略为裸 `None`.
 - 防盗链: 声明 `CrawlerProfile.same_origin_referer` 的站点, 其 host 由 `build_network_stack` 交给 `WebClient`, 调用方未给 `Referer` 时补 `https://{host}/`; 站点按前缀匹配, 结尾斜杠不可省略.
 
@@ -90,6 +91,16 @@ CrawlerFactory (缓存实例)
 `RateLimiters` (`net/http.py`) 为每个 host 维护独立的平滑漏桶, 优先级 (高 → 低): `network.rate_limits[host]` → `scraping.site_config[site].rate_limit` → `network.default_rate_limit`. host 是更精确的颗粒度 (多个站点可能共享同一 host), 因此 host 优先级高于 site. 实现是容量 1 的严格平滑桶, 不允许突发 — 突发会触发反爬检测.
 
 `HostCooldowns` (`net/http.py`) 是漏桶之外的第二个 per-host 约束, 只来自 `scraping.site_config[site].cooldown_seconds`, 不受 `network.rate_limits` 影响; 同 host 多站按注册序最后一写生效 (与漏桶构建同序). 冷却把同一 host 的请求串行化, 相邻间隔不小于冷却秒数, 首请求无前驱不等待, 等待发生在请求发出之前、不计入请求自身超时. 冷却锁只包裹 WebClient 发出的目标站请求: 直连失败后的浏览器切换发生在锁释放之后, solver 对其服务地址的请求不在冷却表, `resource_store.acquire` 的 URL 级串行化与冷却分属两层、互不替代.
+
+## 字幕源
+
+`crawlers/subtitle/` 的 `SubtitleSource` 是独立于刮削爬虫的接口 (`search(number)` → 候选, `download(candidate)` → 校验后的 `SubtitleFile`). 候选 `ref` 只由同一来源解释, 下载地址只从 `BASE_URL` 与校验过的 ref 片段构造, 拒绝任意 URL 与路径逃逸. 出站只经基类 `_get_text` / `_download` (本源 `AsyncLimiter` 按 `rate_limit`, `max_attempts=1`), 传输重试预算集中在 handler (`SubtitleFetchHandler._retry`), 源内不重试; 冷却状态不在源实例内, 按 `(source_id, cookie 指纹)` 存在会话级 `SubtitleSourceState`, 独立于 `RateLimiters` / `HostCooldowns` (后者的 host 来自 `scraping.site_config`, 不含字幕源).
+
+参与字幕任务的判据是 `enabled && allow_download`: 未允许下载的源在搜索与下载阶段都不发请求. AVSubtitles 的 robots.txt 禁止其下载与翻译端点 (`/download_page.php`、`/download_sub.php`), 仍保留该源但要求显式确认 `allow_download` (默认关); SubtitleCat 的 robots.txt 允许, 默认 `allow_download=true`.
+
+- **AVSubtitles**: 检索番号保留连字符, FC2 用 `FC2-<id>`; 下载按详情页 → `download_page.php` → `download_sub.php` 同会话与 Referer 顺序执行, zip 载荷交给校验器; 命中配额限额页文案抛 `SubtitleQuotaExceededError` 触发配额冷却; `cookie` (PHPSESSID) 随请求发送.
+- **SubtitleCat**: 检索结果含模糊噪声, 必须按番号精确 token 匹配过滤; `-orig.srt` 无语言码, 由正文前 2000 字的字符证据判 JA / ZH / EN / OTHER (韩文、西里尔文落 OTHER); 站点机翻候选仅在 `allow_machine_translated` 为真时返回.
+- **校验** (`validator.py`): 下载流超过 10 MiB 中止; zip 限条目数、成员名 (拒绝 `..` / 绝对路径 / 反斜杠) 与解压体积, 须恰含 1 个 `.srt` 成员; 编码依次尝试 UTF-8 (BOM) / UTF-8 / GB18030 / Big5 / Shift_JIS / EUC-JP; 拒绝空内容、HTML 页面与无 SRT 时间码的正文; 番号比对用 `normalize_number` / `number_matches` 整 token 精确匹配.
 
 ## 代理
 
