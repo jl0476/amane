@@ -1,6 +1,6 @@
 # 字幕翻译结果页面比对（原文 vs 译文）设计
 
-> 日期: 2026-12-24（rev5，依 review-R0004 修订） · 状态: 待审核
+> 日期: 2026-12-24（rev6，依 review-R0005 修订） · 状态: 待审核
 > 依 [字幕中心设计](2026-12-22-subtitle-center-design.md)（§5.2「不落盘原轴」、§7、§9）扩展。
 > 用户定案：只针对 **LLM 翻译结果**（外语原轴 → 中文译文）做逐 cue 比对；入口 **任务详情 + 影片详情两处**；**不落盘原轴**，但**翻译成功时把原文存进任务记录目录**；任务结果存候选 `ref`；比对形态为**逐 cue 表**；任务记录删除后快照丢失，回退按 `ref` 重下。
 
@@ -58,6 +58,14 @@
 | **DSN-029**（P2） | §4.1 (c) 明确：扫描扩展名取**生效配置** `NamingConfig.subtitle_extensions`（与整理期发现一致，经 `ConfigResolver`），而非库行 `library.subtitle_extensions`；**只对 `.srt` 候选**（`suffix.lower() == ".srt"`）做内容匹配，单个候选读盘/归一/解析失败（如非 SRT 的 `.ass`/`.sub` 抛 `SubtitleValidationError`）**只记 warning 跳过该候选继续扫描**，不产生 422；§8 加「同目录并存 `.ass`/`.sub` 仍命中 `.srt`」用例 |
 | **DSN-030**（P2） | §4.1 (b) 重算 `resolve_subtitle_target` 的 `ValueError`（路径越界，如 `link_path` 在 `safe_dirs` 外）与 `OSError` 由 API 侧捕获、记 warning、继续 (c)/(d)，不冒泡 500；§7 加「重算抛错转 (c)/(d)」行；§8 补负例 |
 | **DSN-031**（P3） | §5 表述统一为「匹配到的 written 条目 `f.path`」（非 `files[0]`）；传完整 `Path(f.path)`（`apply_subtitle` 只用 stem/suffix） |
+
+- rev6（依 review-R0005：P1=0、P2×2、P3×1）：
+
+| ID | 处理 |
+|---|---|
+| **DSN-031**（P3，仍 OPEN） | §5 删除「取 `Path(files[0].path)` 的原始文件名」旧句，只保留「匹配到的 written 条目 `f.path` 的完整 `Path`」 |
+| **DSN-032**（P2） | §4.1 (b) 重算异常捕获扩为 `Exception`（含 `ValueError`、`OSError` 与 Jinja `SecurityError`/`TemplateError` 等模板渲染异常；不捕 `BaseException`/取消），记 warning 转 (c)/(d)，不 500；§7/§8 同步（Jinja 沙箱模板 `SecurityError` 负例：非 500，转 (c)/(d)） |
+| **DSN-033**（P2） | §4.1 (b)/(c) 明确当前行缺失语义：`repo.get_media_file`/`get_library`/`get_metadata` 任一返回 `None` 时跳过依赖它的分支并记 warning——`media` 为 None（媒体索引已删/刷新失效/删库级联）→ (b)/(c) 不可用、直接 (d) 404；`media` 在而 `library` 或 `metadata` 为 None（删库/合并/删除条目后改挂）→ 跳过 (b)（无法重算），仍可走 (c) 按 `media.path` 扫描（`discover_subtitles` 只需 `media.path` 与生效扩展名；`get_library` 为 None 时扩展名取全局 `NamingConfig` 默认；`get_metadata` 为 None 不影响 (c)）；均不产生 500；§7 加边界行、§8 加用例 |
 
 ## 1. 目标与非目标
 
@@ -130,8 +138,8 @@
 - 任务不是 `SUBTITLE_FETCH`、或 `result.translated` 不为 true、或无 `files[].status=="written"` → 422「该任务没有可比的翻译结果」。
 - 读译文：按 `files` 顺序找 `status=="written"` 的条目，取**第一份能定位到现存文件**的译文文件。定位顺序（按序尝试，命中即止）：
   - (a) 记录的 `f.path` 存在 → 用它；
-  - (b) 重算目标：按 `f.media_file_id` 取当前 `MediaFile`（`repo.get_media_file`）、`repo.get_library(media.library_id)`、`repo.get_metadata(payload.metadata_id)`，经**与 handler `_plan_file` 共享的 `resolve_subtitle_target(repo, hot, media, metadata, subtitle_source=Path(f.path), safe_dirs=…, parse_rules=…, placeholders=…)`** 重算当前目标——**`subtitle_source` 显式传 `Path(f.path)`**（其文件名/stem/扩展名就是本任务写入时的字幕源名，与整理阶段 `place_subtitles` 用的 `sub` 同源），不要用当前视频 stem 派生 `{raw_srt_name}`（整理移动后视频可能因 `{sub?}` 改名成 `ABC-123-C.mp4`，而字幕仍是 `ABC-123.srt`）；函数内部与 handler 同路径用 `resolve_subtitle_path`，`video_dest`/`video_dir`/`video_name` 取当前 `MediaFile.path`、`link_dir`/`link_name` 取 `media.link_path`（存在且磁盘文件存在时）——与整理后的现况一致；目标存在 → 用它。**重算抛 `ValueError`（模板越界，如 `link_path` 在 `safe_dirs` 外）或 `OSError` 时捕获、记 warning，转 (c)/(d)，不冒泡 500。**
-  - (c) 内容匹配扫描：扩展名取**生效配置** `NamingConfig.subtitle_extensions`（`ConfigResolver` 解析，与整理期发现 `naming.subtitle_extensions` 同源；不是库行 `library.subtitle_extensions`），用 `discover_subtitles(Path(media.path), extensions, file_info)` 扫当前视频目录（`link_path` 存在时其目录也扫），**只对 `.srt` 候选**（`suffix.lower() == ".srt"`）读盘归一（`validate_subtitle_bytes(..., is_zip=False).text`）算 sha256；单个候选读取/归一/解析失败（如非 SRT 的 `.ass`/`.sub` 会抛 `SubtitleValidationError`）**只记 warning 跳过该候选继续扫描**，不产生 422；命中 `content_sha256` 的即用（覆盖自定义模板改字幕名、视频改名/换目录、`{raw_name}` 等整理前占位符在整理后不可复现的情形）；结果无 `content_sha256` 时跳过本步。
+  - (b) 重算目标：按 `f.media_file_id` 取当前 `MediaFile`（`repo.get_media_file`）、`repo.get_library(media.library_id)`、`repo.get_metadata(payload.metadata_id)`，经**与 handler `_plan_file` 共享的 `resolve_subtitle_target(repo, hot, media, metadata, subtitle_source=Path(f.path), safe_dirs=…, parse_rules=…, placeholders=…)`** 重算当前目标——**`subtitle_source` 显式传 `Path(f.path)`**（其文件名/stem/扩展名就是本任务写入时的字幕源名，与整理阶段 `place_subtitles` 用的 `sub` 同源），不要用当前视频 stem 派生 `{raw_srt_name}`（整理移动后视频可能因 `{sub?}` 改名成 `ABC-123-C.mp4`，而字幕仍是 `ABC-123.srt`）；函数内部与 handler 同路径用 `resolve_subtitle_path`，`video_dest`/`video_dir`/`video_name` 取当前 `MediaFile.path`、`link_dir`/`link_name` 取 `media.link_path`（存在且磁盘文件存在时）——与整理后的现况一致；目标存在 → 用它。**重算抛 `Exception`（含 `ValueError` 模板越界、`OSError`、Jinja 沙箱 `SecurityError`/`TemplateError` 等模板渲染异常；不捕 `BaseException`/取消）时捕获、记 warning，转 (c)/(d)，不冒泡 500。** 当前行缺失处理：`repo.get_media_file(f.media_file_id)` 返回 `None`（媒体索引已删/刷新失效/删库级联）→ (b)/(c) 均不可用，直接转 (d) 404；`media` 在而 `repo.get_library(media.library_id)` 或 `repo.get_metadata(payload.metadata_id)` 为 `None`（删库/合并/删除条目后改挂）→ 跳过 (b)，仍走 (c) 按 `media.path` 扫描（`discover_subtitles` 只依赖 `media.path` 与扩展名；`library` 为 None 时扩展名取全局 `NamingConfig` 默认，`metadata` 为 None 不影响 (c)）；均记 warning、不 500。
+  - (c) 内容匹配扫描：扩展名取**生效配置** `NamingConfig.subtitle_extensions`（`ConfigResolver` 解析，与整理期发现 `naming.subtitle_extensions` 同源；不是库行 `library.subtitle_extensions`；`Library` 行为 `None` 时取全局 `NamingConfig` 默认），用 `discover_subtitles(Path(media.path), extensions, file_info)` 扫当前视频目录（`link_path` 存在时其目录也扫），**只对 `.srt` 候选**（`suffix.lower() == ".srt"`）读盘归一（`validate_subtitle_bytes(..., is_zip=False).text`）算 sha256；单个候选读取/归一/解析失败（如非 SRT 的 `.ass`/`.sub` 会抛 `SubtitleValidationError`）**只记 warning 跳过该候选继续扫描**，不产生 422；命中 `content_sha256` 的即用（覆盖自定义模板改字幕名、视频改名/换目录、`{raw_name}` 等整理前占位符在整理后不可复现的情形）；结果无 `content_sha256` 时跳过本步。
   - (d) 都不命中 → 404「译文字幕文件不存在」。
   命中 (b)/(c) 时 `translated_path` 返回实际命中的路径。**对最终命中的译文文件**读盘字节经 `validate_subtitle_bytes(payload, is_zip=False).text` 解码（其 `SubtitleValidationError` 与 `parse_srt` 的 `SubtitleValidationError` 统一 → 422「译文字幕解析失败」；注意 (c) 扫描阶段的候选失败是跳过而非 422）；结果带 `content_sha256` 时比较 `text.encode("utf-8")` 的 sha256，不一致 → 409「译文字幕已被后续任务覆盖」。译文解析用 `parse_srt`（失败同上 422）。
 - 得原文：
@@ -159,7 +167,7 @@
 
 - **反查过滤位置**：metadata 级用 SQL（`json_extract(payload,'$.metadata_id')`）收窄，files 级在 Python 过滤（结构简单、无需 JSON 数组 SQL）；按 `finished_at DESC, id DESC` 排序，NULL `finished_at`（终态任务必有，DONE 有值）排后按 `id DESC`。
 - **比对数据在 API 层组装**：读盘（快照/译文字幕）、校验 `content_sha256`、调用源重下都在 API 层；handler 只负责写入 `candidate_ref`/`content_sha256`/`original_language` 与快照，不新增读取逻辑。
-- **译文定位的语义**：整理阶段 `place_subtitles` 用整理前发现到的字幕源 `sub`（即写入时的 `<video_stem>.srt` 名称）渲染目标；API 重算必须传同一个 `subtitle_source`（取 `Path(files[0].path)` 的原始文件名），`{video_dir}`/`{video_name}`/`{link_dir}`/`{link_name}` 取整理后的当前值；`subtitle_source` 传**匹配到的 written 条目 `f.path`** 的完整 `Path`（`apply_subtitle` 只用其 stem/suffix；不是 `files[0]`，它可能是 skipped/failed 且 `path` 为 None）。`{raw_name}`/`{raw_dir}`/`{raw_relpath}`（视频源占位符）在整理后无法复现，由 (c) 内容匹配扫描兜底。
+- **译文定位的语义**：整理阶段 `place_subtitles` 用整理前发现到的字幕源 `sub`（即写入时的 `<video_stem>.srt` 名称）渲染目标；API 重算必须传同一个 `subtitle_source`——取**匹配到的 written 条目 `f.path`** 的完整 `Path`（`apply_subtitle` 只用其 stem/suffix；不是 `files[0]`，它可能是 skipped/failed 且 `path` 为 None）；`{video_dir}`/`{video_name}`/`{link_dir}`/`{link_name}` 取整理后的当前值。`{raw_name}`/`{raw_dir}`/`{raw_relpath}`（视频源占位符）在整理后无法复现，由 (c) 内容匹配扫描兜底。
 - **重下用的候选构造**：用 `SubtitleLanguage.OTHER` / `SubtitleOrigin.NATIVE_FOREIGN` 占位（仅模型必填，不参与下载 URL 构造），`ref` 与 `source` 原样取结果字段。
 - **限流跨请求**：源实例与 `AsyncLimiter` 每请求新建（与 handler 每任务一套一致），因此源级 `rate_limit` 只在单请求内生效，跨请求限速依赖 `WebClient` 的 host 级漏桶（`docs/dev/crawlers.md`「限速与冷却」口径）。
 - **重试/冷却共享**：把 handler 的 `_retry`（`_TRANSPORT_RETRY_DELAYS` + 仅兜 `RequestError`）提为 `handlers/subtitle_fetch.py` 模块级可复用函数（如 `retry_subtitle_transport(operation)`），handler 与 API 重下共用；失败冷却写回 `runtime.subtitle_source_state`（唯一会话实例，跨重建）。源实例/限流器每请求新造，与 handler 每任务新造一致。
@@ -184,7 +192,9 @@
 | 非 SUBTITLE_FETCH / translated=false / 无 written 文件 | 422「该任务没有可比的翻译结果」 |
 | 记录的 `files[].path` 不存在但按当前 `MediaFile` 与记录字幕源名重算出的目标存在（整理移动后，含默认模板 `{sub?}` 视频改名） | 200，按重算路径读译文并校验 sha256 |
 | 重算目标也不存在但当前视频/链接目录有内容 sha256 匹配 `content_sha256` 的字幕（只扫 `.srt`） | 200，按扫描命中路径读译文；同目录 `.ass`/`.sub` 等非 SRT 或解析失败候选只跳过不报 422 |
-| 重算抛 `ValueError`（路径越界）/`OSError` | 记 warning 转 (c)/(d)，不 500 |
+| 重算抛 `Exception`（路径越界 `ValueError`/`OSError`/Jinja `SecurityError` 等模板异常） | 记 warning 转 (c)/(d)，不 500 |
+| `MediaFile` 行缺失（删索引/刷新失效/删库级联） | (b)/(c) 不可用，转 (d) 404，不 500 |
+| `MediaFile` 在而 `Library` 或 `Metadata` 行缺失（删库/合并/删除条目） | 跳过 (b)，仍走 (c) 按 `media.path` 扫描（扩展名回退全局默认），不 500 |
 | 整理前视频源占位符（`{raw_name}`/`{raw_dir}`/`{raw_relpath}`）在整理后不可复现 | 边界：由 (c) 内容匹配兜底；仍无匹配则 404 |
 | 所有 written 文件都定位不到（记录路径与重算目标都不存在） | 404「译文字幕文件不存在」 |
 | metadata 合并/重刮改挂 `MediaFile.metadata_id` 后找旧任务 | 边界：影片详情入口按 payload `metadata_id` 过滤，不显示旧 metadata 的任务；任务详情入口仍可用（见 §4.2） |
@@ -207,6 +217,8 @@
   - `GET /api/metadata/{id}/subtitle-compare`：按 `media_file_id` 命中最近一条 written 任务（translated）、最近一条 written 为 translated=false 时不给入口、无命中 `items: []`、metadata 不存在 404、>200 条其它任务仍能查到早期任务。
   - 「补字幕 → 整理移动（MOVE）视频与字幕 → 比对端点仍 200 且 cue 正确」：覆盖默认模板（含 `{sub?}` 视频改名为 `*-C.mp4`、字幕仍 `*.srt` 的重算命中）、链接目录模式（link_template）、自定义 `subtitle_template`（走 (c) 内容匹配兜底，同目录并存 `.ass`/`.sub` 仍命中 `.srt`）各一；`files[].path` 过期、重算或扫描命中。
   - 重算抛 `ValueError`（`link_path` 在 `safe_dirs` 外）时不是 500，转 (c)/(d)。
+  - Jinja 沙箱模板抛 `SecurityError` 时不是 500，转 (c)/(d)。
+  - `MediaFile` 行缺失 → 404；`Library`/`Metadata` 行缺失（合并/删除后改挂）时跳过 (b)、仍按 (c) 命中或 404，不 500。
   - `json_extract` 过滤对布尔/实数/字符串 `metadata_id` 不匹配。
   - `just generate` 漂移（`_check-openapi`）。
 - 前端：`pnpm check`（tsc/oxlint/oxfmt/i18n:ci）。
