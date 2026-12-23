@@ -159,6 +159,25 @@ async def test_search_exact_number_and_orig_language() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "href",
+    [
+        "/subs/../SSIS-123.html",
+        "/subs/./SSIS-123.html",
+        "/subs/f1/.hidden.html",
+    ],
+)
+@pytest.mark.asyncio(loop_scope="function")
+async def test_search_skips_invalid_item_segments(href: str) -> None:
+    """search 与 download 同口径校验 folder/file 段, 拒绝路径逃逸与隐藏段."""
+    html = f'<a href="{href}">SSIS-123</a>'
+    web = FakeWeb({SEARCH_URL: html}, {})
+    source = make_source(web, config_for())
+
+    assert await source.search("SSIS-123") == []
+    assert call_urls(web) == [SEARCH_URL]
+
+
 @pytest.mark.asyncio(loop_scope="function")
 async def test_search_without_exact_match_skips_item_page() -> None:
     web = FakeWeb({ABC_SEARCH_URL: SEARCH_HTML}, {})

@@ -18,6 +18,10 @@ def _source(**overrides: object) -> dict[str, object]:
     [
         pytest.param(_source(cookie="PHPSESSID=a\nb"), id="cookie 含换行"),
         pytest.param(_source(cookie="PHPSESSID=a\rb"), id="cookie 含回车"),
+        pytest.param(_source(cookie="PHPSESSID=a\x00b"), id="cookie 含 NUL"),
+        pytest.param(_source(cookie="PHPSESSID=a\x1fb"), id="cookie 含单元分隔符"),
+        pytest.param(_source(cookie="PHPSESSID=a\x7fb"), id="cookie 含 DEL"),
+        pytest.param(_source(cookie="PHPSESSID=a\x1bb"), id="cookie 含 ESC"),
         pytest.param(_source(cookie="PHPSESSID=中"), id="cookie 非 ASCII"),
         pytest.param(_source(cookie="x" * 8193), id="cookie 超长"),
         pytest.param(_source(id="AVSubtitles"), id="id 含大写"),

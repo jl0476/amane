@@ -1406,8 +1406,8 @@ class SubtitleSourceConfig(BaseModel):
         text = value.strip()
         if not text:
             return None
-        if "\n" in text or "\r" in text:
-            raise ValueError("cookie 不能包含换行")
+        if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
+            raise ValueError("cookie 不能包含控制字符")
         if not text.isascii():
             raise ValueError("cookie 只能包含 ASCII 字符")
         if len(text) > 8192:

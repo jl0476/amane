@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import tempfile
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from parsel import Selector
 
@@ -167,4 +167,7 @@ class AVSubtitlesSource(SubtitleSource):
         for key, pattern in _REF_PATTERNS.items():
             if not pattern.fullmatch(ref[key]):
                 raise SubtitleSourceError(f"ref[{key!r}] 值形态不合法: {ref[key]!r}")
+        movie_segment = unquote(ref["movie"].rsplit("/", 1)[-1])
+        if movie_segment in (".", "..") or "/" in movie_segment or "\\" in movie_segment:
+            raise SubtitleSourceError(f"ref['movie'] 值形态不合法: {ref['movie']!r}")
         return ref

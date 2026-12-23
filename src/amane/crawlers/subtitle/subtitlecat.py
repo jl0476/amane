@@ -42,6 +42,11 @@ _REF_LANG = re.compile(r"^(?:orig|[a-z]{2}(?:-[a-z]{2})?)$")
 _ORIG_SAMPLE_CHARS = 2000
 
 
+def _valid_segment(value: str) -> bool:
+    """与 download 的 ref 校验同口径: 字符合法且不是 ``.`` / ``..`` 或隐藏段."""
+    return bool(_REF_SEGMENT.fullmatch(value)) and not value.startswith(".")
+
+
 def _orig_language(text: str) -> SubtitleLanguage:
     """取正文前 2000 字按字符证据判定语言; 三个判据都不命中归 ``OTHER``."""
     sample = text[:_ORIG_SAMPLE_CHARS]
@@ -68,6 +73,8 @@ class SubtitleCatSource(SubtitleSource):
             if found is None:
                 continue
             folder, file = found.group(1), found.group(2)
+            if not _valid_segment(folder) or not _valid_segment(file):
+                continue
             if (folder, file) in seen:
                 continue
             title = " ".join(anchor.css("::text").getall()).strip()
@@ -77,7 +84,7 @@ class SubtitleCatSource(SubtitleSource):
             entries.append((folder, file, title))
         candidates: list[SubtitleCandidate] = []
         for folder, file, title in entries:
-            detail = await self._get_text(f"{self.BASE_URL}/subs/{folder}/{file}.html")
+            detail = await self._get_text(f"{self.BASE_URL}/subs/{quote(folder)}/{quote(file)}.html")
             candidates.extend(await self._entry_candidates(folder, title, detail))
         return candidates
 
@@ -179,7 +186,7 @@ class SubtitleCatSource(SubtitleSource):
             raise SubtitleSourceError(f"ref 键集合不符合预期: {sorted(ref)}")
         for key in ("folder", "name"):
             value = ref[key]
-            if not _REF_SEGMENT.fullmatch(value) or value.startswith("."):
+            if not _valid_segment(value):
                 raise SubtitleSourceError(f"ref[{key!r}] 值形态不合法: {value!r}")
         if not _REF_LANG.fullmatch(ref["lang"]):
             raise SubtitleSourceError(f"ref[lang] 值形态不合法: {ref['lang']!r}")

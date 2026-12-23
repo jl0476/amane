@@ -217,6 +217,8 @@ __all__ = [
     "MetadataBatchIdsRequest",
     "MetadataBatchScrapeRequest",
     "MetadataBatchScrapeResponse",
+    "MetadataBatchSubtitleRequest",
+    "MetadataBatchSubtitleResponse",
     "MetadataDetailResponse",
     "MetadataListItem",
     "MetadataListResponse",
