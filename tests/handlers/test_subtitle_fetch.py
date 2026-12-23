@@ -1462,6 +1462,36 @@ async def test_write_failure_isolation_for_unexpected_error(
 
 
 @pytest.mark.asyncio(loop_scope="function")
+async def test_skipped_and_failed_files_returns_success(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分文件 skipped、其余候选下载全失败时仍按 §7 逐文件语义判成功."""
+    _library, metadata, medias = await _scene(repo, tmp_path, filenames=("ABC-123-CD1.mp4", "ABC-123-CD2.mp4"))
+    assert metadata.id is not None
+    first, second = medias
+    assert first.id is not None and second.id is not None
+    video_dir = Path(first.path).parent
+    (video_dir / "ABC-123-CD1.srt").write_text(_SRT_ZH_CN, encoding="utf-8")
+    source = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.ZH_CN, title="zh_cn", raw="zh-cn")],
+        downloads={"zh_cn": SubtitleValidationError("bad payload")},
+    )
+    _install_sources(monkeypatch, source)
+    handler = _handler(repo, _hot(source.config))
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is True
+    assert outcome.error is None
+    fetched = _result(outcome.result)
+    assert fetched.skipped is None
+    assert fetched.source is None and fetched.language is None and fetched.origin is None
+    assert fetched.files == [
+        SubtitleFileOutcome(media_file_id=first.id, status="skipped", reason="existing"),
+        SubtitleFileOutcome(media_file_id=second.id, status="failed", reason="bad payload"),
+    ]
+
+
+@pytest.mark.asyncio(loop_scope="function")
 async def test_all_files_failed_sets_task_error(
     repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

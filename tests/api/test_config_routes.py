@@ -1,12 +1,12 @@
 """配置 API 端点的集成测试"""
 
 import asyncio
-import logging
 import tomllib
 from typing import TYPE_CHECKING, cast
 
 import pytest
 from pydantic import ValidationError
+from structlog.testing import capture_logs
 
 from amane.api.support.validation_error import format_validation_error
 from amane.config import HotSettings
@@ -458,9 +458,7 @@ class TestSubtitleValidationErrorRedaction:
             ),
         ],
     )
-    async def test_validation_error_does_not_echo_cookie(
-        self, client: AsyncClient, caplog: pytest.LogCaptureFixture, source: dict[str, object]
-    ):
+    async def test_validation_error_does_not_echo_cookie(self, client: AsyncClient, source: dict[str, object]):
         # 先存入 cookie, 使掩码回填后真实 cookie 进入校验失败的 input
         assert (
             await client.patch(
@@ -469,7 +467,8 @@ class TestSubtitleValidationErrorRedaction:
             )
         ).status_code == 200
 
-        with caplog.at_level(logging.WARNING):
+        # capture_logs 不依赖全局 logging/structlog 配置, 避免顺序污染导致日志断言失效
+        with capture_logs() as logs:
             resp = await client.patch(
                 "config",
                 json={"subtitle": {"sources": [{**source, "cookie": "***"}]}},
@@ -483,8 +482,12 @@ class TestSubtitleValidationErrorRedaction:
         cookie = str(source["cookie"])
         assert cookie not in resp.text
         assert "input_value" not in detail
-        assert cookie not in caplog.text
-        assert any("config update rejected" in record.getMessage() for record in caplog.records)
+        rejected = [log for log in logs if log.get("event") == "config update rejected"]
+        assert len(rejected) == 1
+        error_text = str(rejected[0].get("error"))
+        assert "allow_machine_translated" in error_text
+        assert cookie not in error_text
+        assert all(cookie not in str(value) for log in logs for value in log.values())
 
 
 class _EmptyErrorsError:

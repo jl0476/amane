@@ -205,11 +205,11 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
                 if fetched.attempted:
                     reason = fetched.last_error or "字幕下载或校验全部失败"
                     outcomes.extend(self._failed_outcome(plan.media, reason) for plan in plans)
-                    return TaskResult(
-                        success=False,
-                        error="字幕下载或校验全部失败",
-                        result=SubtitleFetchResult(metadata_id=payload.metadata_id, files=outcomes),
-                    )
+                    result = SubtitleFetchResult(metadata_id=payload.metadata_id, files=outcomes)
+                    # 已有 skipped 文件时属 §7 的逐文件混合结果, 不因其余文件失败判整体失败
+                    if any(outcome.status == "skipped" for outcome in outcomes):
+                        return TaskResult(success=True, result=result)
+                    return TaskResult(success=False, error="字幕下载或校验全部失败", result=result)
                 skipped = "llm_unavailable" if fetched.llm_unavailable else "no_candidate"
                 return TaskResult(
                     success=True,
