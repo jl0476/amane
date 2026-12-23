@@ -54,6 +54,31 @@ def test_decode_utf8_exact_text() -> None:
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("Très bien", id="法文重音"),
+        pytest.param("Café", id="法文单重音"),
+        pytest.param("Schön", id="德文变音"),
+        pytest.param("¿Cómo estás?", id="西文倒问号"),
+        pytest.param("He said, “We’re done.”", id="英文智能引号"),
+        pytest.param("Wait — what happened?", id="英文破折号"),
+        pytest.param("It’s over", id="英文撇号"),
+        pytest.param("♪♪♪", id="音符符号"),
+        pytest.param("　", id="全角空格"),
+    ],
+)
+def test_decode_utf8_non_cjk_and_symbols(body: str) -> None:
+    """合法 UTF-8 的拉丁变音/排版符号/全角标点须原样解出, 不被误判为 CJK 编码."""
+    text = f"1\n00:00:01,000 --> 00:00:02,000\n{body}\n"
+    assert decode_subtitle(text.encode("utf-8")) == text
+
+
+def test_decode_short_big5_not_garbled() -> None:
+    """双字节短 Big5 正文不得被假名编码解释成乱码."""
+    assert decode_subtitle("中文".encode("big5")) == "中文"
+
+
+@pytest.mark.parametrize(
     "raw_bytes",
     [
         pytest.param(b"\x81\x30\x81\x30" * 4, id="gb18030 解出非法生僻字"),

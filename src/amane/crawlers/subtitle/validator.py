@@ -26,7 +26,9 @@ MAX_SUBTITLE_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
 # gb18030/big5/shift_jis/euc_jp 字节空间重叠, 首个可解码者不等于正确解码. 列表视为候选集,
 # 候选顺序仅在证据评分并列时作 tie-break (设计 §4.3).
 _DECODE_ENCODINGS = ("utf-8-sig", "utf-8", "gb18030", "big5", "shift_jis", "euc_jp")
-_UTF8_ENCODINGS = frozenset({"utf-8", "utf-8-sig"})
+_LEGACY_ENCODINGS = ("gb18030", "big5", "shift_jis", "euc_jp")
+_KANA_ENCODINGS = frozenset({"gb18030", "shift_jis", "euc_jp"})
+_HALFWIDTH_KANA_ENCODINGS = frozenset({"gb18030", "shift_jis"})
 
 _SRT_TIMECODE_LINE = re.compile(r"^\d{2}:\d{2}:\d{2}[,.]\d{3} --> ", re.MULTILINE)
 _HTML_PREFIXES = ("<html", "<!doctype")
@@ -99,17 +101,16 @@ def _common_cjk() -> frozenset[str]:
     return frozenset(chars)
 
 
-def _decode_evidence(text: str, encoding: str) -> tuple[float, int, int]:
-    """解码结果的字符证据分、非常规字符数与有义字符数; 越高越可信.
+def _decode_evidence(text: str, encoding: str) -> tuple[float, int]:
+    """解码结果的字符证据分与非 ASCII 字符数; 越高越可信.
 
-    乱码的特征: 私用区/替换/控制字符、落到二级或未分配 CJK 区、生僻字与非常见语系字母.
-    假名是日文与乱码的强证据; 常见汉字按词表频率加分; 非 CJK 字母只在 UTF-8 下自然出现.
+    乱码的特征: 私用区/替换/控制字符、落到二级或未分配 CJK 区、生僻字与非对应语系字母.
+    假名只在日文编码下是强证据; 常见汉字按词表频率加分; 非 ASCII 标点/符号同样是有意义内容.
     """
     frequency = _cjk_frequency()
     common = _common_cjk()
     score = 0.0
     non_ascii = 0
-    meaningful = 0
     for char, count in Counter(text).items():
         code = ord(char)
         if code < 0x80:
@@ -122,57 +123,60 @@ def _decode_evidence(text: str, encoding: str) -> tuple[float, int, int]:
         elif 0xFFF0 <= code <= 0xFFFF or 0x80 <= code <= 0x9F:
             score -= 10 * count
         elif _KANA.match(char):
-            score += 4 * count
-            meaningful += count
+            score += (3.0 if encoding in _KANA_ENCODINGS else -1.0) * count
         elif _HALFWIDTH_KANA.match(char):
-            score += (0.5 if encoding in ("shift_jis", *_UTF8_ENCODINGS) else -1.5) * count
-            meaningful += count
+            score += (0.5 if encoding in _HALFWIDTH_KANA_ENCODINGS else -1.5) * count
         elif char.isspace():
             score += 0.2 * count
         elif char in _CJK_PUNCTUATION:
             score += count
         elif char in common:
-            score += (1.0 if encoding in _UTF8_ENCODINGS else 1.5) * count
+            score += 1.5 * count
             occurrences = frequency.get(char, 0)
             score += (min(math.log1p(occurrences) * 0.3, 2.0) - (0.3 if occurrences == 0 else 0.0)) * count
-            if char.isalpha():
-                meaningful += count
         elif char.isalpha():
-            score += (2.0 if encoding in _UTF8_ENCODINGS else -2.0) * count
-            meaningful += count
+            score -= 2.0 * count
         else:
-            score += (0.2 if encoding in _UTF8_ENCODINGS else -1.0) * count
-    return score, non_ascii, meaningful
+            score += 0.2 * count
+    return score, non_ascii
 
 
-def _decode_candidates(raw: bytes) -> list[tuple[float, str, str, int, int]]:
-    """每个可无错解码的候选编码 → (证据分, 编码, 文本, 非 ASCII 数, 有义字符数), 按证据与候选顺序排序."""
-    candidates: list[tuple[float, str, str, int, int]] = []
-    for encoding in _DECODE_ENCODINGS:
+def _decode_candidates(raw: bytes) -> list[tuple[float, str, str, int]]:
+    """旧式编码候选 → (证据分, 编码, 文本, 非 ASCII 数), 按证据与候选顺序排序."""
+    candidates: list[tuple[float, str, str, int]] = []
+    for encoding in _LEGACY_ENCODINGS:
         try:
             text = raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-        score, non_ascii, meaningful = _decode_evidence(text, encoding)
-        candidates.append((score, encoding, text, non_ascii, meaningful))
-    candidates.sort(key=lambda item: (-item[0], _DECODE_ENCODINGS.index(item[1])))
+        score, non_ascii = _decode_evidence(text, encoding)
+        candidates.append((score, encoding, text, non_ascii))
+    candidates.sort(key=lambda item: (-item[0], _LEGACY_ENCODINGS.index(item[1])))
     return candidates
 
 
 def decode_subtitle(raw: bytes) -> str:
-    """按字符证据选出最可信的解码结果, 归一换行为 LF; 无法判定或证据不足抛 ``SubtitleValidationError``."""
+    """按字符证据选出最可信的解码结果, 归一换行为 LF; 无法判定或证据不足抛 ``SubtitleValidationError``.
+
+    严格可解码的 UTF-8 直接采用: 真实 Shift_JIS/Big5/EUC-JP/GB18030 文本几乎不可能碰巧是合法 UTF-8;
+    BOM 仅接受合法 UTF-8. 旧式编码候选按字符证据评分取最优, 疑似乱码则拒绝.
+    """
     if raw.startswith(b"\xef\xbb\xbf"):
         try:
             return _normalize_newlines(raw.decode("utf-8-sig"))
         except UnicodeDecodeError as error:
             raise SubtitleValidationError("字幕编码无法识别: 带 BOM 但非合法 UTF-8") from error
+    try:
+        return _normalize_newlines(raw.decode("utf-8"))
+    except UnicodeDecodeError:
+        pass
     candidates = _decode_candidates(raw)
     if not candidates:
         detail = ", ".join(_DECODE_ENCODINGS)
         raise SubtitleValidationError(f"字幕编码无法识别, 已尝试: {detail}")
-    best_score, best_encoding, best_text, non_ascii, meaningful = candidates[0]
+    best_score, best_encoding, best_text, non_ascii = candidates[0]
     if non_ascii:
-        if meaningful == 0 or best_score <= 0 or best_score / non_ascii < 0.5:
+        if best_score <= 0 or best_score / non_ascii < 0.5:
             raise SubtitleValidationError(f"字幕编码无法识别: {best_encoding} 解码结果疑似乱码")
     elif best_score < 0:
         raise SubtitleValidationError("字幕编码无法识别: 含非法控制字符")
