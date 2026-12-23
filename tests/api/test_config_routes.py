@@ -1,6 +1,7 @@
 """配置 API 端点的集成测试"""
 
 import asyncio
+import logging
 import tomllib
 from typing import TYPE_CHECKING
 
@@ -412,3 +413,73 @@ class TestSubtitleCookieMasking:
         src = _subtitle_source(cookie="PHPSESSID=x")
         assert (await client.patch("config", json={"subtitle": {"sources": [src]}})).status_code == 200
         assert state.is_cooling("avsubtitles", cookie="PHPSESSID=x") is False
+
+
+class TestSubtitleValidationErrorRedaction:
+    """PATCH /config 校验失败的 422 与日志均不得回显 cookie 明文."""
+
+    @pytest.mark.asyncio(loop_scope="function")
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                {
+                    "id": "avsubtitles",
+                    "kind": "avsubtitles",
+                    "name": "AV",
+                    "enabled": True,
+                    "allow_download": True,
+                    "use_proxy": True,
+                    "rate_limit": 1.0,
+                    "cooldown_seconds": 60,
+                    "quota_cooldown_seconds": 3600,
+                    "allow_machine_translated": True,
+                    "cookie": "sid=SECRET123",
+                },
+                id="cookie 字段排在最后",
+            ),
+            pytest.param(
+                {
+                    "cookie": "sid=SECRET123",
+                    "id": "avsubtitles",
+                    "kind": "avsubtitles",
+                    "name": "AV",
+                    "enabled": True,
+                    "allow_download": True,
+                    "use_proxy": True,
+                    "rate_limit": 1.0,
+                    "cooldown_seconds": 60,
+                    "quota_cooldown_seconds": 3600,
+                    "allow_machine_translated": True,
+                },
+                id="cookie 字段排在最前且短值",
+            ),
+        ],
+    )
+    async def test_validation_error_does_not_echo_cookie(
+        self, client: AsyncClient, caplog: pytest.LogCaptureFixture, source: dict[str, object]
+    ):
+        # 先存入 cookie, 使掩码回填后真实 cookie 进入校验失败的 input
+        assert (
+            await client.patch(
+                "config",
+                json={"subtitle": {"sources": [{**source, "allow_machine_translated": False}]}},
+            )
+        ).status_code == 200
+
+        with caplog.at_level(logging.WARNING):
+            resp = await client.patch(
+                "config",
+                json={"subtitle": {"sources": [{**source, "cookie": "***"}]}},
+            )
+        assert resp.status_code == 422
+        body = resp.json()
+        detail = body["detail"]
+        # 其它字段校验信息仍可读
+        assert "allow_machine_translated" in detail
+        assert "subtitlecat" in detail
+        cookie = str(source["cookie"])
+        assert cookie not in resp.text
+        assert "input_value" not in detail
+        assert cookie not in caplog.text
+        assert any("config update rejected" in record.getMessage() for record in caplog.records)

@@ -13,6 +13,7 @@ from ...observability.models import REDACTION_PLACEHOLDER
 from ...organize.path_templates import NAMING_TEMPLATE_FIELDS, validate_naming_templates
 from ...organize.template import PluginPlaceholder
 from ..deps import ConfigDep, PluginManagerDep, RuntimeDep
+from ..support.validation_error import format_validation_error
 
 logger = structlog.get_logger()
 
@@ -140,8 +141,9 @@ async def update_config(req: dict[str, Any], config: ConfigDep, runtime: Runtime
         # 否则重建失败时磁盘上已是新配置 —— 界面报 500, 但下次启动会带着这份起不来的配置 BOOT FAILED.
         config.update(normalized, persist=False)
     except (KeyError, ValidationError, ValueError) as e:
-        logger.warning("config update rejected", error=str(e), sections=changed_sections)
-        raise HTTPException(status_code=422, detail=str(e)) from e
+        detail = format_validation_error(e) if isinstance(e, ValidationError) else str(e)
+        logger.warning("config update rejected", error=detail, sections=changed_sections)
+        raise HTTPException(status_code=422, detail=detail) from e
 
     try:
         await runtime.apply_rebuild()

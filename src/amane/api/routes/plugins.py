@@ -8,6 +8,7 @@ from ...plugins.manager import PluginManager
 from ..deps import ConfigDep, PluginManagerDep, RuntimeDep
 from ..models.plugins import PluginConfigUpdate, PluginListResponse, PluginResponse
 from ..support.path_validation import validate_plugin_install_path
+from ..support.validation_error import format_validation_error
 
 router = APIRouter(prefix="/plugins", tags=["plugins"])
 
@@ -104,7 +105,8 @@ async def update_plugin(
         )
         config.update(patch)
     except (KeyError, ValidationError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        detail = format_validation_error(exc) if isinstance(exc, ValidationError) else str(exc)
+        raise HTTPException(status_code=422, detail=detail) from exc
 
     await runtime.apply_rebuild()
     return _plugin_response(manager, config.hot.plugins[plugin_id], plugin_id)
