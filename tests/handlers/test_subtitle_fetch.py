@@ -13,6 +13,7 @@ stub 会话顶替 WebClient 会话. 覆盖:
 from __future__ import annotations
 
 import asyncio
+import stat
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -21,6 +22,7 @@ import pytest
 from curl_cffi import CurlError
 
 import amane.handlers.subtitle_fetch as subtitle_fetch_module
+from amane.app.bootstrap import start_app
 from amane.app.proxy_failure_cache import ProxyFailureCache
 from amane.app.runtime import AppRuntime, build_network_stack
 from amane.config import (
@@ -1353,3 +1355,165 @@ async def test_rebuild_reconciles_cookie_and_keeps_state(
     handler = runtime.worker._handlers[TaskType.SUBTITLE_FETCH]
     assert isinstance(handler, SubtitleFetchHandler)
     assert handler._state is state
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_start_app_shares_subtitle_state_with_initial_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bootstrap 创建的冷却状态同时注入初始 worker 与 AppRuntime, 配置重建后冷却仍在."""
+    monkeypatch.setenv("AMANE_DATA_DIR", str(tmp_path))
+    session = await start_app()
+    try:
+        runtime = session.runtime
+        state = runtime.subtitle_source_state
+        assert isinstance(state, SubtitleSourceState)
+        initial = runtime.worker._handlers[TaskType.SUBTITLE_FETCH]
+        assert isinstance(initial, SubtitleFetchHandler)
+        assert initial._state is state
+        state.cooldown("avsubtitles", 60, cookie=None)
+        assert state.is_cooling("avsubtitles", cookie=None) is True
+        runtime._rebuild()
+        rebuilt = runtime.worker._handlers[TaskType.SUBTITLE_FETCH]
+        assert isinstance(rebuilt, SubtitleFetchHandler)
+        assert rebuilt._state is state
+        assert state.is_cooling("avsubtitles", cookie=None) is True
+    finally:
+        await session.aclose()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_request_error_cooldown_skips_remaining_candidates(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """首候选 RequestError 重试用尽冷却源后, 同源剩余候选不再发起下载."""
+    delays: list[float] = []
+    _patch_sleep(monkeypatch, delays)
+    _library, metadata, _ = await _scene(repo, tmp_path)
+    assert metadata.id is not None
+    source = FakeSubtitleSource(
+        _source("subtitlecat", cooldown_seconds=60),
+        results=[
+            _candidate(SubtitleLanguage.ZH_CN, title="first", raw="zh-cn"),
+            _candidate(SubtitleLanguage.ZH_CN, title="second", raw="zh-cn"),
+        ],
+        download_fn=_failing_download,
+    )
+    _install_sources(monkeypatch, source)
+    handler = _handler(repo, _hot(source.config))
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is False
+    assert {candidate.title for candidate in source.download_calls} == {"first"}
+    assert len(source.download_calls) == 3
+    assert delays == [1.0, 2.0]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_plan_file_security_error_becomes_failed_outcome(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模板渲染抛非 ValueError 异常 (Jinja 沙箱 SecurityError) 只让该文件 failed, 不逃出 handler."""
+    _library, metadata, medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None and medias[0].id is not None
+    source = FakeSubtitleSource(_source("subtitlecat"), results=[])
+    _install_sources(monkeypatch, source)
+    handler = _handler(repo, _hot(source.config))
+    handler._hot.naming = NamingConfig(syntax="jinja", subtitle_template='{{ "".__class__.__mro__ }}.srt')
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is False
+    files = _files(outcome.result)
+    assert len(files) == 1
+    assert files[0].media_file_id == medias[0].id
+    assert files[0].status == "failed"
+    assert files[0].reason is not None and "路径模板禁止读取属性" in files[0].reason
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_write_failure_isolation_for_unexpected_error(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """写盘阶段抛非 OSError 异常也只失败该文件, 不逃出 handler."""
+    _library, metadata, medias = await _scene(repo, tmp_path, filenames=("ABC-123-CD1.mp4", "ABC-123-CD2.mp4"))
+    assert metadata.id is not None
+    assert all(media.id is not None for media in medias)
+    source = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.ZH_CN, title="zh_cn", raw="zh-cn")],
+        downloads={"zh_cn": SubtitleFile(name="zh_cn.srt", text=_SRT_ZH_CN)},
+    )
+    _install_sources(monkeypatch, source)
+    handler = _handler(repo, _hot(source.config))
+    real_replace = Path.replace
+    replaced: list[str] = []
+
+    def flaky_replace(self: Path, target: Path) -> Path:
+        if self.suffix == ".tmp" and target.name == "ABC-123-CD1.srt":
+            raise RuntimeError("boom on first")
+        replaced.append(target.name)
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", flaky_replace)
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is True
+    files = _files(outcome.result)
+    assert [row.status for row in files] == ["failed", "written"]
+    assert files[0].reason is not None and "boom on first" in files[0].reason
+    assert replaced == ["ABC-123-CD2.srt"]
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_all_files_failed_sets_task_error(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """全部文件失败时任务 error 为首个失败原因, 而非 None (worker 会显示 Unknown error)."""
+    lib_root = tmp_path / "lib"
+    escape_root = tmp_path / "escape"
+    lib_root.mkdir()
+    escape_root.mkdir()
+    lib1 = await repo.create_library(name="a", path=str(lib_root))
+    lib2 = await repo.create_library(name="b", path=str(escape_root))
+    assert lib1.id is not None and lib2.id is not None
+    metadata = await repo.upsert_metadata(number="ABC-123")
+    assert metadata.id is not None
+    bad_video = escape_root / "ABC-123-b.mp4"
+    bad_video.write_bytes(b"\x00" * 16)
+    bad = await repo.create_media_file(
+        lib2.id, path=str(bad_video), number="ABC-123", status=MediaFileStatus.SCRAPED, metadata_id=metadata.id
+    )
+    assert bad.id is not None
+    await repo.upsert_config_override(lib2.id, "naming", {"subtitle_template": "../x.srt"})
+    source = FakeSubtitleSource(_source("subtitlecat"), results=[])
+    _install_sources(monkeypatch, source)
+    handler = _handler(repo, _hot(source.config))
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is False
+    files = _files(outcome.result)
+    assert len(files) == 1
+    assert files[0].status == "failed"
+    assert files[0].reason is not None and "路径越界" in files[0].reason
+    assert outcome.error == files[0].reason
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_subtitle_file_permissions_new_and_overwrite(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新建字幕权限 0644; overwrite 保留原目标权限, 不让 mkstemp 的 0600 泄漏到目标."""
+    _library, metadata, medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None and medias[0].id is not None
+    target = Path(medias[0].path).parent / "ABC-123.srt"
+    source = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.ZH_CN, title="zh_cn", raw="zh-cn")],
+        downloads={"zh_cn": SubtitleFile(name="zh_cn.srt", text=_SRT_ZH_CN)},
+    )
+    _install_sources(monkeypatch, source)
+    handler = _handler(repo, _hot(source.config))
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is True
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+    target.chmod(0o640)
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id, existing_policy="overwrite"))
+    assert outcome.success is True
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640

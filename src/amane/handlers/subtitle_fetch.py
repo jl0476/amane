@@ -232,6 +232,10 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
             raw_language=(hit.candidate.raw_language or None) if hit else None,
             files=outcomes,
         )
+        if not (has_written or has_skipped):
+            failed = [outcome for outcome in outcomes if outcome.status == "failed"]
+            if failed:
+                return TaskResult(success=False, error=failed[0].reason or "字幕写入全部失败", result=result)
         return TaskResult(success=has_written or has_skipped, result=result)
 
     async def _write_plans(self, plans: Sequence[_FilePlan], hit: _Hit, outcomes: list[SubtitleFileOutcome]) -> None:
@@ -288,7 +292,7 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
                 category_mapping=naming.category_mapping,
                 category_rules=naming.category_rules,
             )
-        except ValueError as error:
+        except Exception as error:
             logger.warning("subtitle target resolve failed", media_file_id=media.id, error=str(error))
             return None, self._failed_outcome(media, str(error))
         return _FilePlan(media=media, library=library, target=target, file_info=file_info), None
@@ -437,7 +441,7 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
             return None, True, str(error)
         except RequestError as error:
             self._cooldown(config, quota=False, error=error)
-            return None, False, str(error)
+            return None, True, str(error)
         except Exception as error:
             # SubtitleValidationError / SubtitleSourceError 等不重试、不冷却, 只记 warning
             logger.warning(
@@ -488,18 +492,24 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
     # --- 落盘 ---
 
     async def _write_target(self, plan: _FilePlan, content: str) -> SubtitleFileOutcome:
-        """同目录临时文件 + 原子替换写目标; 失败清理临时文件, 不影响其它文件."""
+        """同目录临时文件 + 原子替换写目标; 失败清理临时文件, 不影响其它文件.
+
+        新建目标给 0644 (mkstemp 默认 0600, replace 保留 inode 权限, Emby/Jellyfin 与宿主机
+        其它账号会读不到); 覆盖已有目标时沿用原权限.
+        """
         target = plan.target
         media_id = self._media_id(plan.media)
         tmp_name: str | None = None
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
+            mode = target.stat().st_mode & 0o7777 if target.exists() else 0o644
             descriptor, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(content)
+            Path(tmp_name).chmod(mode)
             Path(tmp_name).replace(target)
             tmp_name = None
-        except OSError as error:
+        except Exception as error:
             logger.warning("subtitle write failed", target=str(target), error=str(error))
             return SubtitleFileOutcome(media_file_id=media_id, status="failed", reason=f"字幕写盘失败: {error}")
         finally:

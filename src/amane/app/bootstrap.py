@@ -13,6 +13,7 @@ import structlog
 from ..agent import AgentService, ResultCache
 from ..config import SAFE_DIRS_ALLOW_ALL, ColdSettings, ConfigManager
 from ..config.token import resolve_api_token, resolve_image_token
+from ..crawlers.subtitle import SubtitleSourceState
 from ..db.embeddings import EmbeddingStore
 from ..db.engine import create_async_engine_from_path
 from ..db.parse_rules import ParseRuleProvider
@@ -186,6 +187,8 @@ async def start_app(config: ConfigManager | None = None) -> AppSession:
     inventory_store = InventoryStore()
     parse_rule_provider = ParseRuleProvider(repo)
     semantic_service = SemanticService(repo, resource_store, cold.data_dir, hot.semantic)
+    # 会话级字幕源冷却状态: 初始 worker 与 AppRuntime 共用同一实例, 否则 _rebuild() 对账的是另一份.
+    subtitle_source_state = SubtitleSourceState()
     handlers = build_handlers(
         repo,
         factory,
@@ -201,6 +204,7 @@ async def start_app(config: ConfigManager | None = None) -> AppSession:
         inventory_store=inventory_store,
         semantic=semantic_service,
         parse_rules=parse_rule_provider,
+        subtitle_source_state=subtitle_source_state,
     )
 
     worker = AsyncWorker(
@@ -271,6 +275,7 @@ async def start_app(config: ConfigManager | None = None) -> AppSession:
         inventory_store=inventory_store,
         semantic=semantic_service,
         parse_rules=parse_rule_provider,
+        subtitle_source_state=subtitle_source_state,
         playback_factory=PlaybackFactory(
             plugin_manager=plugin_manager,
             plugin_configs=hot.plugins,
