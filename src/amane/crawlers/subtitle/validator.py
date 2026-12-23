@@ -7,25 +7,40 @@
 from __future__ import annotations
 
 import io
+import json
+import math
 import re
 import zipfile
 import zlib
+from collections import Counter
+from functools import lru_cache
+from importlib.resources import files
 
+from ..parsing import is_same_number
 from .models import SubtitleFile
 
 MAX_SUBTITLE_DOWNLOAD_BYTES = 10 * 1024 * 1024
 MAX_SUBTITLE_ZIP_ENTRIES = 16
 MAX_SUBTITLE_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
 
-# 编码按命中率排序; gb18030/big5/shift_jis/euc_jp 字节空间重叠, 谁先匹配谁解释.
+# gb18030/big5/shift_jis/euc_jp 字节空间重叠, 首个可解码者不等于正确解码. 列表视为候选集,
+# 候选顺序仅在证据评分并列时作 tie-break (设计 §4.3).
 _DECODE_ENCODINGS = ("utf-8-sig", "utf-8", "gb18030", "big5", "shift_jis", "euc_jp")
+_UTF8_ENCODINGS = frozenset({"utf-8", "utf-8-sig"})
 
 _SRT_TIMECODE_LINE = re.compile(r"^\d{2}:\d{2}:\d{2}[,.]\d{3} --> ", re.MULTILINE)
 _HTML_PREFIXES = ("<html", "<!doctype")
 
-# 番号 token: 母串 (可省, 如 FC2-778300) 或 数字-数字; 6 位-3 位是常见的无母串 CDID 形态.
-_NUMBER_TOKEN = re.compile(r"(?i)(?<![A-Za-z0-9])(?:FC2-)?[A-Za-z0-9]+-\d+(?:-\d+)*|\b\d{6}-\d{3}\b")
+# 番号 token: FC2 各种写法 (含裸 FC2PPV<id>), 母串+数字-数字, 或 6 位-3 位的无母串 CDID 形态.
+_NUMBER_TOKEN = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(?:FC2(?:[-_]?PPV)?[-_]?\d+|(?:FC2-)?[A-Za-z0-9]+-\d+(?:-\d+)*)(?![A-Za-z0-9]|-\d)"
+    r"|\b\d{6}-\d{3}\b"
+)
 _NUMBER_STRIP = re.compile(r"[^a-z0-9]+")
+
+_KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa\u30fc\u30ff]")
+_HALFWIDTH_KANA = re.compile(r"[\uff61-\uff9f]")
+_CJK_PUNCTUATION = frozenset("、。，．！？：；「」『』【】（）《》〈〉…—―・−〜♪")
 
 _ZIP_READ_CHUNK = 64 * 1024
 
@@ -38,15 +53,130 @@ def _normalize_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def decode_subtitle(raw: bytes) -> str:
-    """按常见字幕编码顺序解码, 归一换行为 LF; 全部失败抛 ``SubtitleValidationError``."""
+@lru_cache(maxsize=1)
+def _cjk_frequency() -> Counter[str]:
+    """中文词表字符频率, 作为解码证据的常见度分: 乱码解码出的生僻字频率显著偏低."""
+    data = json.loads(files("amane.utils").joinpath("zhcdict.json").read_bytes())
+    frequency: Counter[str] = Counter()
+    for value in data.values():
+        if isinstance(value, dict):
+            for key, target in value.items():
+                frequency.update(key)
+                frequency.update(target)
+        elif isinstance(value, str):
+            frequency.update(value)
+    return frequency
+
+
+@lru_cache(maxsize=1)
+def _common_cjk() -> frozenset[str]:
+    """GB2312 一级 / Big5 一级 / JIS 一级常用字集合; 乱码解码落到二级或未分配区时扣分."""
+    chars: set[str] = set()
+    for high in range(0xB0, 0xD8):
+        for low in range(0xA1, 0xFF):
+            if high == 0xD7 and low > 0xF9:
+                continue
+            try:
+                chars.add(bytes([high, low]).decode("gb2312"))
+            except UnicodeDecodeError:
+                continue
+    for high in range(0xA4, 0xC7):
+        for low in range(0x40, 0xFE):
+            if 0x7E < low < 0xA1 or (high == 0xC6 and low > 0x7E):
+                continue
+            try:
+                chars.add(bytes([high, low]).decode("big5"))
+            except UnicodeDecodeError:
+                continue
+    for row in range(0xB0, 0xD0):
+        for cell in range(0xA1, 0xFF):
+            try:
+                char = bytes([row, cell]).decode("euc_jp")
+            except UnicodeDecodeError:
+                continue
+            if len(char) == 1 and "\u4e00" <= char <= "\u9fff":
+                chars.add(char)
+    return frozenset(chars)
+
+
+def _decode_evidence(text: str, encoding: str) -> tuple[float, int, int]:
+    """解码结果的字符证据分、非常规字符数与有义字符数; 越高越可信.
+
+    乱码的特征: 私用区/替换/控制字符、落到二级或未分配 CJK 区、生僻字与非常见语系字母.
+    假名是日文与乱码的强证据; 常见汉字按词表频率加分; 非 CJK 字母只在 UTF-8 下自然出现.
+    """
+    frequency = _cjk_frequency()
+    common = _common_cjk()
+    score = 0.0
+    non_ascii = 0
+    meaningful = 0
+    for char, count in Counter(text).items():
+        code = ord(char)
+        if code < 0x80:
+            if (code < 0x20 and char not in "\n\r\t") or code == 0x7F:
+                score -= 20 * count
+            continue
+        non_ascii += count
+        if 0xE000 <= code <= 0xF8FF or code == 0xFFFD:
+            score -= 20 * count
+        elif 0xFFF0 <= code <= 0xFFFF or 0x80 <= code <= 0x9F:
+            score -= 10 * count
+        elif _KANA.match(char):
+            score += 4 * count
+            meaningful += count
+        elif _HALFWIDTH_KANA.match(char):
+            score += (0.5 if encoding in ("shift_jis", *_UTF8_ENCODINGS) else -1.5) * count
+            meaningful += count
+        elif char.isspace():
+            score += 0.2 * count
+        elif char in _CJK_PUNCTUATION:
+            score += count
+        elif char in common:
+            score += (1.0 if encoding in _UTF8_ENCODINGS else 1.5) * count
+            occurrences = frequency.get(char, 0)
+            score += (min(math.log1p(occurrences) * 0.3, 2.0) - (0.3 if occurrences == 0 else 0.0)) * count
+            if char.isalpha():
+                meaningful += count
+        elif char.isalpha():
+            score += (2.0 if encoding in _UTF8_ENCODINGS else -2.0) * count
+            meaningful += count
+        else:
+            score += (0.2 if encoding in _UTF8_ENCODINGS else -1.0) * count
+    return score, non_ascii, meaningful
+
+
+def _decode_candidates(raw: bytes) -> list[tuple[float, str, str, int, int]]:
+    """每个可无错解码的候选编码 → (证据分, 编码, 文本, 非 ASCII 数, 有义字符数), 按证据与候选顺序排序."""
+    candidates: list[tuple[float, str, str, int, int]] = []
     for encoding in _DECODE_ENCODINGS:
         try:
-            return _normalize_newlines(raw.decode(encoding))
+            text = raw.decode(encoding)
         except UnicodeDecodeError:
             continue
-    detail = ", ".join(_DECODE_ENCODINGS)
-    raise SubtitleValidationError(f"字幕编码无法识别, 已尝试: {detail}")
+        score, non_ascii, meaningful = _decode_evidence(text, encoding)
+        candidates.append((score, encoding, text, non_ascii, meaningful))
+    candidates.sort(key=lambda item: (-item[0], _DECODE_ENCODINGS.index(item[1])))
+    return candidates
+
+
+def decode_subtitle(raw: bytes) -> str:
+    """按字符证据选出最可信的解码结果, 归一换行为 LF; 无法判定或证据不足抛 ``SubtitleValidationError``."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        try:
+            return _normalize_newlines(raw.decode("utf-8-sig"))
+        except UnicodeDecodeError as error:
+            raise SubtitleValidationError("字幕编码无法识别: 带 BOM 但非合法 UTF-8") from error
+    candidates = _decode_candidates(raw)
+    if not candidates:
+        detail = ", ".join(_DECODE_ENCODINGS)
+        raise SubtitleValidationError(f"字幕编码无法识别, 已尝试: {detail}")
+    best_score, best_encoding, best_text, non_ascii, meaningful = candidates[0]
+    if non_ascii:
+        if meaningful == 0 or best_score <= 0 or best_score / non_ascii < 0.5:
+            raise SubtitleValidationError(f"字幕编码无法识别: {best_encoding} 解码结果疑似乱码")
+    elif best_score < 0:
+        raise SubtitleValidationError("字幕编码无法识别: 含非法控制字符")
+    return _normalize_newlines(best_text)
 
 
 def validate_srt_text(text: str) -> str:
@@ -133,8 +263,12 @@ def number_matches(text: str, target: str) -> bool:
     """文本中是否存在与 ``target`` 归一后一致的番号 token.
 
     token 按正则抽取且整体匹配 (``SSIS-328-123`` 是完整 token, 不匹配 ``SSIS-123``).
+    FC2 番号走 ``is_same_number``: ``FC2-PPV-<id>`` 与 ``FC2-<id>`` 视为同一部.
     """
     wanted = normalize_number(target)
     if not wanted:
         return False
-    return any(normalize_number(match.group(0)) == wanted for match in _NUMBER_TOKEN.finditer(text))
+    return any(
+        normalize_number(match.group(0)) == wanted or is_same_number(match.group(0), target)
+        for match in _NUMBER_TOKEN.finditer(text)
+    )

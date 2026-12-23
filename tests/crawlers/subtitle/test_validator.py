@@ -17,8 +17,9 @@ from amane.crawlers.subtitle.validator import (
 SRT_TEXT = "1\n00:00:01,000 --> 00:00:02,000\n字幕正文\n"
 SRT_UTF8 = SRT_TEXT.encode("utf-8")
 SRT_GB18030 = SRT_TEXT.encode("gb18030")
-SRT_BIG5 = SRT_TEXT.encode("big5")
-SRT_JA_TEXT = "1\n00:00:01,000 --> 00:00:02,000\n日本語字幕\n"
+SRT_BIG5_TEXT = "1\n00:00:01,000 --> 00:00:02,000\n中文字幕測試，這是一段字幕。\n"
+SRT_TRADITIONAL = SRT_BIG5_TEXT.encode("big5")
+SRT_JA_TEXT = "1\n00:00:01,000 --> 00:00:02,000\nこんにちは、日本語字幕です。\n"
 SRT_SHIFT_JIS = SRT_JA_TEXT.encode("shift_jis")
 SRT_EUC_JP = SRT_JA_TEXT.encode("euc_jp")
 
@@ -32,24 +33,38 @@ def _zip_bytes(*members: tuple[str, bytes]) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("raw_bytes", "expected_prefix"),
+    ("raw_bytes", "expected_text"),
     [
-        (b"\xef\xbb\xbf" + SRT_UTF8, "1\n"),
-        (SRT_UTF8, "1\n"),
-        (SRT_GB18030, "1\n"),
-        (SRT_BIG5, "1\n"),
-        (SRT_SHIFT_JIS, "1\n"),
-        (SRT_EUC_JP, "1\n"),
+        (b"\xef\xbb\xbf" + SRT_UTF8, SRT_TEXT),
+        (SRT_UTF8, SRT_TEXT),
+        (SRT_GB18030, SRT_TEXT),
+        (SRT_TRADITIONAL, SRT_BIG5_TEXT),
+        (SRT_SHIFT_JIS, SRT_JA_TEXT),
+        (SRT_EUC_JP, SRT_JA_TEXT),
     ],
 )
-def test_decode_encodings(raw_bytes: bytes, expected_prefix: str) -> None:
-    # utf-8 之外的解码顺序 gb18030/big5/shift_jis/euc_jp 存在字节重叠, 前缀一致即可断言命中
-    assert decode_subtitle(raw_bytes).startswith(expected_prefix)
+def test_decode_encodings_full_text(raw_bytes: bytes, expected_text: str) -> None:
+    # 字节空间重叠, 断言完整正文而非前缀, 避免乱码解码误报命中
+    assert decode_subtitle(raw_bytes) == expected_text
 
 
 def test_decode_utf8_exact_text() -> None:
     assert decode_subtitle(b"\xef\xbb\xbf" + SRT_UTF8) == SRT_TEXT
     assert decode_subtitle(SRT_UTF8) == SRT_TEXT
+
+
+@pytest.mark.parametrize(
+    "raw_bytes",
+    [
+        pytest.param(b"\x81\x30\x81\x30" * 4, id="gb18030 解出非法生僻字"),
+        pytest.param(b"\x81\x40\x81\x40" * 4, id="shift_jis 全角空格乱码"),
+        pytest.param(bytes([0x81, 0x40]) * 8, id="重复空区字节"),
+    ],
+)
+def test_decode_rejects_mojibake(raw_bytes: bytes) -> None:
+    """所有候选编码解出乱码时拒绝写入, 不回退猜测."""
+    with pytest.raises(SubtitleValidationError):
+        decode_subtitle(raw_bytes)
 
 
 def test_invalid_bytes_and_html_rejected() -> None:
@@ -133,6 +148,11 @@ def test_validate_srt_text_rejects(text: str, reason: str) -> None:
         ("SSIS-1230", "SSIS-123", False),
         ("ssis 123", "SSIS-123", False),
         ("[FC2-778300]", "FC2-778300", True),
+        ("[FC2-778300]", "FC2-PPV-778300", True),
+        ("[FC2-PPV-778300]", "FC2-778300", True),
+        ("[FC2PPV778300]", "FC2-778300", True),
+        ("[FC2_778300]", "FC2-778300", True),
+        ("[FC2-7783001]", "FC2-778300", False),
         ("ssis-123", "SSIS-123", True),
         ("/subs/f1/SSIS-123.html", "SSIS-123", True),
         ("no number at all", "SSIS-123", False),
