@@ -1,6 +1,6 @@
 # 字幕翻译结果页面比对（原文 vs 译文）设计
 
-> 日期: 2026-12-24（rev3，依 review-R0002 修订） · 状态: 待审核
+> 日期: 2026-12-24（rev4，依 review-R0003 修订） · 状态: 待审核
 > 依 [字幕中心设计](2026-12-22-subtitle-center-design.md)（§5.2「不落盘原轴」、§7、§9）扩展。
 > 用户定案：只针对 **LLM 翻译结果**（外语原轴 → 中文译文）做逐 cue 比对；入口 **任务详情 + 影片详情两处**；**不落盘原轴**，但**翻译成功时把原文存进任务记录目录**；任务结果存候选 `ref`；比对形态为**逐 cue 表**；任务记录删除后快照丢失，回退按 `ref` 重下。
 
@@ -44,6 +44,12 @@
 | DSN-026 | §4.1/§5 明确 API 层磁盘存在检查、读字节、快照读取与目标重算经 `@in_thread`/`asyncio.to_thread` 卸载出事件循环 |
 | DSN-027 | §6 入口 2 同样用类型化 `navigate({ to: "/tasks/$taskId", params: { taskId: String(task_id) }, search: { tab: "compare" } })` |
 | DSN-028 | §8 文档清单明确改写 `docs/user/scraping.md` 的「原轴文件不保存」为「媒体目录不保存原轴；任务记录目录保留原文快照，可供比对或按候选重下」，并同步任务记录导出说明 |
+
+- rev4（依 review-R0003：P1=0、P2×1、P3=0）：
+
+| ID | 处理 |
+|---|---|
+| **DSN-019**（P2，仍 OPEN） | §4.1 译文定位根治：共享函数 `resolve_subtitle_target(..., subtitle_source: Path)` **显式接收字幕源路径**——handler `_plan_file` 传 `Path(f"{video.stem}.srt")`，API 传**记录的字幕源** `Path(files[].path)`（其文件名/stem/扩展名即整理阶段 `place_subtitles` 用的 `sub`，不再从当前视频 stem 派生 `{raw_srt_name}`）；整理移动后视频改名（默认模板 `{sub?}` → `ABC-123-C.mp4`）而字幕仍为 `ABC-123.srt` 时重算得到正确路径。新增兜底 (c)：对当前 `MediaFile` 的视频目录与链接目录（`link_path` 存在时）做 `discover_subtitles`，找归一文本 sha256 == `content_sha256` 的字幕（覆盖模板/文件名变化、`{raw_name}` 等整理前占位符不可复现的情形）；(a) 记录路径存在优先、(b) 重算目标存在、(c) 扫描匹配、(d) 都无 → 404。§4.1/§5/§7 同步；§8 用例覆盖默认模板（含 `{sub?}` 改名）、链接目录、自定义字幕模板。§7 注明 `{raw_name}`/`{raw_dir}`/`{raw_relpath}` 等整理前视频源占位符在整理后不可复现的边界。 |
 
 ## 1. 目标与非目标
 
@@ -114,7 +120,12 @@
 行为：
 - `task_id` 不存在 → 404「任务不存在」。
 - 任务不是 `SUBTITLE_FETCH`、或 `result.translated` 不为 true、或无 `files[].status=="written"` → 422「该任务没有可比的翻译结果」。
-- 读译文：按 `files` 顺序找 `status=="written"` 的条目，取**第一份能定位到现存文件**的译文文件。定位顺序：(a) 记录的 `f.path` 存在则用它；(b) 不存在时按 `f.media_file_id` 取当前 `MediaFile`（`repo.get_media_file`）、`repo.get_library(media.library_id)`、`repo.get_metadata(payload.metadata_id)`，经**与 handler `_plan_file` 共享的 `resolve_subtitle_target(repo, hot, media, metadata, safe_dirs=…, parse_rules=…, placeholders=…)`**（把 handler `_plan_file` 的目标解析部分提为模块级可复用函数，含 `link_path` 存在时的链接侧与 `parse_file_info`/`ConfigResolver` 同一路径）重算当前目标路径，存在则用它（涵盖「补字幕 → 整理移动视频与字幕」后路径变化）。两者都不存在 → 404「译文字幕文件不存在」。读盘字节经 `validate_subtitle_bytes(payload, is_zip=False).text` 解码（其 `SubtitleValidationError` 与 `parse_srt` 的 `SubtitleValidationError` 统一 → 422「译文字幕解析失败」）；结果带 `content_sha256` 时比较 `text.encode("utf-8")` 的 sha256，不一致 → 409「译文字幕已被后续任务覆盖」。译文解析用 `parse_srt`（失败同上 422）。
+- 读译文：按 `files` 顺序找 `status=="written"` 的条目，取**第一份能定位到现存文件**的译文文件。定位顺序（按序尝试，命中即止）：
+  - (a) 记录的 `f.path` 存在 → 用它；
+  - (b) 重算目标：按 `f.media_file_id` 取当前 `MediaFile`（`repo.get_media_file`）、`repo.get_library(media.library_id)`、`repo.get_metadata(payload.metadata_id)`，经**与 handler `_plan_file` 共享的 `resolve_subtitle_target(repo, hot, media, metadata, subtitle_source=Path(f.path), safe_dirs=…, parse_rules=…, placeholders=…)`** 重算当前目标——**`subtitle_source` 显式传 `Path(f.path)`**（其文件名/stem/扩展名就是本任务写入时的字幕源名，与整理阶段 `place_subtitles` 用的 `sub` 同源），不要用当前视频 stem 派生 `{raw_srt_name}`（整理移动后视频可能因 `{sub?}` 改名成 `ABC-123-C.mp4`，而字幕仍是 `ABC-123.srt`）；函数内部与 handler 同路径用 `resolve_subtitle_path`，`video_dest`/`video_dir`/`video_name` 取当前 `MediaFile.path`、`link_dir`/`link_name` 取 `media.link_path`（存在且磁盘文件存在时）——与整理后的现况一致；目标存在 → 用它。
+  - (c) 内容匹配扫描：用 `discover_subtitles(Path(media.path), library.subtitle_extensions, file_info)` 扫当前视频目录（`link_path` 存在时其目录也扫），对每个候选文件读盘归一（`validate_subtitle_bytes(..., is_zip=False).text`）算 sha256，命中 `content_sha256` 的即用（覆盖自定义模板改字幕名、视频改名/换目录、`{raw_name}` 等整理前占位符在整理后不可复现的情形）；结果无 `content_sha256` 时跳过本步。
+  - (d) 都不命中 → 404「译文字幕文件不存在」。
+  命中 (b)/(c) 时 `translated_path` 返回实际命中的路径。读盘字节经 `validate_subtitle_bytes(payload, is_zip=False).text` 解码（其 `SubtitleValidationError` 与 `parse_srt` 的 `SubtitleValidationError` 统一 → 422「译文字幕解析失败」）；结果带 `content_sha256` 时比较 `text.encode("utf-8")` 的 sha256，不一致 → 409「译文字幕已被后续任务覆盖」。译文解析用 `parse_srt`（失败同上 422）。
 - 得原文：
   1. 任务目录快照 `task_dir_for(log_dir, task_id)/subtitle/orig.srt` 存在且可解析（`parse_srt`）→ 读它，`orig_source="snapshot"`。快照存在但解析失败 → 视为快照不可用，继续第 2 步。
   2. 否则若 `candidate_ref` 与 `source` 存在且 `hot.subtitle.sources` 中 `id==source` 的配置 `enabled && allow_download`：
@@ -140,6 +151,7 @@
 
 - **反查过滤位置**：metadata 级用 SQL（`json_extract(payload,'$.metadata_id')`）收窄，files 级在 Python 过滤（结构简单、无需 JSON 数组 SQL）；按 `finished_at DESC, id DESC` 排序，NULL `finished_at`（终态任务必有，DONE 有值）排后按 `id DESC`。
 - **比对数据在 API 层组装**：读盘（快照/译文字幕）、校验 `content_sha256`、调用源重下都在 API 层；handler 只负责写入 `candidate_ref`/`content_sha256`/`original_language` 与快照，不新增读取逻辑。
+- **译文定位的语义**：整理阶段 `place_subtitles` 用整理前发现到的字幕源 `sub`（即写入时的 `<video_stem>.srt` 名称）渲染目标；API 重算必须传同一个 `subtitle_source`（取 `Path(files[0].path)` 的原始文件名），`{video_dir}`/`{video_name}`/`{link_dir}`/`{link_name}` 取整理后的当前值。`{raw_name}`/`{raw_dir}`/`{raw_relpath}`（视频源占位符）在整理后无法复现，由 (c) 内容匹配扫描兜底。
 - **重下用的候选构造**：用 `SubtitleLanguage.OTHER` / `SubtitleOrigin.NATIVE_FOREIGN` 占位（仅模型必填，不参与下载 URL 构造），`ref` 与 `source` 原样取结果字段。
 - **限流跨请求**：源实例与 `AsyncLimiter` 每请求新建（与 handler 每任务一套一致），因此源级 `rate_limit` 只在单请求内生效，跨请求限速依赖 `WebClient` 的 host 级漏桶（`docs/dev/crawlers.md`「限速与冷却」口径）。
 - **重试/冷却共享**：把 handler 的 `_retry`（`_TRANSPORT_RETRY_DELAYS` + 仅兜 `RequestError`）提为 `handlers/subtitle_fetch.py` 模块级可复用函数（如 `retry_subtitle_transport(operation)`），handler 与 API 重下共用；失败冷却写回 `runtime.subtitle_source_state`（唯一会话实例，跨重建）。源实例/限流器每请求新造，与 handler 每任务新造一致。
@@ -162,7 +174,9 @@
 | task 不存在 | 404「任务不存在」 |
 | metadata 不存在（元数据端点） | 404「影片不存在」 |
 | 非 SUBTITLE_FETCH / translated=false / 无 written 文件 | 422「该任务没有可比的翻译结果」 |
-| 记录的 `files[].path` 不存在但按当前 `MediaFile` 重算出的目标存在（整理移动后） | 200，按重算路径读译文并校验 sha256 |
+| 记录的 `files[].path` 不存在但按当前 `MediaFile` 与记录字幕源名重算出的目标存在（整理移动后，含默认模板 `{sub?}` 视频改名） | 200，按重算路径读译文并校验 sha256 |
+| 重算目标也不存在但当前视频/链接目录有内容 sha256 匹配 `content_sha256` 的字幕 | 200，按扫描命中路径读译文 |
+| 整理前视频源占位符（`{raw_name}`/`{raw_dir}`/`{raw_relpath}`）在整理后不可复现 | 边界：由 (c) 内容匹配兜底；仍无匹配则 404 |
 | 所有 written 文件都定位不到（记录路径与重算目标都不存在） | 404「译文字幕文件不存在」 |
 | metadata 合并/重刮改挂 `MediaFile.metadata_id` 后找旧任务 | 边界：影片详情入口按 payload `metadata_id` 过滤，不显示旧 metadata 的任务；任务详情入口仍可用（见 §4.2） |
 | 译文字幕磁盘内容 sha256 与 `content_sha256` 不一致 | 409「译文字幕已被后续任务覆盖」 |
@@ -182,7 +196,7 @@
   - 快照：翻译成功且有 written 时写出 `subtitle/orig.srt` 且内容 == 原文（≠ 译文）；全部文件写入失败不写；`translated=false` 不写；无 recorder 不写且任务结果不变；写盘失败只 warning。
   - `GET /api/tasks/{id}/subtitle-compare`：快照 200 / 无快照 ref_download 200 / 无快照且无 ref → 200 missing / task 404 / 非翻译 422 / 译文不存在 404 / 译文被覆盖 409 / 译文解析失败 422 / 快照损坏回退重下 / 非法 ref 422 且无出站 / 源冷却 200 missing 无出站 / 重下失败 502 且日志有原因 / cue 不一致 422 / 502 文案不含原始异常。
   - `GET /api/metadata/{id}/subtitle-compare`：按 `media_file_id` 命中最近一条 written 任务（translated）、最近一条 written 为 translated=false 时不给入口、无命中 `items: []`、metadata 不存在 404、>200 条其它任务仍能查到早期任务。
-  - 「补字幕 → 整理移动（MOVE）视频与字幕 → 比对端点仍 200 且 cue 正确」：记录路径过期、重算目标命中（普通路径与链接目录各一）。
+  - 「补字幕 → 整理移动（MOVE）视频与字幕 → 比对端点仍 200 且 cue 正确」：覆盖默认模板（含 `{sub?}` 视频改名为 `*-C.mp4`、字幕仍 `*.srt` 的重算命中）、链接目录模式（link_template）、自定义 `subtitle_template`（走 (c) 内容匹配兜底）各一；`files[].path` 过期、重算或扫描命中。
   - `json_extract` 过滤对布尔/实数/字符串 `metadata_id` 不匹配。
   - `just generate` 漂移（`_check-openapi`）。
 - 前端：`pnpm check`（tsc/oxlint/oxfmt/i18n:ci）。
