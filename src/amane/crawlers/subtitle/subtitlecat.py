@@ -34,17 +34,26 @@ from .validator import (
 
 _logger = logging.getLogger(__name__)
 
-_ITEM_LINK = re.compile(r"^/subs/([^/]+)/([^/]+)\.html$")
-_SRT_LINK = re.compile(r"^/subs/([^/]+)/([^/]+?)-(orig|[a-z]{2}(?:-[a-z]{2})?)\.srt$")
+_ITEM_LINK = re.compile(r"^(?:/)?subs/([^/]+)/([^/]+)\.html$")
+_SRT_LINK = re.compile(r"^/subs/([^/]+)/([^/]+?)-(orig|zh-[A-Za-z]{2}|[a-z]{2}(?:-[A-Z]{2})?)\.srt$")
+_ONCLICK_ORIG = re.compile(r"translate_from_server_folder\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\)")
+_ONCLICK_FOLDER = re.compile(r"^/subs/([^/]+)/$")
 _REF_KEYS = frozenset({"folder", "name", "lang"})
-_REF_SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
-_REF_LANG = re.compile(r"^(?:orig|[a-z]{2}(?:-[a-z]{2})?)$")
+_REF_FOLDER = re.compile(r"^[A-Za-z0-9_.-]+$")
+_REF_LANG = re.compile(r"^(?:orig|[a-z]{2}(?:-[A-Za-z]{2})?)$")
 _ORIG_SAMPLE_CHARS = 2000
 
 
-def _valid_segment(value: str) -> bool:
-    """与 download 的 ref 校验同口径: 字符合法且不是 ``.`` / ``..`` 或隐藏段."""
-    return bool(_REF_SEGMENT.fullmatch(value)) and not value.startswith(".")
+def _valid_folder(value: str) -> bool:
+    """folder 段严格: ASCII 安全字符且不是 ``.`` / ``..`` 或隐藏段."""
+    return bool(_REF_FOLDER.fullmatch(value)) and not value.startswith(".")
+
+
+def _valid_name(value: str) -> bool:
+    """名称段安全式校验: 拒绝空串、隐藏段、路径分隔与控制字符; 允许空格与非 ASCII."""
+    if not value or value.startswith("."):
+        return False
+    return not any(char in "/\\" or ord(char) < 0x20 or ord(char) == 0x7F for char in value)
 
 
 def _orig_language(text: str) -> SubtitleLanguage:
@@ -73,7 +82,7 @@ class SubtitleCatSource(SubtitleSource):
             if found is None:
                 continue
             folder, file = found.group(1), found.group(2)
-            if not _valid_segment(folder) or not _valid_segment(file):
+            if not _valid_folder(folder) or not _valid_name(file):
                 continue
             if (folder, file) in seen:
                 continue
@@ -84,42 +93,63 @@ class SubtitleCatSource(SubtitleSource):
             entries.append((folder, file, title))
         candidates: list[SubtitleCandidate] = []
         for folder, file, title in entries:
-            detail = await self._get_text(f"{self.BASE_URL}/subs/{quote(folder)}/{quote(file)}.html")
-            candidates.extend(await self._entry_candidates(folder, title, detail))
+            detail = await self._get_text(f"{self.BASE_URL}/subs/{quote(folder, safe='')}/{quote(file, safe='')}.html")
+            candidates.extend(await self._entry_candidates(title, detail))
         return candidates
 
-    async def _entry_candidates(self, folder: str, title: str, detail: str) -> list[SubtitleCandidate]:
+    async def _entry_candidates(self, title: str, detail: str) -> list[SubtitleCandidate]:
         links_by_name: dict[str, dict[str, str]] = {}
         for href in Selector(text=detail).css("a::attr(href)").getall():
             found = _SRT_LINK.match(unquote(href))
             if found is None:
                 continue
-            name, lang = found.group(2), found.group(3)
-            links_by_name.setdefault(name, {}).setdefault(lang, href)
+            folder, name, lang = found.group(1), found.group(2), found.group(3)
+            if not _valid_folder(folder) or not _valid_name(name):
+                continue
+            links_by_name.setdefault(name, {}).setdefault(lang, folder)
+        for _lang, item_name, raw_folder in _ONCLICK_ORIG.findall(detail):
+            folder_match = _ONCLICK_FOLDER.match(raw_folder)
+            if folder_match is None or not item_name.endswith("-orig.srt"):
+                continue
+            folder = folder_match.group(1)
+            name = item_name[: -len("-orig.srt")]
+            if not _valid_folder(folder) or not _valid_name(name):
+                continue
+            links_by_name.setdefault(name, {}).setdefault("orig", folder)
         candidates: list[SubtitleCandidate] = []
         for name, links in links_by_name.items():
-            candidate = await self._orig_candidate(folder, name, title, links)
+            candidate = await self._orig_candidate(name, title, links)
             if candidate is not None:
                 candidates.append(candidate)
-            candidates.extend(self._machine_candidates(folder, name, title, links))
+            candidates.extend(self._machine_candidates(name, title, links))
         return candidates
 
     async def _orig_candidate(
         self,
-        folder: str,
         name: str,
         title: str,
         links: dict[str, str],
     ) -> SubtitleCandidate | None:
         """抓取原轴并判定语言; 载荷未通过校验的条目跳过并告警."""
-        if "orig" not in links:
+        orig_folder = links.get("orig")
+        if orig_folder is None:
             return None
+        candidate = SubtitleCandidate(
+            source_id=self.source_id,
+            language=SubtitleLanguage.OTHER,
+            raw_language="orig",
+            origin=SubtitleOrigin.NATIVE_FOREIGN,
+            fmt="srt",
+            title=title,
+            score=None,
+            ref={"folder": orig_folder, "name": name, "lang": "orig"},
+        )
         try:
-            text = await self._fetch_bytes(f"{self.BASE_URL}{links['orig']}")
+            subtitle_file = await self.download(candidate)
         except SubtitleValidationError as error:
             _logger.warning("跳过 SubtitleCat 原轴候选 %s: %s", name, error)
             return None
-        language = _orig_language(text)
+        language = _orig_language(subtitle_file.text)
         return SubtitleCandidate(
             source_id=self.source_id,
             language=language,
@@ -130,12 +160,11 @@ class SubtitleCatSource(SubtitleSource):
             fmt="srt",
             title=title,
             score=None,
-            ref={"folder": folder, "name": name, "lang": "orig"},
+            ref={"folder": orig_folder, "name": name, "lang": "orig"},
         )
 
     def _machine_candidates(
         self,
-        folder: str,
         name: str,
         title: str,
         links: dict[str, str],
@@ -153,24 +182,14 @@ class SubtitleCatSource(SubtitleSource):
                 score=None,
                 ref={"folder": folder, "name": name, "lang": lang},
             )
-            for lang in links
+            for lang, folder in links.items()
             if lang != "orig"
         ]
-
-    async def _fetch_bytes(self, url: str) -> str:
-        """经限流下载单文件 SRT 并解码; 失败/超限抛 ``SubtitleValidationError``, ``RequestError`` 向上传播."""
-        with tempfile.TemporaryDirectory(prefix="amane-subtitle-") as tmp_dir:
-            dest = Path(tmp_dir) / "payload"
-            ok = await self._download(url, dest, max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)
-            if not ok:
-                raise SubtitleValidationError("字幕下载失败或超过大小上限")
-            payload = dest.read_bytes()
-        return validate_subtitle_bytes(payload, is_zip=False).text
 
     async def download(self, candidate: SubtitleCandidate) -> SubtitleFile:
         ref = self._validated_ref(candidate.ref)
         folder, name, lang = ref["folder"], ref["name"], ref["lang"]
-        url = f"{self.BASE_URL}/subs/{quote(folder)}/{quote(name)}-{lang}.srt"
+        url = f"{self.BASE_URL}/subs/{quote(folder, safe='')}/{quote(name, safe='')}-{lang}.srt"
         with tempfile.TemporaryDirectory(prefix="amane-subtitle-") as tmp_dir:
             dest = Path(tmp_dir) / "payload"
             ok = await self._download(url, dest, max_bytes=MAX_SUBTITLE_DOWNLOAD_BYTES)
@@ -184,10 +203,10 @@ class SubtitleCatSource(SubtitleSource):
         """校验候选 ref 三段; 拒绝任意 URL 与路径逃逸片段 (``/``、``..``、``.`` 开头)."""
         if set(ref) != _REF_KEYS:
             raise SubtitleSourceError(f"ref 键集合不符合预期: {sorted(ref)}")
-        for key in ("folder", "name"):
-            value = ref[key]
-            if not _valid_segment(value):
-                raise SubtitleSourceError(f"ref[{key!r}] 值形态不合法: {value!r}")
+        if not _valid_folder(ref["folder"]):
+            raise SubtitleSourceError(f"ref['folder'] 值形态不合法: {ref['folder']!r}")
+        if not _valid_name(ref["name"]):
+            raise SubtitleSourceError(f"ref['name'] 值形态不合法: {ref['name']!r}")
         if not _REF_LANG.fullmatch(ref["lang"]):
             raise SubtitleSourceError(f"ref[lang] 值形态不合法: {ref['lang']!r}")
         return ref
