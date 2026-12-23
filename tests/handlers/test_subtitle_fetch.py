@@ -1517,3 +1517,9 @@ async def test_subtitle_file_permissions_new_and_overwrite(
     outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id, existing_policy="overwrite"))
     assert outcome.success is True
     assert stat.S_IMODE(target.stat().st_mode) == 0o640
+
+    target.chmod(0o4755)
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id, existing_policy="overwrite"))
+    assert outcome.success is True
+    # 只沿用普通权限位, setuid/setgid/sticky 不复制到字幕文件
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755

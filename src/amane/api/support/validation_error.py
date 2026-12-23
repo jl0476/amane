@@ -9,4 +9,4 @@ def format_validation_error(error: ValidationError) -> str:
         f"{'.'.join(str(part) for part in item['loc']) or '<root>'}: {item['msg']}"
         for item in error.errors(include_input=False, include_url=False, include_context=False)
     ]
-    return "; ".join(messages) if messages else str(error)
+    return "; ".join(messages) if messages else "配置校验失败"

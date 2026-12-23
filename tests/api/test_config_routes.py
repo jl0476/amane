@@ -3,10 +3,12 @@
 import asyncio
 import logging
 import tomllib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
+from pydantic import ValidationError
 
+from amane.api.support.validation_error import format_validation_error
 from amane.config import HotSettings
 from amane.organize.template_jinja import JINJA_TEMPLATE_DEFAULTS, JINJA_VIDEO_TEMPLATE_DEFAULT
 from tests.api.conftest import hot_for_tests
@@ -483,3 +485,21 @@ class TestSubtitleValidationErrorRedaction:
         assert "input_value" not in detail
         assert cookie not in caplog.text
         assert any("config update rejected" in record.getMessage() for record in caplog.records)
+
+
+class _EmptyErrorsError:
+    """伪造无 errors 明细的 ValidationError 外观, 验证兜底文案不回显输入."""
+
+    def errors(self, **_kwargs: object) -> list[dict[str, object]]:
+        return []
+
+    def __str__(self) -> str:
+        return "input_value={'cookie': 'sid=SECRET'}"
+
+
+def test_format_validation_error_empty_messages_fallback() -> None:
+    # 防御性分支: pydantic 正常不产出空 errors, 借 cast 构造触发兜底.
+    detail = format_validation_error(cast("ValidationError", _EmptyErrorsError()))
+    assert detail == "配置校验失败"
+    assert "SECRET" not in detail
+    assert "input_value" not in detail
