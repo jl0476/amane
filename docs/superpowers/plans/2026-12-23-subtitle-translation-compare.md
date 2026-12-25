@@ -67,12 +67,12 @@ async def test_native_result_has_ref_but_no_content_sha256(...):
     # 原生中文档: translated is False, candidate_ref/original_language 有值, content_sha256 is None
 ```
 
-快照测试（用 `Recorder.begin` 挂当前上下文，`task_dir_for(log_dir, task_id)` 校验文件；`Recorder.begin` 需带 `id` 的 `Task`（`Task(id=42, type=TaskType.SUBTITLE_FETCH, ...)`，用 `repo` 不参与的占位 Task 即可，`finally: rec.close()`）；同协程内 `Recorder.begin` 之后直接 `await handler.handle(...)`，`get_recorder()` 读到同一 contextvar）：
+快照测试（用 `Recorder.begin` 挂当前上下文，`task_dir_for(tmp_path / "logs", task.id)` 校验文件；`Recorder.begin` 需带 `id` 的 `Task`（`Task(id=42, type=TaskType.SUBTITLE_FETCH, ...)`，用 `repo` 不参与的占位 Task 即可，`finally: rec.close()`）；同协程内 `Recorder.begin` 之后直接 `await handler.handle(...)`，`get_recorder()` 读到同一 contextvar。**测试文件顶部补导入**：`import hashlib`、`from amane.db.models import Task`（现有 `from amane.db.models import MediaFileStatus, TaskType` 不含 `Task`）、`from amane.observability.recorder import Recorder, task_dir_for`、`from structlog.testing import capture_logs`）：
 
 ```python
 @pytest.mark.asyncio(loop_scope="function")
 async def test_translated_run_writes_original_snapshot(tmp_path, repo, monkeypatch):
-    # 翻译成功且有 written → task_dir_for(log_path, task.id)/"subtitle"/"orig.srt" == _SRT_JA (≠ 译文)
+    # 翻译成功且有 written → task_dir_for(tmp_path / "logs", task.id)/"subtitle"/"orig.srt" == _SRT_JA (≠ 译文)
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_snapshot_not_written_when_all_writes_fail(tmp_path, repo, monkeypatch):
@@ -85,7 +85,7 @@ async def test_snapshot_not_written_for_native_or_without_recorder(tmp_path, rep
     # 原生中文 (translated=false) 有 Recorder 也不写; 无 recorder 上下文 (不 begin) 翻译成功不写且结果不变
 
 async def test_snapshot_write_failure_only_warns(tmp_path, repo, monkeypatch):
-    # 仅让快照替换失败: monkeypatch amane.handlers.subtitle_fetch_module.os.replace 为 wrapper——
+    # 仅让快照替换失败: monkeypatch.setattr(subtitle_fetch_module.os, "replace", wrapper)（测试已 `import amane.handlers.subtitle_fetch as subtitle_fetch_module`；不要用 pytest 字符串 "amane.handlers.subtitle_fetch_module.os.replace"，该模块名不存在）——
     # Path(dst).name == "orig.srt" 时抛 OSError, 否则委托真 os.replace (不打断目标字幕写入);
     # 任务仍成功、目标字幕已写入、无 orig.srt、capture_logs() (structlog.testing) 中有
     # event == "subtitle original snapshot failed" 的 warning 事件
@@ -214,44 +214,56 @@ git commit -m "refactor(subtitle): 公开 validate_ref 并提取重试/目标解
 _SRT_JA = "1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n"
 _SRT_ZH = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
 
-async def _enable_subtitlecat(client: AsyncClient) -> None:
-    # PATCH config 启用 subtitlecat (enabled=True, allow_download=True, use_proxy=True, 其余默认)
-    # ── sources 是整列表替换: 必须回传两个源 (avsubtitles 默认, subtitlecat enabled) ──
-    resp = await client.patch("config", json={"subtitle": {"sources": [
-        _default_avsubtitles_dict, {**_subtitlecat_dict, "enabled": True, "allow_download": True}]}})
-    assert resp.status_code == 200
+from fastapi import FastAPI
+from amane.config import HotSettings
+
+def _enable_subtitlecat(app: FastAPI) -> None:
+    """在内存里启用 subtitlecat 源 (不写盘、不触发 runtime rebuild)。
+    用 PATCH /api/config 会经 apply_rebuild() 重启 worker：stop_worker 已把 _stopped 置 True、再次 stop 无效，
+    worker 会复活并认领测试造的任务 (PLN-006)，因此直接改运行中配置对象。"""
+    runtime = app.state.runtime
+    sources = HotSettings().subtitle.model_dump(mode="json")["sources"]
+    for src in sources:
+        if src["id"] == "subtitlecat":
+            src["enabled"] = True
+            src["allow_download"] = True
+    runtime.config.update({"subtitle": {"sources": sources}}, persist=False)
+
+def _create_lib(repo, safe_path):
+    # 显式建库, 根为 safe_path (不要用 seed_library: 它的 path="/" 会让 resolve_rendered 的允许根覆盖 safe_dirs 外路径, 见 PLN-008)
+    ...
 ```
 
-所有需要 ref 重下的用例都先 `await _enable_subtitlecat(client)`（默认 `HotSettings()` 两源 `enabled=False`；`app` 夹具 `safe_dirs` 为 `tmp_path/files`，字幕/视频放 `safe_path` 内）。假源：`class FakeSource(SubtitleSource)` 覆写 `search`（不用）、`download`（按预设返回 `SubtitleFile` 或抛异常）、**`validate_ref`**（默认 `raise SubtitleSourceError("bad ref")` 可配置）；通过 `monkeypatch.setattr(tasks_module, "build_subtitle_sources", lambda web, configs: [fake_src for c in configs])` 注入，并记录调用。
+所有需要 ref 重下的用例都先 `_enable_subtitlecat(app)`（默认 `HotSettings()` 两源 `enabled=False`；`app` 夹具 `safe_dirs` 为 `tmp_path/files`，字幕/视频放 `safe_path` 内，库显式建为 `path=str(safe_path)`）。**下面每个 `(...)` 占位签名都表示标准夹具元组** `(client, repo, app, stop_worker, tmp_path, safe_path)`；用到 fake 源或 `asyncio.sleep` 补丁的用例再加 `monkeypatch`；实现时按此签名逐个写全。假源：`class FakeSource(SubtitleSource)` 覆写 `search`（不用）、`download`（按预设返回 `SubtitleFile` 或抛异常）、**`validate_ref`**（默认通过、可配置抛 `SubtitleSourceError`）；通过 `monkeypatch.setattr(tasks_module, "build_subtitle_sources", lambda web, configs: [fake_src for c in configs])` 注入，并记录调用。
 
 ```python
-async def test_snapshot_compare_200(client, repo, app, stop_worker, tmp_path, safe_path, seed_library): ...
+async def test_snapshot_compare_200(client, repo, app, stop_worker, tmp_path, safe_path): ...
     # 建 metadata + media(video in safe_path) + 译文文件 = _SRT_ZH + 快照 task_dir_for(log_dir, tid)/subtitle/orig.srt = _SRT_JA
     # 结果: translated=True, source="subtitlecat", language="zh_cn", raw_language="ja", original_language="ja",
     #       candidate_ref={"key":"ja"}, content_sha256=sha256(_SRT_ZH), files=[{media_file_id, status:"written", path:...}]
     # GET tasks/{tid}/subtitle-compare → 200, orig_source=="snapshot",
     # cues[0]=={"index":"1","timecode":"00:00:01,000 --> 00:00:02,000","orig":"こんにちは","translated":"你好"}
 
-async def test_snapshot_missing_ref_download_200(client, repo, app, stop_worker, monkeypatch, safe_path, seed_library): ...
+async def test_snapshot_missing_ref_download_200(client, repo, app, stop_worker, monkeypatch, safe_path): ...
     # _enable_subtitlecat + fake 源 download 返回 SubtitleFile(text=_SRT_JA), validate_ref 通过
     # GET → 200, orig_source=="ref_download", fake.download 被调 1 次且收到 ref==candidate_ref/source_id；快照未写盘
 
-async def test_snapshot_missing_no_ref_200_missing(...):  # 结果 candidate_ref=None → orig_source=="missing", cues==[]
+async def test_snapshot_missing_no_ref_200_missing(client, repo, app, stop_worker, tmp_path, safe_path): ...  # 结果 candidate_ref=None → orig_source=="missing", cues==[]
 async def test_task_404(...): ...
 async def test_not_translated_422 / test_not_subtitle_task_422 / test_no_written_422(...): ...
 async def test_translated_file_missing_404(...): ...  # 记录路径不存在，且 media 行也不存在/重算不中 → 404
 async def test_content_sha256_mismatch_409(...): ...  # 改写磁盘译文内容 → 409
 async def test_translated_invalid_srt_422(...): ...   # 译文文件写非 SRT → 422 "译文字幕解析失败"
-async def test_snapshot_corrupt_falls_back_to_ref_download(...):  # 快照写垃圾 + fake 源可用 → 200 ref_download
-async def test_invalid_ref_422_without_outbound(...): ...
-    # _enable_subtitlecat + fake source.validate_ref 抛 SubtitleSourceError; candidate_ref={"movie":"https://x","lang":"zh","subid":"1"}
+async def test_snapshot_corrupt_falls_back_to_ref_download(client, repo, app, stop_worker, monkeypatch, tmp_path, safe_path): ...  # 快照写垃圾 + _enable_subtitlecat(app) + fake 源 → 200 ref_download
+async def test_invalid_ref_422_without_outbound(client, repo, app, stop_worker, monkeypatch, tmp_path, safe_path): ...
+    # _enable_subtitlecat(app) + fake source.validate_ref 抛 SubtitleSourceError; candidate_ref={"movie":"https://x","lang":"zh","subid":"1"}
     # → 422 "候选定位无效", fake.download 未被调用
-async def test_cooling_source_200_missing_no_outbound(...): ...
-    # app.state.runtime.subtitle_source_state.cooldown("subtitlecat", 60, cookie=None) → 200 missing, fake.download 未调用
-async def test_redownload_failure_502_fixed_message(...): ...
-    # monkeypatch asyncio.sleep 免等待; fake.download 抛 RequestError → 502 detail=="原文字幕重新下载失败" (不含 "http"), capture_logs 有 warning
-async def test_redownload_quota_sets_quota_cooldown(...): ...
-    # fake.download 抛 SubtitleQuotaExceededError → 502; runtime.subtitle_source_state.is_cooling("subtitlecat", cookie=...) 为 True
+async def test_cooling_source_200_missing_no_outbound(client, repo, app, stop_worker, monkeypatch, tmp_path, safe_path): ...
+    # _enable_subtitlecat(app); app.state.runtime.subtitle_source_state.cooldown("subtitlecat", 60, cookie=None) → 200 missing, fake.download 未调用
+async def test_redownload_failure_502_fixed_message(client, repo, app, stop_worker, monkeypatch, tmp_path, safe_path): ...
+    # _enable_subtitlecat(app); monkeypatch asyncio.sleep 免等待; fake.download 抛 RequestError → 502 detail=="原文字幕重新下载失败" (不含 "http"), capture_logs 有 warning
+async def test_redownload_quota_sets_quota_cooldown(client, repo, app, stop_worker, monkeypatch, tmp_path, safe_path): ...
+    # _enable_subtitlecat(app); fake.download 抛 SubtitleQuotaExceededError → 502; runtime.subtitle_source_state.is_cooling("subtitlecat", cookie=...) 为 True
 async def test_cue_index_mismatch_422(...): ...  # 快照 cue index 2 vs 译文 1 → 422
 async def test_stale_path_recomputed_via_default_template_sub_rename(...): ...
     # media.path = safe_path/Studio/ABC-123/ABC-123-C.mp4; 字幕实际在 safe_path/Studio/ABC-123/ABC-123.srt;
@@ -261,23 +273,30 @@ async def test_stale_path_link_dir_mode(...): ...
 async def test_stale_path_custom_template_falls_back_to_hash_scan_with_ass_sibling(...): ...
     # update_library(subtitle_template="{video_dir}/{raw_dir}-{raw_srt_name}.{ext}", template_overrides=["subtitle_template"]);
     # 视频目录放 ABC-123.ass 与内容为 _SRT_ZH 的 {raw_dir}-... .srt → (b) 不中, (c) 跳过 .ass 命中 .srt → 200
-async def test_recompute_value_error_falls_back_not_500(...): ...
-    # media.link_path 指向 safe_dirs 外的链接文件 (真实存在) → 重算抛 ValueError → 非 500 (转 c/d)
-async def test_recompute_jinja_security_error_falls_back_not_500(...): ...
-    # repo.upsert_config_override(lib.id, "naming", {"syntax":"jinja", "video_template": JINJA_VIDEO_TEMPLATE_DEFAULT,
+async def test_recompute_value_error_falls_back_not_500(client, repo, app, stop_worker, tmp_path, safe_path): ...
+    # 库根显式 = str(safe_path) (不要 seed_library 的 "/"); media.link_path 指向 tmp_path/"outside"/ABC-123.mp4 (真实存在且不在库根/safe_dirs 内)
+    # → resolve_subtitle_target 抛 ValueError → 端点非 500 (转 c/d; 视频目录放匹配 content_sha256 的 .srt 则命中 200, 否则 404)
+async def test_recompute_jinja_security_error_falls_back_not_500(client, repo, app, stop_worker, tmp_path, safe_path): ...
+    # 显式 lib = _create_lib(repo, safe_path); repo.upsert_config_override(lib.id, "naming", {"syntax":"jinja", "video_template": JINJA_VIDEO_TEMPLATE_DEFAULT,
     #   **JINJA_TEMPLATE_DEFAULTS, "subtitle_template": "{% if cd %}{{ raw_srt_name }}{% else %}{{ \"\".__class__ }}{% endif %}.srt"})
     #   → 重算抛 SecurityError → 非 500
-async def test_missing_media_row_404(...): ...  # repo.delete_media_file 删行 + 记录路径不存在 → 404
+async def test_missing_media_row_404(client, repo, app, stop_worker, tmp_path, safe_path): ...  # repo.delete_media_file 删行 + 记录路径不存在 → 404
+async def test_missing_media_row_404_even_with_second_written_entry(...): ...
+    # 多 written 条目: 首条 media 行缺失, 次条 media 存在且可定位 → 按设计 §4.1/§7 仍 404 (不继续扫描下一条)
 async def test_missing_metadata_row_skips_recompute(...): ...
     # repo.delete_metadata(metadata_id) (media 行保留, metadata_id 置空) → (b) 跳过, (c) 仍按 media.path 命中 200
 async def test_missing_library_row_skips_recompute(...): ...
     # monkeypatch repo.get_library 返回 None → (b) 跳过, (c) 仍命中 200 (不 500)
-async def test_real_organize_move_then_compare_still_200(...): ...
-    # 端到端: 在 safe_path 建 incoming/ABC-123.mp4 + 字幕任务落盘 ABC-123.srt (或直接造 MediaFile+字幕) →
-    # OrganizeHandler(默认模板, MOVE) 将视频移动为 Studio/ABC-123/ABC-123-C.mp4、字幕为 Studio/ABC-123/ABC-123.srt →
+async def test_real_organize_move_then_compare_still_200(client, repo, app, stop_worker, tmp_path, safe_path): ...
+    # 端到端: 显式 lib = _create_lib(repo, safe_path, write_nfo=False); metadata = upsert_metadata(number="ABC-123", studio="Studio");
+    # safe_path/"incoming"/ABC-123.mp4 存在 + safe_path/"incoming"/ABC-123.srt (译文) + MediaFile(has_external_subtitle=True, metadata_id, library_id=lib.id)
+    # + 翻译结果任务 (files[0].path=旧路径) → OrganizeHandler(repo, app.state.runtime.config.hot, app.state.runtime.resource_store,
+    #   safe_dirs=app.state.runtime.safe_dirs, parse_rules=app.state.runtime.parse_rules,
+    #   placeholder_specs=app.state.runtime.factory.placeholder_specs).handle(OrganizePayload(library_id=lib.id, path=str(safe_path)))
+    # 断言视频移动到 safe_path/Studio/ABC-123/ABC-123-C.mp4、字幕到 safe_path/Studio/ABC-123/ABC-123.srt (均存在) →
     # 比对仍 200 (b 重算命中) 且 cues 正确; files[].path 仍为旧路径
-async def test_record_dir_deleted_falls_back_to_ref_download(...): ...
-    # 删除 task_dir (remove_task_dir) 后快照消失 → 按 candidate_ref 重下 → 200 ref_download (有 fake 源)
+async def test_record_dir_deleted_falls_back_to_ref_download(client, repo, app, stop_worker, monkeypatch, tmp_path, safe_path): ...
+    # _enable_subtitlecat(app) + fake 源; 删除 task_dir (remove_task_dir) 后快照消失 → 按 candidate_ref 重下 → 200 ref_download
 async def test_recompute_oserror_falls_back_not_500(...): ...
     # monkeypatch resolve_subtitle_target 抛 OSError → 转 (c)/(d), 不 500
 ```
@@ -315,10 +334,10 @@ async def test_recompute_oserror_falls_back_not_500(...): ...
   ) -> SubtitleCompareResponse: ...
   ```
   实现要点（按设计 §4.1 逐条）：
-  1. `task = await repo.get_task(task_id)`；None → 404「任务不存在」；`task.type != SUBTITLE_FETCH` → 422「该任务没有可比的翻译结果」；`result = task.result`；`SubtitleFetchResult.model_validate(result)` 失败或 `translated is not True` 或无 `status=="written"` → 422。
-  2. 译文定位（遍历 `status=="written"` 且 `f.path is not None` 的条目，命中即止；`f.path` 为 None 的条目跳过）：(a) `await asyncio.to_thread(Path(f.path).is_file)` → 用它；(b) `media = await repo.get_media_file(f.media_file_id)`；None → 该条不可用（记 warning，继续下一条）; `library = await repo.get_library(media.library_id)`、`metadata = await repo.get_metadata(payload.metadata_id)`（`payload = SubtitleFetchPayload.model_validate(task.payload)`）；`library is None or metadata is None` → 跳过 (b) 转 (c)；否则 `await resolve_subtitle_target(repo, config.hot, media, metadata, subtitle_source=Path(f.path), safe_dirs=runtime.safe_dirs, parse_rules=runtime.parse_rules, placeholders=runtime.factory.placeholder_specs())`（该函数内部已把同步渲染经 `asyncio.to_thread` 卸载，见任务 2），外层 `try/except Exception` 记 warning 转 (c)；`Path(resolved.target).is_file()` 命中则用；(c) 扩展名取生效 `NamingConfig`：`naming = await ConfigResolver(config.hot, repo).resolve(NamingConfig, scope=library, library=library)`（`library is None` 时 `await ConfigResolver(config.hot, repo).resolve(NamingConfig)` 取全局层，不是裸 `NamingConfig()`）；`rules = await runtime.parse_rules.for_library(media.library_id) if runtime.parse_rules is not None else None`；`file_info = await asyncio.to_thread(parse_file_info, media.path, has_external_subtitle=media.has_external_subtitle, rules=rules)`；`discover_subtitles`（已是 `@in_thread` 异步）扫 `Path(media.path)` 的目录（及 `media.link_path` 存在且 `Path(link).is_file()` 为其目录），只取 `suffix.lower()==".srt"`；逐个 `await asyncio.to_thread` 读盘 `validate_subtitle_bytes(payload, is_zip=False).text` 算 sha256 == `content_sha256`，候选读取/解析失败 `except Exception` 记 warning 继续；命中即用。(d) 都不中 → 404「译文字幕文件不存在」。
-  3. 最终命中译文：读字节 → `validate_subtitle_bytes(payload, is_zip=False).text`（`SubtitleValidationError` → 422「译文字幕解析失败」）；若 `content_sha256` 非空且 `sha256(text.encode("utf-8")).hexdigest() != content_sha256` → 409「译文字幕已被后续任务覆盖」；`translated_cues = parse_srt(text)`（失败 422「译文字幕解析失败」）。
-  4. 原文（按 §4.1 三步）：快照 `task_dir_for(config.cold.log_dir, task_id)/"subtitle"/"orig.srt"` 存在 → `await asyncio.to_thread` 读、`parse_srt`（失败则视为不可用继续）；否则 `candidate_ref` 与 `source` 非空且 `config.hot.subtitle.sources` 有 `id==source` 且 `enabled and allow_download`：取 `config_obj`；`src = build_subtitle_sources(runtime.web_client, [config_obj])[0]`（或 `next(...)`；导入自 `amane.handlers.subtitle_fetch`）；`try: src.validate_ref(candidate_ref) except SubtitleSourceError: raise HTTPException(422, detail="候选定位无效")`（**校验失败即 422 且无任何出站**）；`if runtime.subtitle_source_state.is_cooling(src.source_id, cookie=config_obj.cookie): missing`；构造 `SubtitleCandidate(source_id=source, language=SubtitleLanguage.OTHER, origin=SubtitleOrigin.NATIVE_FOREIGN, fmt="srt", ref=candidate_ref)`；`try: file = await retry_subtitle_transport(lambda: src.download(cand))`；`except SubtitleQuotaExceededError` → `runtime.subtitle_source_state.cooldown(src.source_id, config_obj.quota_cooldown_seconds, cookie=config_obj.cookie)` + 502；`except RequestError` → `runtime.subtitle_source_state.cooldown(src.source_id, config_obj.cooldown_seconds, cookie=config_obj.cookie)` + 502；`except (SubtitleValidationError, SubtitleSourceError)` → 记 warning + 502（**不冷却**）；`except Exception` → 记 warning + 502；成功后 `parse_srt(file.text)`（失败 502）→ `orig_source="ref_download"`；502 文案固定「原文字幕重新下载失败」（不带原始异常/URL）。
+  1. `task = await repo.get_task(task_id)`；None → 404「任务不存在」；`task.type != SUBTITLE_FETCH` → 422「该任务没有可比的翻译结果」；`result = task.result`；`try: parsed = SubtitleFetchResult.model_validate(result) except ValidationError: 422`（`result` 为 None/非 dict/坏数据都走 422，不 500）；`translated is not True` 或无 `status=="written"` → 422；`payload = SubtitleFetchPayload.model_validate(task.payload)` 失败 → 422（同上 try）。
+  2. 译文定位（遍历 `status=="written"` 且 `f.path is not None` 的条目，命中即止；`f.path` 为 None 的条目跳过）：(a) `await asyncio.to_thread(Path(f.path).is_file)` → 用它；(b) `media = await repo.get_media_file(f.media_file_id)`；None → 记 warning 并**直接转 (d) 404**（设计 §4.1/§7：媒体索引已删/刷新失效/删库级联 → (b)/(c) 均不可用，不继续扫描下一条 written 条目）; `library = await repo.get_library(media.library_id)`、`metadata = await repo.get_metadata(payload.metadata_id)`（`payload = SubtitleFetchPayload.model_validate(task.payload)`）；`library is None or metadata is None` → 跳过 (b) 转 (c)；否则 `await resolve_subtitle_target(repo, config.hot, media, metadata, subtitle_source=Path(f.path), safe_dirs=runtime.safe_dirs, parse_rules=runtime.parse_rules, placeholders=runtime.factory.placeholder_specs())`（该函数内部已把同步渲染经 `asyncio.to_thread` 卸载，见任务 2），外层 `try/except Exception` 记 warning 转 (c)；`Path(resolved.target).is_file()` 命中则用；(c) 扩展名取生效 `NamingConfig`：`naming = await ConfigResolver(config.hot, repo).resolve(NamingConfig, scope=library, library=library)`（`library is None` 时 `await ConfigResolver(config.hot, repo).resolve(NamingConfig)` 取全局层，不是裸 `NamingConfig()`）；`rules = await runtime.parse_rules.for_library(media.library_id) if runtime.parse_rules is not None else None`；`file_info = await asyncio.to_thread(parse_file_info, media.path, has_external_subtitle=media.has_external_subtitle, rules=rules)`；`discover_subtitles`（已是 `@in_thread` 异步）扫 `Path(media.path)` 的目录（及 `media.link_path` 存在且 `Path(link).is_file()` 为其目录），只取 `suffix.lower()==".srt"`；逐个 `await asyncio.to_thread` 读盘 `validate_subtitle_bytes(payload, is_zip=False).text` 算 sha256 == `content_sha256`，候选读取/解析失败 `except Exception` 记 warning 继续；命中即用。(d) 都不中 → 404「译文字幕文件不存在」。
+  3. 最终命中译文：`raw = await asyncio.to_thread(Path(hit_path).read_bytes)` → `validate_subtitle_bytes(raw, is_zip=False).text`（可与 `parse_srt` 一起在 `asyncio.to_thread` 里做；`SubtitleValidationError` → 422「译文字幕解析失败」）；若 `content_sha256` 非空且 `sha256(text.encode("utf-8")).hexdigest() != content_sha256` → 409「译文字幕已被后续任务覆盖」；`translated_cues = parse_srt(text)`（失败 422「译文字幕解析失败」）。
+  4. 原文（按 §4.1 三步）：快照 `snap = task_dir_for(config.cold.log_dir, task_id)/"subtitle"/"orig.srt"`；`await asyncio.to_thread(snap.is_file)` 存在 → `await asyncio.to_thread` 读、`parse_srt`（失败则视为不可用继续）；否则 `candidate_ref` 与 `source` 非空且 `config.hot.subtitle.sources` 有 `id==source` 且 `enabled and allow_download`：取 `config_obj`；`src = build_subtitle_sources(runtime.web_client, [config_obj])[0]`（或 `next(...)`；导入自 `amane.handlers.subtitle_fetch`）；`try: src.validate_ref(candidate_ref) except SubtitleSourceError: raise HTTPException(422, detail="候选定位无效")`（**校验失败即 422 且无任何出站**）；`if runtime.subtitle_source_state.is_cooling(src.source_id, cookie=config_obj.cookie): missing`；构造 `SubtitleCandidate(source_id=source, language=SubtitleLanguage.OTHER, origin=SubtitleOrigin.NATIVE_FOREIGN, fmt="srt", ref=candidate_ref)`；`try: file = await retry_subtitle_transport(lambda: src.download(cand))`；`except SubtitleQuotaExceededError` → `runtime.subtitle_source_state.cooldown(src.source_id, config_obj.quota_cooldown_seconds, cookie=config_obj.cookie)` + 502；`except RequestError` → `runtime.subtitle_source_state.cooldown(src.source_id, config_obj.cooldown_seconds, cookie=config_obj.cookie)` + 502；`except (SubtitleValidationError, SubtitleSourceError)` → 记 warning + 502（**不冷却**）；`except Exception` → 记 warning + 502；成功后 `parse_srt(file.text)`（失败 502）→ `orig_source="ref_download"`；502 文案固定「原文字幕重新下载失败」（不带原始异常/URL）。
   5. 对齐：`len(orig) != len(translated)` 或逐项 `index` 不等 → 422「原文字幕与译文字幕 cue 序号不一致」；`cues` 逐项 `{index: tc.index, timecode: tc.timecode, orig: oc.text, translated: tc.text}`；`orig_language = str(result.original_language) if result.original_language else result.raw_language`；`translated_language = str(result.language) if result.language else None`；`translated_path = str(hit_path)`。
   6. `missing`：`orig_source="missing"`, `cues=[]`, `translated_path` 仍填译文实际路径，200。
 - 同步 I/O 统一用 `asyncio.to_thread`（`from amane.utils.threads import in_thread` 亦可；**不存在 `..support.threads`**）。响应字段赋值：`metadata_id=result.metadata_id`、`source=result.source`、`translated=result.translated`。
