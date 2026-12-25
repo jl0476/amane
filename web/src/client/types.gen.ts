@@ -6428,6 +6428,74 @@ export type SrConfig = {
 export type SrPreset = 'realesr-photo-4x' | 'waifu-photo-2x';
 
 /**
+ * SubtitleCompareCue
+ *
+ * 单条字幕的原文/译文对照.
+ */
+export type SubtitleCompareCue = {
+    /**
+     * Index
+     */
+    index: string;
+    /**
+     * Timecode
+     */
+    timecode: string;
+    /**
+     * Orig
+     */
+    orig: string;
+    /**
+     * Translated
+     */
+    translated: string;
+};
+
+/**
+ * SubtitleCompareResponse
+ *
+ * GET /api/tasks/{id}/subtitle-compare: 翻译任务逐 cue 比对数据.
+ */
+export type SubtitleCompareResponse = {
+    /**
+     * Task Id
+     */
+    task_id: number;
+    /**
+     * Metadata Id
+     */
+    metadata_id: number;
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * Orig Language
+     */
+    orig_language?: string | null;
+    /**
+     * Translated Language
+     */
+    translated_language?: string | null;
+    /**
+     * Translated
+     */
+    translated?: boolean;
+    /**
+     * Translated Path
+     */
+    translated_path?: string | null;
+    /**
+     * Orig Source
+     */
+    orig_source: 'snapshot' | 'ref_download' | 'missing';
+    /**
+     * Cues
+     */
+    cues?: Array<SubtitleCompareCue>;
+};
+
+/**
  * SubtitleConfig
  *
  * 在线字幕源与翻译策略. sources 列表整体替换, id 与 kind 一一对应.
@@ -6499,6 +6567,17 @@ export type SubtitleFetchResult = {
      * Raw Language
      */
     raw_language?: string | null;
+    /**
+     * Candidate Ref
+     */
+    candidate_ref?: {
+        [key: string]: string;
+    } | null;
+    /**
+     * Content Sha256
+     */
+    content_sha256?: string | null;
+    original_language?: SubtitleLanguage | null;
     /**
      * Files
      */
@@ -11303,6 +11382,36 @@ export type GetTaskRecordResponses = {
      */
     200: unknown;
 };
+
+export type GetTaskSubtitleCompareData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: number;
+    };
+    query?: never;
+    url: '/api/tasks/{task_id}/subtitle-compare';
+};
+
+export type GetTaskSubtitleCompareErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTaskSubtitleCompareError = GetTaskSubtitleCompareErrors[keyof GetTaskSubtitleCompareErrors];
+
+export type GetTaskSubtitleCompareResponses = {
+    /**
+     * Successful Response
+     */
+    200: SubtitleCompareResponse;
+};
+
+export type GetTaskSubtitleCompareResponse = GetTaskSubtitleCompareResponses[keyof GetTaskSubtitleCompareResponses];
 
 export type GetToolCatalogData = {
     body?: never;

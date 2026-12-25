@@ -12128,6 +12128,122 @@ export const SrPresetSchema = {
     title: 'SrPreset'
 } as const;
 
+export const SubtitleCompareCueSchema = {
+    properties: {
+        index: {
+            type: 'string',
+            title: 'Index'
+        },
+        timecode: {
+            type: 'string',
+            title: 'Timecode'
+        },
+        orig: {
+            type: 'string',
+            title: 'Orig'
+        },
+        translated: {
+            type: 'string',
+            title: 'Translated'
+        }
+    },
+    type: 'object',
+    required: [
+        'index',
+        'timecode',
+        'orig',
+        'translated'
+    ],
+    title: 'SubtitleCompareCue',
+    description: '单条字幕的原文/译文对照.'
+} as const;
+
+export const SubtitleCompareResponseSchema = {
+    properties: {
+        task_id: {
+            type: 'integer',
+            title: 'Task Id'
+        },
+        metadata_id: {
+            type: 'integer',
+            title: 'Metadata Id'
+        },
+        source: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Source'
+        },
+        orig_language: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Orig Language'
+        },
+        translated_language: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Translated Language'
+        },
+        translated: {
+            type: 'boolean',
+            title: 'Translated',
+            default: false
+        },
+        translated_path: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Translated Path'
+        },
+        orig_source: {
+            type: 'string',
+            enum: [
+                'snapshot',
+                'ref_download',
+                'missing'
+            ],
+            title: 'Orig Source'
+        },
+        cues: {
+            items: {
+                $ref: '#/components/schemas/SubtitleCompareCue'
+            },
+            type: 'array',
+            title: 'Cues'
+        }
+    },
+    type: 'object',
+    required: [
+        'task_id',
+        'metadata_id',
+        'orig_source'
+    ],
+    title: 'SubtitleCompareResponse',
+    description: 'GET /api/tasks/{id}/subtitle-compare: 翻译任务逐 cue 比对数据.'
+} as const;
+
 export const SubtitleConfigSchema = {
     properties: {
         sources: {
@@ -12261,6 +12377,41 @@ export const SubtitleFetchResultSchema = {
                 }
             ],
             title: 'Raw Language'
+        },
+        candidate_ref: {
+            anyOf: [
+                {
+                    additionalProperties: {
+                        type: 'string'
+                    },
+                    type: 'object'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Candidate Ref'
+        },
+        content_sha256: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Content Sha256'
+        },
+        original_language: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubtitleLanguage'
+                },
+                {
+                    type: 'null'
+                }
+            ]
         },
         files: {
             items: {
