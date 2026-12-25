@@ -159,7 +159,7 @@ def build_network_stack(
         browser = BrowserPool(
             default_backend=hot.network.browser.backend,
             solver_url=hot.network.browser.solver_url,
-            proxy=hot.network.proxy,
+            proxy=hot.network.proxy if hot.network.browser.use_proxy else None,
             web_client=web_client,
             timeout_ms=hot.network.browser.timeout,
             bsk_path=hot.network.browser.bsk_path,
@@ -317,9 +317,10 @@ class AppRuntime:
         return self.repo.embeddings
 
     def _current_browser_key(self) -> tuple[BrowserConfig, str | None]:
-        """浏览器池的生命周期键: 任一变化都需要换新引擎 (代理与超时参与启动与单次渲染)."""
+        """浏览器池的生命周期键: 浏览器配置或有效代理变化都需要换新引擎."""
         network = self.config.hot.network
-        return (network.browser.model_copy(deep=True), network.proxy)
+        effective = network.proxy if network.browser.use_proxy else None
+        return (network.browser.model_copy(deep=True), effective)
 
     def _rebuild(self) -> None:
         """重建依赖热配置的对象. 调用方必须持有 ``_rebuild_lock`` (见 ``apply_rebuild``).

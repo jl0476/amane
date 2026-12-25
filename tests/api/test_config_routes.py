@@ -177,6 +177,37 @@ class TestConfigRebuild:
         assert crawler._db is runtime.r18_db
 
     @pytest.mark.asyncio(loop_scope="function")
+    async def test_browser_use_proxy_off_keeps_pool_when_global_proxy_changes(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        pool = runtime.browser
+        resp = await client.patch("config", json={"network": {"proxy": "http://127.0.0.1:7890"}})
+        assert resp.status_code == 200
+        assert runtime.browser is pool
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_browser_use_proxy_on_rebuilds_pool_when_global_proxy_changes(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": True}}})
+        assert resp.status_code == 200
+        pool = runtime.browser
+        assert pool is not None and pool._proxy is None
+        resp = await client.patch("config", json={"network": {"proxy": "http://127.0.0.1:7890"}})
+        assert resp.status_code == 200
+        rebuilt = runtime.browser
+        assert rebuilt is not None and rebuilt is not pool
+        assert rebuilt._proxy == "http://127.0.0.1:7890"
+        await asyncio.gather(*list(runtime._retire_tasks), return_exceptions=True)
+        assert pool._closed is True
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_toggling_browser_use_proxy_rebuilds_pool(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        pool = runtime.browser
+        resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": True}}})
+        assert resp.status_code == 200
+        assert runtime.browser is not pool
+
+    @pytest.mark.asyncio(loop_scope="function")
     async def test_browser_change_rebuilds_pool_and_unrelated_change_keeps_it(self, client: AsyncClient, app):
         runtime = app.state.runtime
         pool = runtime.browser

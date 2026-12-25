@@ -75,10 +75,45 @@ async def test_without_site_proxy_everything_uses_global():
 
 
 @pytest.mark.asyncio
+async def test_browser_pool_defaults_to_direct_even_with_global_proxy():
+    hot = HotSettings()
+    hot.network.proxy = _GLOBAL_PROXY
+
+    stack = build_network_stack(hot)
+
+    assert stack.browser._proxy is None
+    await stack.web_client.close()
+
+
+@pytest.mark.asyncio
+async def test_browser_pool_uses_global_proxy_only_when_switch_on():
+    hot = HotSettings()
+    hot.network.proxy = _GLOBAL_PROXY
+    hot.network.browser.use_proxy = True
+
+    stack = build_network_stack(hot)
+
+    assert stack.browser._proxy == _GLOBAL_PROXY
+    await stack.web_client.close()
+
+
+@pytest.mark.asyncio
+async def test_browser_pool_switch_on_without_global_proxy_stays_none():
+    hot = HotSettings()
+    hot.network.browser.use_proxy = True
+
+    stack = build_network_stack(hot)
+
+    assert stack.browser._proxy is None
+    await stack.web_client.close()
+
+
+@pytest.mark.asyncio
 async def test_browser_pool_keeps_global_proxy():
     """浏览器通道只有全局代理: 站点代理与站点关闭代理都不改变它."""
     hot = HotSettings()
     hot.network.proxy = _GLOBAL_PROXY
+    hot.network.browser.use_proxy = True
     hot.scraping.site_config[_SITE] = SiteConfig(use_proxy=False, proxy=_SITE_PROXY)
 
     stack = build_network_stack(hot)
