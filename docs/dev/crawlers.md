@@ -94,7 +94,7 @@ CrawlerFactory (缓存实例)
 
 ## 字幕源
 
-`crawlers/subtitle/` 的 `SubtitleSource` 是独立于刮削爬虫的接口 (`search(number)` → 候选, `download(candidate)` → 校验后的 `SubtitleFile`). 候选 `ref` 只由同一来源解释, 下载地址只从 `BASE_URL` 与校验过的 ref 片段构造, 拒绝任意 URL 与路径逃逸. 出站只经基类 `_get_text` / `_download` (本源 `AsyncLimiter` 按 `rate_limit`, `max_attempts=1`), 传输重试预算集中在 handler (`SubtitleFetchHandler._retry`), 源内不重试; 冷却状态不在源实例内, 按 `(source_id, cookie 指纹)` 存在会话级 `SubtitleSourceState`, 独立于 `RateLimiters` / `HostCooldowns` (后者的 host 来自 `scraping.site_config`, 不含字幕源); 字幕源请求仍经 `WebClient` 取 host 级限速器, 本源的 `AsyncLimiter` 是额外的每源约束.
+`crawlers/subtitle/` 的 `SubtitleSource` 是独立于刮削爬虫的接口 (`search(number)` → 候选, `download(candidate)` → 校验后的 `SubtitleFile`). 候选 `ref` 只由同一来源解释, 下载地址只从 `BASE_URL` 与校验过的 ref 片段构造, 拒绝任意 URL 与路径逃逸; 校验入口是公开的 `SubtitleSource.validate_ref` (默认返回原 ref, 内置源覆写并在非法时抛 `SubtitleSourceError`), 内置源 `download` 开头调用它, 字幕比对端重下前显式调用以在出站前拒绝非法 ref. 出站只经基类 `_get_text` / `_download` (本源 `AsyncLimiter` 按 `rate_limit`, `max_attempts=1`), 传输重试预算集中在调用方 (`handlers/subtitle_fetch.py::retry_subtitle_transport`, 字幕比对重下复用), 源内不重试; 冷却状态不在源实例内, 按 `(source_id, cookie 指纹)` 存在会话级 `SubtitleSourceState`, 独立于 `RateLimiters` / `HostCooldowns` (后者的 host 来自 `scraping.site_config`, 不含字幕源); 字幕源请求仍经 `WebClient` 取 host 级限速器, 本源的 `AsyncLimiter` 是额外的每源约束.
 
 参与字幕任务的判据是 `enabled && allow_download`: 未允许下载的源在搜索与下载阶段都不发请求. AVSubtitles 的 robots.txt 禁止其下载与翻译端点 (`/download_page.php`、`/download_sub.php`), 仍保留该源但要求显式确认 `allow_download` (默认关); SubtitleCat 的 robots.txt 允许, 默认 `allow_download=true`.
 

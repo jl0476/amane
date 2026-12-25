@@ -189,6 +189,7 @@ Face 检测的并发来源有两处: 刮削物化在事件循环内同步调用,
 - **skip 判定**: `existing_policy=skip` 时按目标文件已存在, 或视频目录 (以及目标目录与视频目录不同时的目标目录) 经 `discover_subtitles` 命中属于该视频自己的字幕 (番号+CD 配对) 置 `skipped("existing")`. 不使用目录级 `media.has_external_subtitle` (同目录其它影片的字幕会误判). `overwrite` 经同目录临时文件 + 原子替换写入, 不沿用 `place_subtitles` 的冲突判定.
 - **落盘后刷新**: 每个 written 文件调 `refresh_external_subtitle(repo, media, library, consume_path=目标字幕路径)`, 同时检测写入侧目录与视频目录 (链接模式下写到链接目录也能写回 `has_external_subtitle`), 异常记 warning 不使任务失败.
 - **错误语义**: 无配置可参与源 → 失败「未启用可用字幕源」; 有可参与源但全部冷却中 → 失败「字幕源冷却中，请稍后再试或更换/填写 Cookie」; 全部候选失败 → 失败「字幕下载或校验全部失败」; 无媒体文件 → `skipped="no_media"`; 无候选 → `skipped="no_candidate"`; `skipped="llm_unavailable"` 仅在 `translator is None`、`translate_foreign` 生效、存在外语原轴候选、无站点机翻候选且没有任何候选被尝试过时出现.
+- **结果与原文快照**: 命中候选时结果写 `candidate_ref` (`SubtitleCandidate.ref` 原样) 与 `original_language` (候选归一语言; 落盘的 `language` 在 translated 时是目标语言), `content_sha256` 仅在 translated 且有 written 时给出 (写入文本的哈希, 供比对端判断译文是否被后续任务覆盖); 旧任务行这些字段缺省, 读取方按缺省降级. translated 且有 written 时把翻译前原文写入任务目录 `subtitle/orig.srt` (一次, 多文件共用; 写失败只 warning), 随后随任务目录导出 / 删除. 字幕比对端点复用本 handler 的 `SubtitleSource.validate_ref`、`retry_subtitle_transport` 与 `resolve_subtitle_target` (契约见 [api.md](api.md)).
 
 ## ACTOR_SCRAPE
 
