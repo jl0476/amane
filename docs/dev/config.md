@@ -118,6 +118,16 @@ payload 键缺失 = 继承, 键存在 = 覆盖; 禁止 JSON null, 可空字段�
 
 建图对编译后站点链的消费见 [task-system.md](task-system.md), 默认表取舍见 [content-routes.md](content-routes.md).
 
+## `subtitle` (Hot)
+
+在线字幕源与翻译策略: `sources` 为列表, 内置 `avsubtitles` 与 `subtitlecat` 两源, 均默认 `enabled=false`; `avsubtitles.allow_download=false`、`subtitlecat.allow_download=true` (robots 限制与显式确认见 [crawlers.md](crawlers.md)). 校验约束: `sources` 的 `id` 与 `kind` 一一对应 (`id == kind`, 不可同 kind 多实例, `id` 唯一); `cookie` 仅 `kind=avsubtitles` 可配; `allow_machine_translated` 仅 `kind=subtitlecat` 可用.
+
+**Cookie 响应掩码与 PATCH 回填** (`src/amane/api/routes/config.py`): GET / PATCH `/config` 的响应不返回 cookie 原值, 非空统一回显 `***`、空为 `null`; 写入按来源 `id` (非下标) 匹配当前配置: cookie 为 `***` 且 id 存在 → 回填已存值; `null` / 空串 / 缺键 → 清除; 其它字符串按新值; patch 中 `subtitle.sources` 整列表替换 (两级 `_deep_merge` 不合并列表), 不在列表内的来源连同 cookie 删除; 未知 id 配 `***` 返回 422. 来源顺序变化不影响回填. 既有 `api_key` 等字段不做响应脱敏.
+
+**任务记录脱敏**: `subtitle.sources[*].cookie` 随 `redact_hot` / `needs_secrets_file` 脱敏与旁路保存, 契约见 [observability.md](observability.md).
+
+**冷却状态对账**: `AppRuntime` 持有会话级 `SubtitleSourceState` (键与失效规则见 [crawlers.md](crawlers.md)), `_rebuild()` 按当前 `hot.subtitle.sources` 调 `reconcile` — 删除的源、cookie 指纹变化的源都清除冷却 (保存 / 更换 / 清除 Cookie 后冷却立即失效), 匿名与已配置之间的切换同样失效.
+
 ## `notifications` (Hot)
 
 出站通知: SCRAPE 任务到达 `finished` / `failed` 终态时向 endpoint 列表发送 HTTP 请求 (MDC webhook 的对应物). `events` 与 `categories` 双重过滤, `categories` 空集 = 全部.

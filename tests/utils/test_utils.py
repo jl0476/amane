@@ -1,7 +1,13 @@
 import pytest
 
 from amane.enums import Language
-from amane.utils.language import has_han, has_kana, has_letter, needs_llm_translation
+from amane.utils.language import (
+    has_han,
+    has_kana,
+    has_latin,
+    has_letter,
+    needs_llm_translation,
+)
 
 
 @pytest.mark.parametrize(
@@ -57,6 +63,25 @@ def test_has_han(s, expected):
 )
 def test_has_letter(s, expected):
     assert has_letter(s) == expected
+
+
+@pytest.mark.parametrize(
+    "s,expected",
+    [
+        ("", False),
+        ("English", True),
+        ("Café Müller", True),  # 拉丁-1 补充区
+        ("Ærø Šđčćž", True),  # 拉丁扩展 A
+        ("À-Ö ×÷ Ø-ö", True),  # ×÷ 之外仍命中区间字母
+        ("123 ×÷", False),  # 乘除号 U+00D7/U+00F7 不算拉丁字母
+        ("こんにちは", False),
+        ("汉字", False),
+        ("한국어", False),
+        ("Кириллица", False),
+    ],
+)
+def test_has_latin(s, expected):
+    assert has_latin(s) == expected
 
 
 @pytest.mark.parametrize(

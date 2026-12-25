@@ -1,24 +1,42 @@
+import asyncio
+import hashlib
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import structlog
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from ...app.runtime import AppRuntime
-from ...db import MediaFile, Repository
+from ...config import ConfigManager, ConfigResolver, NamingConfig
+from ...crawlers.subtitle import (
+    SubtitleCandidate,
+    SubtitleLanguage,
+    SubtitleOrigin,
+    SubtitleQuotaExceededError,
+    SubtitleSourceError,
+)
+from ...crawlers.subtitle.srt import SrtCue, parse_srt
+from ...crawlers.subtitle.validator import SubtitleValidationError, validate_subtitle_bytes
+from ...db import Library, MediaFile, Repository
 from ...db.models import SortOrder, Task, TaskSortField, TaskStatus, TaskType
 from ...handlers import ActorScrapePayload, ScrapePayload
-from ...handlers.models import OrganizeResult
-from ...observability import TaskLogPage, build_record_zip, read_task_log
+from ...handlers.models import OrganizeResult, SubtitleFetchPayload, SubtitleFetchResult, SubtitleFileOutcome
+from ...handlers.subtitle_fetch import build_subtitle_sources, resolve_subtitle_target, retry_subtitle_transport
+from ...net import RequestError
+from ...observability import TaskLogPage, build_record_zip, read_task_log, task_dir_for
+from ...organize import discover_subtitles
 from ...organize.verify import verify_task_dirs
+from ...parsing import parse_file_info
 from ...utils.model import to_resp
 from ..deps import ConfigDep, RepoDep, RuntimeDep
 from ..models import (
     ActorScrapeSubmission,
     ScrapeSubmission,
+    SubtitleCompareCue,
+    SubtitleCompareResponse,
     TaskBatchSubmitRequest,
     TaskBatchSubmitResponse,
     TaskChildItem,
@@ -43,7 +61,7 @@ _LIBRARY_TASK_TYPES = (TaskType.REFRESH, TaskType.ORGANIZE, TaskType.SCAN_INVALI
 
 
 async def _task_titles(repo: RepoDep, tasks: Sequence[Task]) -> dict[int, str | None]:
-    """scrape→番号, actor_scrape→演员名, 库内任务→库名. 批量查库, 避免列表 N+1."""
+    """scrape→番号, actor_scrape→演员名, subtitle_fetch→条目番号, 库内任务→库名. 批量查库, 避免列表 N+1."""
     actor_ids = {
         int(p["actor_id"])
         for t in tasks
@@ -54,8 +72,18 @@ async def _task_titles(repo: RepoDep, tasks: Sequence[Task]) -> dict[int, str | 
         for t in tasks
         if t.type in _LIBRARY_TASK_TYPES and isinstance((p := t.payload or {}).get("library_id"), int)
     }
+    subtitle_ids = {
+        int(p["metadata_id"])
+        for t in tasks
+        if t.type == TaskType.SUBTITLE_FETCH
+        and isinstance((p := t.payload or {}).get("metadata_id"), int)
+        and not isinstance(p["metadata_id"], bool)
+    }
     actor_names = await repo.get_actor_names(list(actor_ids))
     library_names = await repo.get_library_names(list(library_ids))
+    subtitle_numbers = {
+        meta.id: meta.number for meta in await repo.get_metadata_by_ids(sorted(subtitle_ids)) if meta.id is not None
+    }
     out: dict[int, str | None] = {}
     for t in tasks:
         if t.id is None:
@@ -68,6 +96,13 @@ async def _task_titles(repo: RepoDep, tasks: Sequence[Task]) -> dict[int, str | 
         elif t.type == TaskType.ACTOR_SCRAPE:
             actor_id = payload.get("actor_id")
             title = actor_names.get(int(actor_id)) if isinstance(actor_id, int) else None
+        elif t.type == TaskType.SUBTITLE_FETCH:
+            metadata_id = payload.get("metadata_id")
+            title = (
+                subtitle_numbers.get(metadata_id)
+                if isinstance(metadata_id, int) and not isinstance(metadata_id, bool)
+                else None
+            )
         elif t.type in _LIBRARY_TASK_TYPES:
             library_id = payload.get("library_id")
             title = library_names.get(int(library_id)) if isinstance(library_id, int) else None
@@ -405,4 +440,261 @@ async def get_task_record(
         iter([data]),
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="task-{task_id}-record.zip"'},
+    )
+
+
+# --- 字幕翻译比对 ---
+
+
+def _decode_translated(raw: bytes) -> tuple[str, list[SrtCue]]:
+    """按字幕载荷规则解码并解析 SRT; 失败抛 ``SubtitleValidationError``."""
+    text = validate_subtitle_bytes(raw, is_zip=False).text
+    return text, parse_srt(text)
+
+
+def _parse_snapshot(raw: bytes) -> list[SrtCue]:
+    return parse_srt(raw.decode("utf-8"))
+
+
+async def _candidate_hash_matches(path: Path, expected: str) -> bool:
+    """候选字幕读盘、解码并按归一文本比较 sha256; 候选不可用只报告 False, 不抛."""
+    try:
+        raw = await asyncio.to_thread(path.read_bytes)
+        text = (await asyncio.to_thread(validate_subtitle_bytes, raw, is_zip=False)).text
+    except Exception as error:
+        logger.warning("subtitle compare: scan candidate failed", path=str(path), error=str(error))
+        return False
+    return hashlib.sha256(text.encode("utf-8")).hexdigest() == expected
+
+
+async def _scan_subtitles_by_hash(
+    repo: Repository,
+    config: ConfigManager,
+    runtime: AppRuntime,
+    media: MediaFile,
+    library: Library | None,
+    expected: str,
+) -> Path | None:
+    """(c) 扫当前视频目录与链接目录里内容 sha256 匹配的字幕 (只认 .srt)."""
+    resolver = ConfigResolver(config.hot, repo)
+    naming = (
+        await resolver.resolve(NamingConfig, scope=library, library=library)
+        if library is not None
+        else await resolver.resolve(NamingConfig)
+    )
+    rules = await runtime.parse_rules.for_library(media.library_id) if runtime.parse_rules is not None else None
+    file_info = await asyncio.to_thread(
+        parse_file_info, media.path, has_external_subtitle=media.has_external_subtitle, rules=rules
+    )
+    roots = [Path(media.path)]
+    if media.link_path:
+        link = Path(media.link_path)
+        if await asyncio.to_thread(link.is_file):
+            roots.append(link)
+    seen: set[Path] = set()
+    for root in roots:
+        for candidate in await discover_subtitles(root, naming.subtitle_extensions, file_info):
+            if candidate in seen or candidate.suffix.lower() != ".srt":
+                continue
+            seen.add(candidate)
+            if await _candidate_hash_matches(candidate, expected):
+                return candidate
+    return None
+
+
+async def _locate_translated_file(
+    repo: Repository,
+    config: ConfigManager,
+    runtime: AppRuntime,
+    task_id: int,
+    payload: SubtitleFetchPayload,
+    result: SubtitleFetchResult,
+    written: Sequence[SubtitleFileOutcome],
+) -> Path:
+    """译文定位四步: 记录路径 → 重算目标 → 内容哈希扫描 → 404."""
+    for entry in written:
+        if entry.path is None:
+            continue
+        recorded = Path(entry.path)
+        if await asyncio.to_thread(recorded.is_file):
+            return recorded
+        media = await repo.get_media_file(entry.media_file_id)
+        if media is None:
+            logger.warning(
+                "subtitle compare: media file row missing", task_id=task_id, media_file_id=entry.media_file_id
+            )
+            raise HTTPException(status_code=404, detail="译文字幕文件不存在")
+        library = await repo.get_library(media.library_id)
+        metadata = await repo.get_metadata(payload.metadata_id)
+        if library is None or metadata is None:
+            logger.warning(
+                "subtitle compare: library or metadata row missing, skip recompute",
+                task_id=task_id,
+                media_file_id=entry.media_file_id,
+            )
+        else:
+            try:
+                resolved = await resolve_subtitle_target(
+                    repo,
+                    config.hot,
+                    media,
+                    metadata,
+                    subtitle_source=recorded,
+                    safe_dirs=runtime.safe_dirs,
+                    parse_rules=runtime.parse_rules,
+                    placeholders=runtime.factory.placeholder_specs(),
+                )
+            except Exception as error:
+                logger.warning(
+                    "subtitle compare: recompute target failed",
+                    task_id=task_id,
+                    media_file_id=entry.media_file_id,
+                    error=str(error),
+                )
+            else:
+                if await asyncio.to_thread(resolved.target.is_file):
+                    return resolved.target
+        if result.content_sha256:
+            scanned = await _scan_subtitles_by_hash(repo, config, runtime, media, library, result.content_sha256)
+            if scanned is not None:
+                return scanned
+    raise HTTPException(status_code=404, detail="译文字幕文件不存在")
+
+
+async def _resolve_original_cues(
+    config: ConfigManager,
+    runtime: AppRuntime,
+    task_id: int,
+    result: SubtitleFetchResult,
+) -> tuple[list[SrtCue], Literal["snapshot", "ref_download", "missing"]]:
+    """原文三步: 任务目录快照 → 按候选 ref 重下 → missing."""
+    snapshot = task_dir_for(config.cold.log_dir, task_id) / "subtitle" / "orig.srt"
+    if await asyncio.to_thread(snapshot.is_file):
+        try:
+            raw = await asyncio.to_thread(snapshot.read_bytes)
+            return await asyncio.to_thread(_parse_snapshot, raw), "snapshot"
+        except Exception as error:
+            logger.warning("subtitle compare: snapshot unreadable, fall back", task_id=task_id, error=str(error))
+
+    source_config = None
+    if result.candidate_ref and result.source:
+        source_config = next(
+            (
+                source
+                for source in config.hot.subtitle.sources
+                if source.id == result.source and source.enabled and source.allow_download
+            ),
+            None,
+        )
+    if source_config is None or not result.candidate_ref or not result.source:
+        return [], "missing"
+
+    built = build_subtitle_sources(runtime.web_client, [source_config])
+    source = next((s for s in built if s.source_id == result.source), built[0] if built else None)
+    if source is None:
+        return [], "missing"
+    try:
+        source.validate_ref(result.candidate_ref)
+    except SubtitleSourceError:
+        raise HTTPException(status_code=422, detail="候选定位无效") from None
+    state = runtime.subtitle_source_state
+    if state.is_cooling(source.source_id, cookie=source_config.cookie):
+        return [], "missing"
+
+    candidate = SubtitleCandidate(
+        source_id=result.source,
+        language=SubtitleLanguage.OTHER,
+        origin=SubtitleOrigin.NATIVE_FOREIGN,
+        fmt="srt",
+        ref=result.candidate_ref,
+    )
+    try:
+        downloaded = await retry_subtitle_transport(lambda: source.download(candidate))
+    except SubtitleQuotaExceededError as error:
+        state.cooldown(source.source_id, source_config.quota_cooldown_seconds, cookie=source_config.cookie)
+        logger.warning(
+            "subtitle compare: redownload quota exceeded", task_id=task_id, source=source.source_id, error=str(error)
+        )
+        raise HTTPException(status_code=502, detail="原文字幕重新下载失败") from None
+    except RequestError as error:
+        state.cooldown(source.source_id, source_config.cooldown_seconds, cookie=source_config.cookie)
+        logger.warning(
+            "subtitle compare: redownload transport failed", task_id=task_id, source=source.source_id, error=str(error)
+        )
+        raise HTTPException(status_code=502, detail="原文字幕重新下载失败") from None
+    except (SubtitleValidationError, SubtitleSourceError) as error:
+        logger.warning(
+            "subtitle compare: redownload source error", task_id=task_id, source=source.source_id, error=str(error)
+        )
+        raise HTTPException(status_code=502, detail="原文字幕重新下载失败") from None
+    except Exception as error:
+        logger.warning(
+            "subtitle compare: redownload failed", task_id=task_id, source=source.source_id, error=str(error)
+        )
+        raise HTTPException(status_code=502, detail="原文字幕重新下载失败") from None
+    try:
+        cues = await asyncio.to_thread(parse_srt, downloaded.text)
+    except SubtitleValidationError as error:
+        logger.warning(
+            "subtitle compare: redownload parse failed", task_id=task_id, source=source.source_id, error=str(error)
+        )
+        raise HTTPException(status_code=502, detail="原文字幕重新下载失败") from None
+    return cues, "ref_download"
+
+
+@router.get("/{task_id}/subtitle-compare")
+async def get_task_subtitle_compare(
+    task_id: int, repo: RepoDep, config: ConfigDep, runtime: RuntimeDep
+) -> SubtitleCompareResponse:
+    """翻译任务的逐 cue 原文/译文比对; 原文优先任务目录快照, 缺失按候选 ref 重下."""
+    task = await repo.get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if task.type != TaskType.SUBTITLE_FETCH:
+        raise HTTPException(status_code=422, detail="该任务没有可比的翻译结果")
+    try:
+        result = SubtitleFetchResult.model_validate(task.result)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="该任务没有可比的翻译结果") from None
+    if result.translated is not True:
+        raise HTTPException(status_code=422, detail="该任务没有可比的翻译结果")
+    written = [entry for entry in result.files if entry.status == "written"]
+    if not written:
+        raise HTTPException(status_code=422, detail="该任务没有可比的翻译结果")
+    try:
+        payload = SubtitleFetchPayload.model_validate(task.payload)
+    except ValidationError:
+        raise HTTPException(status_code=422, detail="该任务没有可比的翻译结果") from None
+
+    hit_path = await _locate_translated_file(repo, config, runtime, task_id, payload, result, written)
+    raw = await asyncio.to_thread(hit_path.read_bytes)
+    try:
+        text, translated_cues = await asyncio.to_thread(_decode_translated, raw)
+    except SubtitleValidationError:
+        raise HTTPException(status_code=422, detail="译文字幕解析失败") from None
+    if result.content_sha256 and hashlib.sha256(text.encode("utf-8")).hexdigest() != result.content_sha256:
+        raise HTTPException(status_code=409, detail="译文字幕已被后续任务覆盖")
+
+    orig_cues, orig_source = await _resolve_original_cues(config, runtime, task_id, result)
+    if orig_source == "missing":
+        cues: list[SubtitleCompareCue] = []
+    else:
+        if len(orig_cues) != len(translated_cues) or any(
+            orig.index != trans.index for orig, trans in zip(orig_cues, translated_cues, strict=True)
+        ):
+            raise HTTPException(status_code=422, detail="原文字幕与译文字幕 cue 序号不一致")
+        cues = [
+            SubtitleCompareCue(index=trans.index, timecode=trans.timecode, orig=orig.text, translated=trans.text)
+            for orig, trans in zip(orig_cues, translated_cues, strict=True)
+        ]
+    return SubtitleCompareResponse(
+        task_id=task_id,
+        metadata_id=result.metadata_id,
+        source=result.source,
+        orig_language=str(result.original_language) if result.original_language else result.raw_language,
+        translated_language=str(result.language) if result.language else None,
+        translated=result.translated,
+        translated_path=str(hit_path),
+        orig_source=orig_source,
+        cues=cues,
     )

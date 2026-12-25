@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from amane.crawlers.subtitle.models import SubtitleLanguage, SubtitleOrigin
 from amane.handlers import models as handler_models
 from amane.handlers.models import (
     ActorMappingSyncNotice,
@@ -28,6 +29,8 @@ from amane.handlers.models import (
     ScrapeResult,
     SemanticBenchmarkResult,
     SemanticIndexResult,
+    SubtitleFetchResult,
+    SubtitleFileOutcome,
     UpscaleResult,
 )
 from amane.handlers.protocol import TaskResult
@@ -162,6 +165,34 @@ RESULT_CASES = [
         ),
         id="semantic_benchmark",
     ),
+    pytest.param(
+        SubtitleFetchResult(
+            metadata_id=7,
+            source="avsubtitles",
+            language=SubtitleLanguage.ZH,
+            origin=SubtitleOrigin.NATIVE_CHINESE,
+            translated=False,
+            raw_language="zh",
+            files=[SubtitleFileOutcome(media_file_id=3, status="written", path="/lib/ABC-123.srt")],
+        ),
+        id="subtitle_fetch",
+    ),
+    pytest.param(
+        SubtitleFetchResult(
+            metadata_id=8,
+            source="subtitlecat",
+            language=SubtitleLanguage.ZH_CN,
+            origin=SubtitleOrigin.NATIVE_FOREIGN,
+            translated=True,
+            raw_language="ja",
+            candidate_ref={"key": "ja"},
+            content_sha256="a" * 64,
+            original_language=SubtitleLanguage.JA,
+            files=[SubtitleFileOutcome(media_file_id=3, status="written", path="/lib/ABC-123.srt")],
+        ),
+        id="subtitle_fetch_translated_with_ref",
+    ),
+    pytest.param(SubtitleFetchResult(metadata_id=8, skipped="no_media"), id="subtitle_fetch_skipped"),
 ]
 
 

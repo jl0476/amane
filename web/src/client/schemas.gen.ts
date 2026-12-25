@@ -4248,6 +4248,40 @@ export const HotSettingsSchema = {
                 extra_fanarts_behind_scenes: false
             }
         },
+        subtitle: {
+            $ref: '#/components/schemas/SubtitleConfig',
+            default: {
+                sources: [
+                    {
+                        allow_download: false,
+                        allow_machine_translated: false,
+                        cooldown_seconds: 60,
+                        enabled: false,
+                        id: 'avsubtitles',
+                        kind: 'avsubtitles',
+                        name: 'AVSubtitles',
+                        quota_cooldown_seconds: 3600,
+                        rate_limit: 1,
+                        use_proxy: true
+                    },
+                    {
+                        allow_download: true,
+                        allow_machine_translated: false,
+                        cooldown_seconds: 60,
+                        enabled: false,
+                        id: 'subtitlecat',
+                        kind: 'subtitlecat',
+                        name: 'SubtitleCat',
+                        quota_cooldown_seconds: 3600,
+                        rate_limit: 1,
+                        use_proxy: true
+                    }
+                ],
+                translate_foreign_subtitles: false,
+                language_preference: 'zh_cn',
+                existing_policy: 'skip'
+            }
+        },
         media_server: {
             $ref: '#/components/schemas/MediaServerConfig',
             default: {
@@ -6359,6 +6393,90 @@ export const MetadataBatchScrapeResponseSchema = {
     title: 'MetadataBatchScrapeResponse'
 } as const;
 
+export const MetadataBatchSubtitleRequestSchema = {
+    properties: {
+        ids: {
+            items: {
+                type: 'integer'
+            },
+            type: 'array',
+            maxItems: 1000,
+            minItems: 1,
+            title: 'Ids',
+            description: 'Metadata ID 列表'
+        },
+        existing_policy: {
+            anyOf: [
+                {
+                    type: 'string',
+                    enum: [
+                        'skip',
+                        'overwrite'
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Existing Policy',
+            description: '已存在字幕的处理策略; None = 继承 subtitle.existing_policy'
+        },
+        translate_foreign: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Translate Foreign',
+            description: '外语字幕是否机器翻译后落盘; None = 继承 subtitle.translate_foreign_subtitles'
+        }
+    },
+    type: 'object',
+    required: [
+        'ids'
+    ],
+    title: 'MetadataBatchSubtitleRequest'
+} as const;
+
+export const MetadataBatchSubtitleResponseSchema = {
+    properties: {
+        submitted: {
+            type: 'integer',
+            title: 'Submitted',
+            description: '成功提交的任务数'
+        },
+        missing: {
+            type: 'integer',
+            title: 'Missing',
+            description: '不存在的 id 数量'
+        },
+        skipped: {
+            type: 'integer',
+            title: 'Skipped',
+            description: '请求内重复的 id 数量; 已去重',
+            default: 0
+        },
+        task_ids: {
+            items: {
+                type: 'integer'
+            },
+            type: 'array',
+            title: 'Task Ids',
+            description: '提交的任务 id 列表'
+        }
+    },
+    type: 'object',
+    required: [
+        'submitted',
+        'missing',
+        'task_ids'
+    ],
+    title: 'MetadataBatchSubtitleResponse'
+} as const;
+
 export const MetadataConfigSchema = {
     properties: {
         crop_type: {
@@ -7506,6 +7624,41 @@ export const MetadataSortFieldSchema = {
         'score'
     ],
     title: 'MetadataSortField'
+} as const;
+
+export const MetadataSubtitleCompareItemSchema = {
+    properties: {
+        media_file_id: {
+            type: 'integer',
+            title: 'Media File Id'
+        },
+        task_id: {
+            type: 'integer',
+            title: 'Task Id'
+        }
+    },
+    type: 'object',
+    required: [
+        'media_file_id',
+        'task_id'
+    ],
+    title: 'MetadataSubtitleCompareItem',
+    description: '条目下一个可进入字幕比对的媒体文件及其最近一次写入译文的字幕任务.'
+} as const;
+
+export const MetadataSubtitleCompareResponseSchema = {
+    properties: {
+        items: {
+            items: {
+                $ref: '#/components/schemas/MetadataSubtitleCompareItem'
+            },
+            type: 'array',
+            title: 'Items'
+        }
+    },
+    type: 'object',
+    title: 'MetadataSubtitleCompareResponse',
+    description: 'GET /api/metadata/{id}/subtitle-compare: 按 media_file_id 升序的比对入口.'
 } as const;
 
 export const MetadataUserTagsRequestSchema = {
@@ -12063,6 +12216,478 @@ export const SrPresetSchema = {
     title: 'SrPreset'
 } as const;
 
+export const SubtitleCompareCueSchema = {
+    properties: {
+        index: {
+            type: 'string',
+            title: 'Index'
+        },
+        timecode: {
+            type: 'string',
+            title: 'Timecode'
+        },
+        orig: {
+            type: 'string',
+            title: 'Orig'
+        },
+        translated: {
+            type: 'string',
+            title: 'Translated'
+        }
+    },
+    type: 'object',
+    required: [
+        'index',
+        'timecode',
+        'orig',
+        'translated'
+    ],
+    title: 'SubtitleCompareCue',
+    description: '单条字幕的原文/译文对照.'
+} as const;
+
+export const SubtitleCompareResponseSchema = {
+    properties: {
+        task_id: {
+            type: 'integer',
+            title: 'Task Id'
+        },
+        metadata_id: {
+            type: 'integer',
+            title: 'Metadata Id'
+        },
+        source: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Source'
+        },
+        orig_language: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Orig Language'
+        },
+        translated_language: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Translated Language'
+        },
+        translated: {
+            type: 'boolean',
+            title: 'Translated',
+            default: false
+        },
+        translated_path: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Translated Path'
+        },
+        orig_source: {
+            type: 'string',
+            enum: [
+                'snapshot',
+                'ref_download',
+                'missing'
+            ],
+            title: 'Orig Source'
+        },
+        cues: {
+            items: {
+                $ref: '#/components/schemas/SubtitleCompareCue'
+            },
+            type: 'array',
+            title: 'Cues'
+        }
+    },
+    type: 'object',
+    required: [
+        'task_id',
+        'metadata_id',
+        'orig_source'
+    ],
+    title: 'SubtitleCompareResponse',
+    description: 'GET /api/tasks/{id}/subtitle-compare: 翻译任务逐 cue 比对数据.'
+} as const;
+
+export const SubtitleConfigSchema = {
+    properties: {
+        sources: {
+            items: {
+                $ref: '#/components/schemas/SubtitleSourceConfig'
+            },
+            type: 'array',
+            title: 'Sources'
+        },
+        translate_foreign_subtitles: {
+            type: 'boolean',
+            title: 'Translate Foreign Subtitles',
+            default: false
+        },
+        language_preference: {
+            type: 'string',
+            enum: [
+                'zh_cn',
+                'zh_tw'
+            ],
+            title: 'Language Preference',
+            default: 'zh_cn'
+        },
+        existing_policy: {
+            type: 'string',
+            enum: [
+                'skip',
+                'overwrite'
+            ],
+            title: 'Existing Policy',
+            default: 'skip'
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    title: 'SubtitleConfig',
+    description: '在线字幕源与翻译策略. sources 列表整体替换, id 与 kind 一一对应.'
+} as const;
+
+export const SubtitleFetchRequestSchema = {
+    properties: {
+        existing_policy: {
+            anyOf: [
+                {
+                    type: 'string',
+                    enum: [
+                        'skip',
+                        'overwrite'
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Existing Policy',
+            description: '已存在字幕的处理策略; None = 继承 subtitle.existing_policy'
+        },
+        translate_foreign: {
+            anyOf: [
+                {
+                    type: 'boolean'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Translate Foreign',
+            description: '外语字幕是否机器翻译后落盘; None = 继承 subtitle.translate_foreign_subtitles'
+        }
+    },
+    type: 'object',
+    title: 'SubtitleFetchRequest',
+    description: '单条字幕任务提交体; 覆盖项 None = 沿用 subtitle 配置节.'
+} as const;
+
+export const SubtitleFetchResultSchema = {
+    properties: {
+        type: {
+            type: 'string',
+            const: 'subtitle_fetch',
+            title: 'Type',
+            default: 'subtitle_fetch'
+        },
+        metadata_id: {
+            type: 'integer',
+            title: 'Metadata Id'
+        },
+        source: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Source'
+        },
+        language: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubtitleLanguage'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        origin: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubtitleOrigin'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        translated: {
+            type: 'boolean',
+            title: 'Translated',
+            default: false
+        },
+        raw_language: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Raw Language'
+        },
+        candidate_ref: {
+            anyOf: [
+                {
+                    additionalProperties: {
+                        type: 'string'
+                    },
+                    type: 'object'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Candidate Ref'
+        },
+        content_sha256: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Content Sha256'
+        },
+        original_language: {
+            anyOf: [
+                {
+                    $ref: '#/components/schemas/SubtitleLanguage'
+                },
+                {
+                    type: 'null'
+                }
+            ]
+        },
+        files: {
+            items: {
+                $ref: '#/components/schemas/SubtitleFileOutcome'
+            },
+            type: 'array',
+            title: 'Files'
+        },
+        skipped: {
+            anyOf: [
+                {
+                    type: 'string',
+                    enum: [
+                        'no_media',
+                        'no_candidate',
+                        'llm_unavailable'
+                    ]
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Skipped'
+        }
+    },
+    type: 'object',
+    required: [
+        'metadata_id'
+    ],
+    title: 'SubtitleFetchResult',
+    description: 'SUBTITLE_FETCH 的任务结果; 命中候选时填 files/source 一线字段, 未命中时只填 skipped.'
+} as const;
+
+export const SubtitleFileOutcomeSchema = {
+    properties: {
+        media_file_id: {
+            type: 'integer',
+            title: 'Media File Id'
+        },
+        status: {
+            type: 'string',
+            enum: [
+                'written',
+                'skipped',
+                'failed'
+            ],
+            title: 'Status'
+        },
+        reason: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Reason'
+        },
+        path: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Path'
+        }
+    },
+    type: 'object',
+    required: [
+        'media_file_id',
+        'status'
+    ],
+    title: 'SubtitleFileOutcome',
+    description: '单条媒体文件的字幕落盘结果.'
+} as const;
+
+export const SubtitleLanguageSchema = {
+    type: 'string',
+    enum: [
+        'zh',
+        'zh_cn',
+        'zh_tw',
+        'ja',
+        'en',
+        'other'
+    ],
+    title: 'SubtitleLanguage',
+    description: '归一后的字幕语言; 原始语言码保留在候选的 ``raw_language``.'
+} as const;
+
+export const SubtitleOriginSchema = {
+    type: 'string',
+    enum: [
+        'native_chinese',
+        'native_foreign',
+        'machine'
+    ],
+    title: 'SubtitleOrigin',
+    description: '候选字幕的来源类别: 原生中文 / 外语原轴 / 站点机翻.'
+} as const;
+
+export const SubtitleSourceConfigSchema = {
+    properties: {
+        id: {
+            type: 'string',
+            pattern: '^[a-z0-9_-]+$',
+            title: 'Id'
+        },
+        kind: {
+            type: 'string',
+            enum: [
+                'avsubtitles',
+                'subtitlecat'
+            ],
+            title: 'Kind'
+        },
+        name: {
+            type: 'string',
+            title: 'Name'
+        },
+        enabled: {
+            type: 'boolean',
+            title: 'Enabled',
+            default: false
+        },
+        allow_download: {
+            type: 'boolean',
+            title: 'Allow Download',
+            default: false
+        },
+        use_proxy: {
+            type: 'boolean',
+            title: 'Use Proxy',
+            default: true
+        },
+        rate_limit: {
+            type: 'number',
+            maximum: 100,
+            minimum: 0.1,
+            title: 'Rate Limit',
+            default: 1
+        },
+        cooldown_seconds: {
+            type: 'integer',
+            maximum: 3600,
+            minimum: 0,
+            title: 'Cooldown Seconds',
+            default: 60
+        },
+        quota_cooldown_seconds: {
+            type: 'integer',
+            maximum: 86400,
+            minimum: 0,
+            title: 'Quota Cooldown Seconds',
+            default: 3600
+        },
+        cookie: {
+            anyOf: [
+                {
+                    type: 'string'
+                },
+                {
+                    type: 'null'
+                }
+            ],
+            title: 'Cookie'
+        },
+        allow_machine_translated: {
+            type: 'boolean',
+            title: 'Allow Machine Translated',
+            default: false
+        }
+    },
+    additionalProperties: false,
+    type: 'object',
+    required: [
+        'id',
+        'kind',
+        'name'
+    ],
+    title: 'SubtitleSourceConfig',
+    description: '在线字幕源配置. cookie 仅 avsubtitles 支持, 机翻兜底仅 subtitlecat 支持.'
+} as const;
+
 export const TaskBatchActionSchema = {
     type: 'string',
     enum: [
@@ -12788,6 +13413,9 @@ export const TaskResponseSchema = {
                         },
                         {
                             $ref: '#/components/schemas/SemanticBenchmarkResult'
+                        },
+                        {
+                            $ref: '#/components/schemas/SubtitleFetchResult'
                         }
                     ],
                     discriminator: {
@@ -12806,6 +13434,7 @@ export const TaskResponseSchema = {
                             scrape: '#/components/schemas/ScrapeResult',
                             semantic_benchmark: '#/components/schemas/SemanticBenchmarkResult',
                             semantic_index: '#/components/schemas/SemanticIndexResult',
+                            subtitle_fetch: '#/components/schemas/SubtitleFetchResult',
                             upscale: '#/components/schemas/UpscaleResult'
                         }
                     }
@@ -12867,7 +13496,8 @@ export const TaskTypeSchema = {
         'semantic_index',
         'semantic_benchmark',
         'actor_push',
-        'actor_mapping_sync'
+        'actor_mapping_sync',
+        'subtitle_fetch'
     ],
     title: 'TaskType'
 } as const;

@@ -26,6 +26,7 @@ MARKERS: tuple[str, ...] = (
     "DSN-MARKER",
     "READ-PW-MARKER",
     "GLOBAL-PROXY-MARKER",
+    "SUBTITLE-COOKIE-MARKER",
 )
 
 
@@ -61,6 +62,7 @@ def secret_hot() -> HotSettings:
     hot.r18.dsn = f"postgresql://u:{MARKERS[6]}@host/db"
     hot.r18.read_password = MARKERS[7]
     hot.network.proxy = f"http://u:{MARKERS[8]}@host:1"
+    hot.subtitle.sources[0].cookie = MARKERS[9]
     return hot
 
 
@@ -80,6 +82,9 @@ def secret_hot() -> HotSettings:
         pytest.param({"network": {"proxy": "http://h:1"}}, False, id="代理不带凭据"),
         pytest.param({"agent": {"api_key": "a"}}, True, id="助手密钥"),
         pytest.param({"plugins": {"acme.fake": {"config": {"api_token": "secret"}}}}, True, id="插件密钥"),
+        pytest.param({"subtitle": {"sources": [{"cookie": "PHPSESSID=x"}]}}, True, id="字幕源 cookie"),
+        pytest.param({"subtitle": {"sources": [{"cookie": None}]}}, False, id="字幕源 cookie 为空"),
+        pytest.param({"subtitle": {"sources": [{"cookie": ""}]}}, False, id="字幕源 cookie 空串"),
     ],
 )
 def test_needs_secrets_file(dump: dict, expected: bool):
@@ -203,11 +208,28 @@ def test_redact_hot(hot: dict, path: str, expected: object):
     assert _dig(redact_hot(hot), path) == expected
 
 
+@pytest.mark.parametrize(
+    ("cookie", "expected"),
+    [
+        pytest.param("PHPSESSID=x", REDACTION_PLACEHOLDER, id="有值脱敏"),
+        pytest.param(None, None, id="空值不动"),
+    ],
+)
+def test_redact_hot_subtitle_cookie(cookie: str | None, expected: str | None) -> None:
+    original = {
+        "subtitle": {"sources": [{"id": "avsubtitles", "cookie": cookie}, {"id": "subtitlecat", "cookie": None}]}
+    }
+    redacted = redact_hot(original)
+    assert redacted["subtitle"]["sources"][0]["cookie"] == expected
+    assert redacted["subtitle"]["sources"][1]["cookie"] is None
+
+
 def test_redact_hot_does_not_mutate_input():
     original = {
         "scraping": {"site_config": {"javdb": {"cookie": {"a": "b"}, "api_token": "t", "proxy": "http://u:p@h:1"}}},
         "llm": {"api_key": "k"},
         "network": {"proxy": "http://u:p@h:1"},
+        "subtitle": {"sources": [{"id": "avsubtitles", "cookie": "PHPSESSID=x"}]},
     }
     snapshot = json.loads(json.dumps(original))
     redact_hot(original)

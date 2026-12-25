@@ -6,7 +6,7 @@
 import asyncio
 import random
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urljoin, urlsplit
 
@@ -801,6 +801,39 @@ class WebClient:
             logger.error("file write failed", path=str(dest), error=str(e))
             return False
 
+    async def download_bounded(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+        use_proxy: bool = True,
+        egress: EgressPolicy | None = None,
+        max_bytes: int,
+    ) -> bool:
+        """带 headers/cookies 的限长流式下载; 请求或流读取传输失败抛 ``RequestError``; 超限/写盘失败返回 False 并删除 dest."""
+        try:
+            ok = await self._download_bounded(
+                url,
+                dest,
+                use_proxy=use_proxy,
+                egress=egress,
+                max_bytes=max_bytes,
+                headers=headers,
+                cookies=cookies,
+                raise_transport=True,
+                max_attempts=1,
+            )
+        except BaseException:
+            with suppress(OSError):
+                dest.unlink(missing_ok=True)
+            raise
+        if not ok:
+            with suppress(OSError):
+                dest.unlink(missing_ok=True)
+        return ok
+
     async def _download_bounded(
         self,
         url: str,
@@ -809,11 +842,30 @@ class WebClient:
         use_proxy: bool,
         egress: EgressPolicy | None,
         max_bytes: int,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+        raise_transport: bool = False,
+        max_attempts: int | None = None,
     ) -> bool:
-        """限长下载: 边接收边写入, 超限即中止, 不把正文攒在内存里."""
+        """限长下载: 边接收边写入, 超限即中止, 不把正文攒在内存里.
+
+        ``raise_transport`` 把请求与流读取的传输错误上抛为 ``RequestError``; 默认按下载失败记日志
+        返回 False. ``max_attempts`` 向下覆盖 WebClient 的重试预算, ``None`` 保持默认重试语义.
+        """
         try:
-            resp = await self.request("GET", url, use_proxy=use_proxy, egress=egress, stream=True)
+            resp = await self.request(
+                "GET",
+                url,
+                headers=headers,
+                cookies=cookies,
+                max_attempts=max_attempts,
+                use_proxy=use_proxy,
+                egress=egress,
+                stream=True,
+            )
         except RequestError as e:
+            if raise_transport:
+                raise
             logger.error(
                 "download failed",
                 url=url,
@@ -834,8 +886,22 @@ class WebClient:
                         return False
                     await f.write(chunk)
             return True
-        except OSError as e:
-            logger.error("file write failed", path=str(dest), error=str(e))
+        except RequestError as e:
+            if raise_transport:
+                raise
+            logger.error("download stream failed", url=url, error=e.message)
+            return False
+        except (CurlError, TimeoutError) as e:
+            err = RequestError(
+                url,
+                RequestFailure(
+                    kind=FailureKind.CURL if isinstance(e, CurlError) else FailureKind.TIMEOUT,
+                    message=str(e),
+                ),
+            )
+            if raise_transport:
+                raise err
+            logger.error("download stream failed", url=url, error=f"{type(e).__name__}: {e}")
             return False
         except Exception as e:
             logger.error("download stream failed", url=url, error=f"{type(e).__name__}: {e}")

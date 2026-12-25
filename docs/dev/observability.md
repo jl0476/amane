@@ -37,7 +37,7 @@ scrape 等 handler 只调用 `current()`; 其它代码仍可直接使用 `logger
 
 ## 任务目录布局
 
-`task-{id}/` 内: `manifest.json`、`task.json`、`config.hot.json` (确有密钥时另写 `.secrets.hot.json`)、`summary.json`、可选 `raw_cache.json`、`http/index.jsonl` 与 `http/bodies/{seq}.*`、`task.log`.
+`task-{id}/` 内: `manifest.json`、`task.json`、`config.hot.json` (确有密钥时另写 `.secrets.hot.json`)、`summary.json`、可选 `raw_cache.json`、`http/index.jsonl` 与 `http/bodies/{seq}.*`、`task.log`; 翻译成功并写入的 `SUBTITLE_FETCH` 任务另有 `subtitle/orig.srt` (翻译前原文快照, 供字幕比对; 导出 zip 自动包含, 随任务目录删除).
 
 导出: `GET /api/tasks/{id}/record?include_secrets=false` → `task-{id}-record.zip`, 仅终态可导出. 界面读任务结果的 JSON: 站点明细在任务结束时经 `Recorder.site_outcomes()` 写进 SCRAPE / ACTOR_SCRAPE 的结果 (失败侧来自 handler 的失败返回, 或 worker 崩溃 / 取消时 `TaskHandler.failure_result` 的补交; 边界见 [task-system.md](task-system.md) 的结果侧), 与 summary.json 是**同一结构** (`SiteOutcomeRecord`) 的不同序列化, `detail` 在入结果前截断并置 `detail_truncated`, 完整文本只留在记录里; 结果不解析任何文本. 出站 HTTP (含 ORGANIZE 缺资源时的 `acquire`) 只写入 `http/`, **不是**站点 outcome.
 
@@ -76,7 +76,7 @@ Feed 失败记在源的 `last_error`, 不写入站点 outcome 表.
 
 默认脱敏 (`manifest.redacted=true`), 占位符 `***`; HTTP 索引不收录 Cookie / Authorization; 无密钥时不写 `.secrets.hot.json`.
 
-`redact_hot` 按 section 硬编码 (`llm` / `agent` / `media_server` / `network` / `r18` / `scraping.site_config`), 新增携带凭据的 section 或字段必须同步这里, 否则明文进入 `config.hot.json`. 代理与 DSN 是复合值, 走 `redact_proxy` / `redact_dsn` 保留结构只脱凭据: 代理留 `***@` 在 userinfo 位置, DSN 保留用户名, 以便读记录的人看出该字段被改过; 解析失败整体打码. 没有凭据的值原样保留, 不因脱敏多出标记. `tests/observability/test_redact.py` 的标记串与占位符用例覆盖全部任务类型, 漏改会直接失败.
+`redact_hot` 按 section 硬编码 (`llm` / `agent` / `media_server` / `network` / `r18` / `scraping.site_config` / `subtitle`), 新增携带凭据的 section 或字段必须同步这里, 否则明文进入 `config.hot.json`. `subtitle.sources[*].cookie` 非空替换为 `***`, `needs_secrets_file` 据此决定是否写 `.secrets.hot.json` (明文 `HotSettings` 快照, 旁路保存); 任务记录导出默认不含该文件, 也不含明文字幕 cookie; `include_secrets=true` 时用该快照替换 `config.hot.json` 并置 `manifest.redacted=false` (`src/amane/observability/export.py::build_record_zip`). `hot_slice_for_task` 对非 scrape 任务保留字幕配置项, 因此字幕任务记录携带脱敏后的 `subtitle` 节. 代理与 DSN 是复合值, 走 `redact_proxy` / `redact_dsn` 保留结构只脱凭据: 代理留 `***@` 在 userinfo 位置, DSN 保留用户名, 以便读记录的人看出该字段被改过; 解析失败整体打码. 没有凭据的值原样保留, 不因脱敏多出标记. `tests/observability/test_redact.py` 的标记串与占位符用例覆盖全部任务类型, 漏改会直接失败.
 
 通知端点 URL 的路径段即凭据, 因此三方共用 `net.recording.NOTIFICATION_SITE_TAG` 这个 contextvar 标签: notifier 发请求前打标, 出站栈的日志与 `Recorder.record_http` 见到该标签才脱敏 URL; 爬虫等其余请求不带标签、原样留证, 排障需要完整地址. 新增出站日志点若可能承载通知 URL, 必须走 `_log_safe_url`.
 

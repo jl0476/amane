@@ -8,6 +8,7 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from curl_cffi import CurlError
 from structlog.contextvars import bind_contextvars, reset_contextvars
 
 from amane.app.runtime import build_network_stack
@@ -117,6 +118,22 @@ class _StubSession:
         self.calls.append({"method": method, "url": url, **kwargs})
         index = min(len(self.calls) - 1, len(self._responses) - 1)
         return self._responses[index]
+
+
+class _RecordingFailingSession(_StubSession):
+    """每个请求都抛传输错误的会话: 只记录发出次数, 供断言重试预算."""
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> _StubResponse:
+        self.calls.append({"method": method, "url": url, **kwargs})
+        raise CurlError("unexpected eof")
+
+
+class _StreamFailingResponse(_StubResponse):
+    """流式应答: 发出部分正文后传输中断."""
+
+    async def aiter_content(self) -> AsyncIterator[bytes]:
+        yield b"partial"
+        raise CurlError("unexpected eof during stream")
 
 
 class _RangeStubSession:
@@ -792,6 +809,80 @@ class TestBoundedDownload:
         assert (tmp_path / "a.bin").stat().st_size == 2048
         assert response.quit_now is not None
         assert response.quit_now.is_set()
+
+    @pytest.mark.asyncio
+    async def test_download_bounded_passes_headers_cookies_and_caps(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+        """headers/cookies 透传到会话; 超限返回 False 且不留部分文件."""
+        client = WebClient(limiters=RateLimiters(default_rate=100))
+        session = _StubSession(_StubResponse(content=b"x" * 11, chunks=[b"x" * 11]))
+        monkeypatch.setattr(client, "_session", session)
+        dest = tmp_path / "sub.tmp"
+
+        ok = await client.download_bounded(
+            "https://www.avsubtitles.com/download_sub.php?subid=1&revid=2",
+            dest,
+            headers={"Referer": "https://www.avsubtitles.com/download_page.php?subid=1&revid=2"},
+            cookies={"PHPSESSID": "abc"},
+            use_proxy=True,
+            max_bytes=10,
+        )
+
+        assert ok is False
+        assert not dest.exists()
+        call = session.calls[0]
+        assert call["headers"]["Referer"].endswith("download_page.php?subid=1&revid=2")
+        assert call["cookies"] == {"PHPSESSID": "abc"}
+        assert call["stream"] is True
+
+    @pytest.mark.asyncio
+    async def test_download_bounded_propagates_request_error_without_inner_retry(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        """请求传输失败抛 ``RequestError`` 且只发一次: ``max_attempts=1``, 不叠加 WebClient 内置重试."""
+        client = WebClient(limiters=RateLimiters(default_rate=100), max_retries=2)
+        session = _RecordingFailingSession()
+        monkeypatch.setattr(client, "_session", session)
+
+        with pytest.raises(RequestError):
+            await client.download_bounded("https://www.avsubtitles.com/x", tmp_path / "x", max_bytes=10)
+
+        assert len(session.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_download_bounded_stream_error_becomes_request_error_and_cleans_dest(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ):
+        """流读取的传输错误同样归一为 ``RequestError``, 且清理已写入的部分文件."""
+        client = WebClient(limiters=RateLimiters(default_rate=100))
+        monkeypatch.setattr(client, "_session", _StubSession(_StreamFailingResponse(stream=True)))
+        dest = tmp_path / "x"
+
+        with pytest.raises(RequestError):
+            await client.download_bounded("https://example.com/x", dest, max_bytes=10)
+
+        assert not dest.exists()
+
+    @pytest.mark.asyncio
+    async def test_download_bounded_success_writes_exact_bytes(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+        client = WebClient(limiters=RateLimiters(default_rate=100))
+        monkeypatch.setattr(client, "_session", _StubSession(_StubResponse(content=b"12345", chunks=[b"12", b"345"])))
+        dest = tmp_path / "x.srt"
+
+        assert await client.download_bounded("https://example.com/x.srt", dest, max_bytes=10) is True
+
+        assert dest.read_bytes() == b"12345"
+
+    @pytest.mark.asyncio
+    async def test_download_legacy_bounded_keeps_inner_retries(self, monkeypatch: pytest.MonkeyPatch, tmp_path):
+        """legacy ``download(..., max_bytes)`` 保持默认重试语义 (1+2 次) 并返回 False."""
+        client = WebClient(limiters=RateLimiters(default_rate=100), max_retries=2)
+        session = _RecordingFailingSession()
+        monkeypatch.setattr(client, "_session", session)
+        monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+        assert await client.download("https://pics.example/a.jpg", tmp_path / "a.jpg", max_bytes=10) is False
+
+        assert len(session.calls) == 3
 
     @pytest.mark.asyncio
     async def test_cap_cuts_upstream_transfer(self, monkeypatch: pytest.MonkeyPatch, tmp_path):

@@ -33,6 +33,7 @@ from ...handlers import (
     ScrapeResult,
     SemanticBenchmarkResult,
     SemanticIndexResult,
+    SubtitleFetchResult,
     UpscalePayload,
     UpscaleResult,
 )
@@ -66,7 +67,8 @@ TaskResultPayload = Annotated[
     | ActorPushResult
     | RescrapeResult
     | SemanticIndexResult
-    | SemanticBenchmarkResult,
+    | SemanticBenchmarkResult
+    | SubtitleFetchResult,
     Field(discriminator="type"),
 ]
 """任务结果按任务类型判别; 各成员自带 `type` 字面量, 前端据此收窄."""
@@ -359,3 +361,26 @@ class TaskVerifyResponse(BaseModel):
 
     issues: list[VerifyIssue]
     scanned_dirs: int
+
+
+class SubtitleCompareCue(BaseModel):
+    """单条字幕的原文/译文对照."""
+
+    index: str
+    timecode: str
+    orig: str
+    translated: str
+
+
+class SubtitleCompareResponse(BaseModel):
+    """GET /api/tasks/{id}/subtitle-compare: 翻译任务逐 cue 比对数据."""
+
+    task_id: int
+    metadata_id: int
+    source: str | None = None
+    orig_language: str | None = None
+    translated_language: str | None = None
+    translated: bool = False
+    translated_path: str | None = None
+    orig_source: Literal["snapshot", "ref_download", "missing"]
+    cues: list[SubtitleCompareCue] = Field(default_factory=list)

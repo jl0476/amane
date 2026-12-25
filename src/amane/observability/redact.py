@@ -66,6 +66,14 @@ def needs_secrets_file(hot_dump: dict[str, Any]) -> bool:
     if isinstance(r18, dict) and r18.get("dsn"):
         return True
 
+    subtitle = hot_dump.get("subtitle")
+    if isinstance(subtitle, dict):
+        sources = subtitle.get("sources")
+        if isinstance(sources, list):
+            for source in sources:
+                if isinstance(source, dict) and source.get("cookie"):
+                    return True
+
     notifications = hot_dump.get("notifications")
     if isinstance(notifications, dict):
         for endpoint in notifications.get("endpoints") or []:
@@ -102,6 +110,14 @@ def redact_hot(data: dict[str, Any]) -> dict[str, Any]:
                 # 站点代理的 userinfo 里常是口令, 与全局代理同样处理.
                 if site_cfg.get("proxy"):
                     site_cfg["proxy"] = net_redact_proxy_marked(str(site_cfg["proxy"]))
+
+    subtitle = out.get("subtitle")
+    if isinstance(subtitle, dict):
+        sources = subtitle.get("sources")
+        if isinstance(sources, list):
+            for source in sources:
+                if isinstance(source, dict) and source.get("cookie"):
+                    source["cookie"] = REDACTION_PLACEHOLDER
 
     llm = out.get("llm")
     if isinstance(llm, dict) and llm.get("api_key"):

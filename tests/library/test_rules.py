@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from amane.db.models import Library
+from amane.library import has_subtitle_in_dir
 from amane.library.rules import (
     compile_skip_patterns,
     has_companion_subtitle,
@@ -207,3 +208,34 @@ def test_has_companion_subtitle_ignores_directories(tmp_path: Path):
 
 def test_has_companion_subtitle_missing_directory_is_false(tmp_path: Path):
     assert has_companion_subtitle.sync(tmp_path / "gone" / "video.mp4", [".srt"]) is False
+
+
+SUBTITLE_IN_DIR_CASES = [
+    (["a.srt"], [".srt"], True),
+    (["a.srt", "b.ass"], [".ass"], True),
+    (["B.SRT"], [".srt"], True),
+    (["a.txt"], [".srt"], False),
+    # 空扩展名列表关闭发现
+    (["a.srt"], [], False),
+    ([], [".srt"], False),
+]
+
+
+@pytest.mark.parametrize(("names", "extensions", "found"), SUBTITLE_IN_DIR_CASES)
+def test_has_subtitle_in_dir(tmp_path: Path, names: list[str], extensions: list[str], found: bool):
+    for name in names:
+        (tmp_path / name).touch()
+    assert has_subtitle_in_dir.sync(tmp_path, extensions) is found
+
+
+def test_has_subtitle_in_dir_ignores_directories(tmp_path: Path):
+    (tmp_path / "nested.srt").mkdir()
+    assert has_subtitle_in_dir.sync(tmp_path, [".srt"]) is False
+
+
+def test_has_subtitle_in_dir_unscannable_directory_is_false(tmp_path: Path):
+    """目录不存在与路径不是目录 (scandir 失败) 都按无字幕处理."""
+    assert has_subtitle_in_dir.sync(tmp_path / "gone", [".srt"]) is False
+    blocker = tmp_path / "plain.txt"
+    blocker.touch()
+    assert has_subtitle_in_dir.sync(blocker, [".srt"]) is False

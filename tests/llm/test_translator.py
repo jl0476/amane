@@ -18,7 +18,7 @@ from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from amane.enums import ApiType, Language, MetadataField
-from amane.llm import LLMTranslator, TranslationCache, build_system_prompt, build_translator
+from amane.llm import LLMTranslator, TranslationCache, TranslationCoalescer, build_system_prompt, build_translator
 from amane.llm import translator as translator_module
 
 _SYSTEM_ZH = build_system_prompt(Language.ZH_CN, MetadataField.TITLE)
@@ -65,11 +65,19 @@ def _translator(
     model: Model,
     cache: TranslationCache | None = None,
     *,
+    coalescer: TranslationCoalescer | None = None,
     system_prompt: str | None = None,
     field_prompts: Mapping[MetadataField, str] | None = None,
 ) -> LLMTranslator:
     """rate_limit 拉高: 用例内的连续调用不等待限速."""
-    return LLMTranslator(model, cache, rate_limit=100.0, system_prompt=system_prompt, field_prompts=field_prompts)
+    return LLMTranslator(
+        model,
+        cache,
+        coalescer=coalescer,
+        rate_limit=100.0,
+        system_prompt=system_prompt,
+        field_prompts=field_prompts,
+    )
 
 
 @pytest.mark.asyncio
@@ -259,6 +267,47 @@ async def test_build_translator_builds_proxy_client(monkeypatch):
     assert captured["api_type"] is ApiType.ANTHROPIC
     assert captured["http_client"] is client
     await client.aclose()
+
+
+# --- 字幕翻译 ---
+
+
+@pytest.mark.asyncio
+async def test_translate_subtitle_uses_fixed_prompt_and_no_cache(monkeypatch, tmp_path):
+    """translate_subtitle 固定内置字幕提示词并直接走 _ask: 不经缓存、合并器与 zhconv 分流."""
+    original = "1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n"
+    translated = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
+    asks: list[dict[str, str]] = []
+    answers = [translated, None]
+
+    async def fake_ask(self, *, system_prompt, user_prompt):
+        asks.append({"system": system_prompt, "user": user_prompt})
+        return answers[len(asks) - 1]
+
+    cache = TranslationCache(tmp_path / "translations.db")
+    coalescer = TranslationCoalescer()
+
+    async def forbid(*_args):
+        raise AssertionError("translate_subtitle 不得读缓存/写缓存/走合并器")
+
+    monkeypatch.setattr(LLMTranslator, "_ask", fake_ask)
+    monkeypatch.setattr(cache, "get", forbid)
+    monkeypatch.setattr(cache, "put", forbid)
+    monkeypatch.setattr(coalescer, "run", forbid)
+
+    translator = _translator(_recording_model()[0], cache, coalescer=coalescer)
+    assert await translator.translate_subtitle(original, Language.ZH_CN) == translated
+    # 空白输入短路, 不发请求
+    assert await translator.translate_subtitle("   ", Language.ZH_CN) is None
+    # _ask 返回 None → translate_subtitle 返回 None
+    assert await translator.translate_subtitle(original, Language.ZH_CN) is None
+
+    assert len(asks) == 2
+    system = asks[0]["system"]
+    assert "保留 SRT" in system and "简体中文" in system
+    # 送译前去除首尾空白 (SRT 分块渲染自带末尾换行)
+    assert asks[0]["user"] == original.strip()
+    assert asks[1]["user"] == original.strip()
 
 
 # --- 译文缓存 ---

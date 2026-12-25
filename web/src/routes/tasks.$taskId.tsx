@@ -25,6 +25,7 @@ import {
 import type { TaskChildItem } from "@/client/types.gen";
 import { InfiniteScrollSentinel } from "@/components/common/infinite-scroll-sentinel";
 import { TaskLogView } from "@/components/log/task-log-view";
+import { SubtitleComparePanel } from "@/components/task/subtitle-compare-panel";
 import { TaskResultPanel } from "@/components/task/task-result-panel";
 import { TaskVerifyButton } from "@/components/task/task-verify-button";
 import { formatDuration } from "@/lib/format-duration";
@@ -35,7 +36,7 @@ import { statusColor } from "@/lib/task/display";
 const CHILD_PAGE_SIZE = 200;
 
 const taskDetailSearchSchema = z.object({
-  tab: z.enum(["detail", "logs"]).catch("detail").default("detail"),
+  tab: z.enum(["detail", "logs", "compare"]).catch("detail").default("detail"),
 });
 
 export const Route = createFileRoute("/tasks/$taskId")({
@@ -215,7 +216,7 @@ function TaskDetailPage() {
       <Tabs
         value={search.tab}
         onChange={(value) => {
-          const next = value === "logs" ? "logs" : "detail";
+          const next = value === "logs" || value === "compare" ? value : "detail";
           void navigate({ search: (prev) => ({ ...prev, tab: next }) });
         }}
         keepMounted={false}
@@ -223,6 +224,7 @@ function TaskDetailPage() {
         <Tabs.List mb="sm">
           <Tabs.Tab value="detail">{t("detailPage.tabDetail")}</Tabs.Tab>
           <Tabs.Tab value="logs">{t("detailPage.tabLogs")}</Tabs.Tab>
+          <Tabs.Tab value="compare">{t("detailPage.tabCompare")}</Tabs.Tab>
         </Tabs.List>
 
         <Tabs.Panel value="detail">
@@ -277,6 +279,7 @@ function TaskDetailPage() {
                 </Group>
               )}
               <TaskResultPanel
+                taskId={id}
                 result={result}
                 headline={detail?.error}
                 failed={detail?.status === "failed"}
@@ -290,6 +293,10 @@ function TaskDetailPage() {
 
         <Tabs.Panel value="logs">
           <TaskLogView taskId={id} height={480} />
+        </Tabs.Panel>
+
+        <Tabs.Panel value="compare">
+          <SubtitleComparePanel taskId={id} />
         </Tabs.Panel>
       </Tabs>
     </Stack>

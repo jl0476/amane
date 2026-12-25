@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..db import Library, MediaFileStatus
-from ..library import LibraryHit, LibraryScan, has_companion_subtitle
+from ..library import LibraryHit, LibraryScan, has_companion_subtitle, has_subtitle_in_dir
 from ..library.rules import is_in_trash
 from ..utils.oshash import compute_oshash
 from ..utils.threads import existing_disk_path, in_thread
@@ -82,13 +82,18 @@ async def register_media_file(
     return media
 
 
-async def refresh_external_subtitle(repo: Repository, media: MediaFile, library: Library) -> None:
+async def refresh_external_subtitle(
+    repo: Repository, media: MediaFile, library: Library, *, consume_path: Path | None = None
+) -> None:
     """按视频当前所在目录检查一次外挂字幕, 写回 ``MediaFile.has_external_subtitle``.
 
     库 ``subtitle_extensions`` 为空表示关闭发现, 此时写入假值, 早先命中的角标随之熄灭.
+    ``consume_path`` 给定时 (字幕写入目录与视频目录不同, 如链接侧目录), 视频目录未命中再查它所在目录.
     """
     extensions = library.subtitle_extensions or []
     found = await has_companion_subtitle(Path(media.path), extensions)
+    if not found and consume_path is not None:
+        found = await has_subtitle_in_dir(consume_path.parent, extensions)
     if media.id is None:
         return
     media.has_external_subtitle = found

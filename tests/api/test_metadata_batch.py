@@ -74,6 +74,45 @@ class TestMetadataBatchHttp:
         assert (await client.post("metadata/batch/scrape", json={"ids": []})).status_code == 422
 
     @pytest.mark.asyncio(loop_scope="function")
+    async def test_batch_subtitle(self, client: AsyncClient, repo: Repository, stop_worker: None):
+        """批量提交字幕任务: 重复 id 计入 skipped, 不存在的 id 计入 missing, 同条目互斥复用."""
+        m1 = await repo.upsert_metadata(number="BSS-001")
+        m2 = await repo.upsert_metadata(number="BSS-002")
+        assert m1.id is not None and m2.id is not None
+
+        resp = await client.post(
+            "metadata/batch/subtitle",
+            json={"ids": [m1.id, m1.id, 9999], "translate_foreign": True},
+        )
+        assert resp.status_code == 202
+        data = resp.json()
+        assert data["submitted"] == 1
+        assert data["missing"] == 1
+        assert data["skipped"] == 1
+        assert len(data["task_ids"]) == 1
+        task = await repo.get_task(data["task_ids"][0])
+        assert task is not None
+        assert task.type == TaskType.SUBTITLE_FETCH
+        assert task.payload == {
+            "metadata_id": m1.id,
+            "existing_policy": None,
+            "translate_foreign": True,
+        }
+
+        # 互斥键 metadata_id: 排队中的同条目任务复用同一行, 新条目正常新建
+        again = await client.post("metadata/batch/subtitle", json={"ids": [m1.id, m2.id]})
+        assert again.status_code == 202
+        again_data = again.json()
+        assert again_data["submitted"] == 2
+        assert again_data["missing"] == 0
+        assert again_data["skipped"] == 0
+        assert again_data["task_ids"][0] == data["task_ids"][0]
+        assert len(await repo.list_tasks(task_types=[TaskType.SUBTITLE_FETCH])) == 2
+
+        assert (await client.post("metadata/batch/subtitle", json={"ids": []})).status_code == 422
+        assert (await client.post("metadata/batch/subtitle", json={"ids": list(range(1001))})).status_code == 422
+
+    @pytest.mark.asyncio(loop_scope="function")
     async def test_batch_user_tags(self, client: AsyncClient, repo: Repository):
         tags, _created = await repo.ensure_user_tags(["watched"])
         tag = tags[0]

@@ -10,11 +10,11 @@ from ...aggregate import compute_merge_updates
 from ...config import NamingConfig, NfoConfig
 from ...config.overrides import ConfigResolver
 from ...db.embeddings import EmbeddingKind
-from ...db.models import Metadata, MetadataSortField, SavedQueryEntity, SortOrder, TaskType
+from ...db.models import Metadata, MetadataSortField, SavedQueryEntity, SortOrder, Task, TaskType
 from ...db.repo_types import WriteMode
 from ...db.repos.media import file_phase_of
 from ...enums import ActorGender
-from ...handlers import ScrapePayload
+from ...handlers import ScrapePayload, SubtitleFetchPayload
 from ...media import NfoImagePaths, NfoOptions, manual_crop_image, write_nfo
 from ...organize.path_templates import ResolvedSidecars, SidecarKind, resolve_sidecar_paths
 from ...organize.template import PluginPlaceholder
@@ -34,18 +34,24 @@ from ..models import (
     MetadataBatchIdsRequest,
     MetadataBatchScrapeRequest,
     MetadataBatchScrapeResponse,
+    MetadataBatchSubtitleRequest,
+    MetadataBatchSubtitleResponse,
     MetadataDetailResponse,
     MetadataListItem,
     MetadataListResponse,
     MetadataLocksRequest,
     MetadataMergeEntriesRequest,
     MetadataResponse,
+    MetadataSubtitleCompareItem,
+    MetadataSubtitleCompareResponse,
     MetadataUserTagsRequest,
     MetadataUserTagsResponse,
     NfoRewriteFailure,
     NfoRewriteResponse,
     PartialMetadata,
     SemanticHitInfo,
+    SubtitleFetchRequest,
+    TaskResponse,
     UserTagResponse,
     to_media_file_response,
 )
@@ -255,6 +261,48 @@ async def batch_scrape_metadata(req: MetadataBatchScrapeRequest, repo: RepoDep) 
     return MetadataBatchScrapeResponse(submitted=len(task_ids), missing=missing, skipped=skipped, task_ids=task_ids)
 
 
+@router.post("/batch/subtitle", status_code=202)
+async def batch_subtitle_metadata(req: MetadataBatchSubtitleRequest, repo: RepoDep) -> MetadataBatchSubtitleResponse:
+    """按条目提交字幕任务; 重复 id 去重后只提交一次, 排队中的同条目任务按互斥复用."""
+    ids = unique_ids(req.ids)
+    metadata_by_id = {meta.id: meta for meta in await repo.get_metadata_by_ids(ids) if meta.id is not None}
+    missing = 0
+    payloads: list[SubtitleFetchPayload] = []
+    for metadata_id in ids:
+        if metadata_by_id.get(metadata_id) is None:
+            missing += 1
+            continue
+        payloads.append(
+            SubtitleFetchPayload(
+                metadata_id=metadata_id,
+                existing_policy=req.existing_policy,
+                translate_foreign=req.translate_foreign,
+            )
+        )
+    tasks = await repo.create_tasks(TaskType.SUBTITLE_FETCH, payloads)
+    task_ids = [task.id for task in tasks if task.id is not None]
+    skipped = len(req.ids) - len(ids)
+    logger.info("metadata batch subtitle submitted", submitted=len(task_ids), missing=missing, skipped=skipped)
+    return MetadataBatchSubtitleResponse(submitted=len(task_ids), missing=missing, skipped=skipped, task_ids=task_ids)
+
+
+@router.post("/{metadata_id}/subtitle", status_code=202)
+async def subtitle_metadata(metadata_id: int, req: SubtitleFetchRequest, repo: RepoDep) -> TaskResponse:
+    """按条目提交字幕任务; 同条目已有排队/进行中的任务时复用 (互斥键 metadata_id)."""
+    metadata = await repo.get_metadata(metadata_id)
+    if metadata is None:
+        raise HTTPException(status_code=404, detail="影片不存在")
+    task = await repo.create_task(
+        TaskType.SUBTITLE_FETCH,
+        SubtitleFetchPayload(
+            metadata_id=metadata_id,
+            existing_policy=req.existing_policy,
+            translate_foreign=req.translate_foreign,
+        ),
+    )
+    return to_resp(TaskResponse, task).model_copy(update={"title": metadata.number})
+
+
 @router.post("/batch/user-tags")
 async def batch_metadata_user_tags(req: MetadataUserTagsRequest, repo: RepoDep) -> MetadataUserTagsResponse:
     """把一组用户标签应用到一组影片; 未知标签 id 返回 404, 不存在的影片 id 计入 missing."""
@@ -304,6 +352,45 @@ async def merge_metadata_entries(req: MetadataMergeEntriesRequest, repo: RepoDep
         rescrape_task_id=rescrape_task_id,
     )
     return to_resp(MetadataResponse, metadata)
+
+
+@router.get("/{metadata_id}/subtitle-compare")
+async def get_metadata_subtitle_compare(metadata_id: int, repo: RepoDep) -> MetadataSubtitleCompareResponse:
+    """条目各媒体文件最近一次写入字幕的任务中, 仍是译文结果的那些作为比对入口.
+
+    任务按 finished_at 新→旧遍历, 每个文件只认首个 written 项; 其 translated 非 True 即不给入口,
+    旧任务的译文已被覆盖, 不回溯.
+    """
+    metadata = await repo.get_metadata(metadata_id)
+    if metadata is None:
+        raise HTTPException(status_code=404, detail="影片不存在")
+    media_ids = {media.id for media in await repo.get_media_by_metadata_id(metadata_id) if media.id is not None}
+    first_written: dict[int, Task] = {}
+    for task in await repo.list_subtitle_tasks_for_metadata(metadata_id):
+        res = task.result
+        if not isinstance(res, dict):
+            continue
+        files = res.get("files")
+        if not isinstance(files, list):
+            continue
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            if item.get("status") != "written":
+                continue
+            media_file_id = item.get("media_file_id")
+            if not isinstance(media_file_id, int) or isinstance(media_file_id, bool):
+                continue
+            if media_file_id in media_ids and media_file_id not in first_written:
+                first_written[media_file_id] = task
+    items: list[MetadataSubtitleCompareItem] = []
+    for media_file_id in sorted(first_written):
+        task = first_written[media_file_id]
+        res = task.result
+        if isinstance(res, dict) and res.get("translated") is True:
+            assert task.id is not None
+            items.append(MetadataSubtitleCompareItem(media_file_id=media_file_id, task_id=task.id))
+    return MetadataSubtitleCompareResponse(items=items)
 
 
 @router.get("/{metadata_id}")

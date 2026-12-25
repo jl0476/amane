@@ -215,6 +215,63 @@ class TestExternalSubtitle:
         assert media.has_external_subtitle is False
         assert media.has_subtitle is True
 
+    @pytest.mark.asyncio
+    async def test_refresh_falls_back_to_consume_dir(self, repo: Repository, tmp_path: Path):
+        """视频目录无字幕时回查写入目录 (链接侧): 命中写回 True."""
+        video_dir, link_dir = tmp_path / "video", tmp_path / "links"
+        video_dir.mkdir()
+        link_dir.mkdir()
+        (video_dir / "ABC-123.mp4").touch()
+        (link_dir / "ABC-123.srt").touch()
+        library = await repo.create_library(name="t", path=str(tmp_path), subtitle_extensions=[".srt"])
+        assert library.id is not None
+        media = await repo.create_media_file(library_id=library.id, path=str(video_dir / "ABC-123.mp4"))
+        assert media.id is not None
+
+        await refresh_external_subtitle(repo, media, library, consume_path=link_dir / "ABC-123.srt")
+
+        assert media.has_external_subtitle is True
+        stored = await repo.get_media_file(media.id)
+        assert stored is not None
+        assert stored.has_external_subtitle is True
+
+    @pytest.mark.asyncio
+    async def test_refresh_without_consume_path_only_checks_video_dir(self, repo: Repository, tmp_path: Path):
+        """默认 ``consume_path=None`` 只查视频目录: 字幕仅在写入目录时保持 False."""
+        video_dir, link_dir = tmp_path / "video", tmp_path / "links"
+        video_dir.mkdir()
+        link_dir.mkdir()
+        (video_dir / "ABC-123.mp4").touch()
+        (link_dir / "ABC-123.srt").touch()
+        library = await repo.create_library(name="t", path=str(tmp_path), subtitle_extensions=[".srt"])
+        assert library.id is not None
+        media = await repo.create_media_file(library_id=library.id, path=str(video_dir / "ABC-123.mp4"))
+        assert media.id is not None
+
+        await refresh_external_subtitle(repo, media, library)
+
+        assert media.has_external_subtitle is False
+        stored = await repo.get_media_file(media.id)
+        assert stored is not None
+        assert stored.has_external_subtitle is False
+
+    @pytest.mark.asyncio
+    async def test_refresh_stale_consume_path_with_video_dir_hit_is_true(self, repo: Repository, tmp_path: Path):
+        """链接侧路径陈旧 (不存在) 但视频目录有字幕: 视频目录命中即 True."""
+        video_dir, link_dir = tmp_path / "video", tmp_path / "links"
+        video_dir.mkdir()
+        link_dir.mkdir()
+        (video_dir / "ABC-123.mp4").touch()
+        (video_dir / "ABC-123.srt").touch()
+        library = await repo.create_library(name="t", path=str(tmp_path), subtitle_extensions=[".srt"])
+        assert library.id is not None
+        media = await repo.create_media_file(library_id=library.id, path=str(video_dir / "ABC-123.mp4"))
+        assert media.id is not None
+
+        await refresh_external_subtitle(repo, media, library, consume_path=link_dir / "gone.srt")
+
+        assert media.has_external_subtitle is True
+
 
 class TestScanLibraryExcludeDirs:
     """排除目录在遍历入口剪枝: 整棵子树不产出任何命中, 也不下钻."""

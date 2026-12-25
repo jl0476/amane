@@ -70,7 +70,9 @@
   },
   "actions": {
     "scrape": "重新刮削",
+    "subtitle": "补字幕",
     "batchScrape": "批量重新刮削",
+    "batchSubtitle": "批量补字幕",
     "batchDelete": "批量删除",
     "confirmBatchDeleteTitle": "删除选中的影片？",
     "confirmBatchDeleteDesc": "将永久删除选中的影片, 此操作不可撤销"
@@ -173,7 +175,8 @@
     "playbackCopyTimestamp": "复制时间戳",
     "playbackCopyLink": "复制当前时间的链接",
     "playbackCopied": "已复制到剪贴板",
-    "playbackCopyFailed": "复制失败"
+    "playbackCopyFailed": "复制失败",
+    "compareSubtitle": "比对"
   },
   "browse": {
     "title": "分类浏览",

@@ -1,37 +1,45 @@
-import { Alert, Badge, Group, Stack, Text, ThemeIcon } from "@mantine/core";
+import { Alert, Badge, Button, Group, Stack, Text, ThemeIcon } from "@mantine/core";
 import {
   IconAlertCircle,
   IconAlertTriangle,
   IconCheck,
   IconDatabase,
   IconExternalLink,
+  IconFileText,
   IconUser,
 } from "@tabler/icons-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { OrganizeResult, SiteOutcomeKind, SiteOutcomeRecord } from "@/client/types.gen";
+import type {
+  OrganizeResult,
+  SiteOutcomeKind,
+  SiteOutcomeRecord,
+  SubtitleFileOutcome,
+  SubtitleOrigin,
+} from "@/client/types.gen";
 import { assertNever } from "@/lib/exhaustive";
 import { SITE_OUTCOME_KINDS } from "@/lib/exhaustive-maps";
 import type { TaskResult } from "@/lib/task/display";
 
 interface TaskResultPanelProps {
+  taskId: number;
   result: TaskResult | null;
   headline: string | null | undefined;
   failed: boolean;
 }
 
-export function TaskResultPanel({ result, headline, failed }: TaskResultPanelProps) {
+export function TaskResultPanel({ taskId, result, headline, failed }: TaskResultPanelProps) {
   return (
     <Stack gap="md">
       <ResultHeadline headline={headline} failed={failed} />
-      {result == null ? null : resultBranch(result, failed)}
+      {result == null ? null : resultBranch(result, failed, taskId)}
     </Stack>
   );
 }
 
 /** 结果成员 → 面板分支: 新增成员时 `assertNever` 处编译报错. */
-function resultBranch(result: TaskResult, failed: boolean): ReactNode {
+function resultBranch(result: TaskResult, failed: boolean, taskId: number): ReactNode {
   switch (result.type) {
     case "scrape": {
       const outcomes = result.outcomes ?? [];
@@ -91,6 +99,20 @@ function resultBranch(result: TaskResult, failed: boolean): ReactNode {
         <>
           <CleanupCounts result={result} />
           <EmptyHint visible={!failed && empty} />
+        </>
+      );
+    }
+    case "subtitle_fetch": {
+      // 结果里的 id 可能是手写或坏行留下的 0 / 负数, 只给正数渲染链接.
+      const metadataId = result.metadata_id > 0 ? result.metadata_id : null;
+      const files = result.files ?? [];
+      return (
+        <>
+          <MetadataLink metadataId={metadataId} />
+          <SubtitleFetchSummary result={result} taskId={taskId} />
+          <EmptyHint
+            visible={!failed && metadataId == null && files.length === 0 && result.skipped == null}
+          />
         </>
       );
     }
@@ -263,6 +285,170 @@ function ActorMappingSyncSummary({
       )}
     </Stack>
   );
+}
+
+/** origin 值 → 文案键; 与后端 SubtitleOrigin 一一对应. */
+const SUBTITLE_ORIGIN_KEYS = {
+  native_chinese: "result.subtitle.originNativeChinese",
+  native_foreign: "result.subtitle.originNativeForeign",
+  machine: "result.subtitle.originMachine",
+} as const satisfies Record<SubtitleOrigin, string>;
+
+function SubtitleFetchSummary({
+  result,
+  taskId,
+}: {
+  result: Extract<TaskResult, { type: "subtitle_fetch" }>;
+  taskId: number;
+}) {
+  const { t } = useTranslation("tasks");
+  const navigate = useNavigate();
+  const files = result.files ?? [];
+  const written = files.filter((file) => file.status === "written");
+  const skippedFiles = files.filter((file) => file.status === "skipped");
+  const failedFiles = files.filter((file) => file.status === "failed");
+  // 来源声明的原始语言码; 与归一语言一致时无需重复展示.
+  const rawLanguage =
+    result.raw_language != null && result.raw_language.toLowerCase() !== (result.language ?? "")
+      ? result.raw_language
+      : null;
+
+  return (
+    <Stack gap="xs">
+      <Group gap="xs">
+        {result.source != null && (
+          <Badge variant="light" color="blue" tt="none">
+            {t("result.subtitle.source", { value: result.source })}
+          </Badge>
+        )}
+        {result.language != null && (
+          <Badge variant="light" color="teal" tt="none">
+            {t(`result.subtitle.language.${result.language}`)}
+          </Badge>
+        )}
+        {result.origin != null && (
+          <Badge variant="light" color="grape">
+            {t(SUBTITLE_ORIGIN_KEYS[result.origin])}
+          </Badge>
+        )}
+        {result.translated && (
+          <Badge variant="light" color="violet">
+            {t("result.subtitle.translated")}
+          </Badge>
+        )}
+        {written.length > 0 && (
+          <Badge variant="light" color="teal">
+            {t("result.subtitle.files.written", { count: written.length })}
+          </Badge>
+        )}
+        {skippedFiles.length > 0 && (
+          <Badge variant="light" color="gray">
+            {t("result.subtitle.files.skipped", { count: skippedFiles.length })}
+          </Badge>
+        )}
+        {failedFiles.length > 0 && (
+          <Badge variant="light" color="red">
+            {t("result.subtitle.files.failed", { count: failedFiles.length })}
+          </Badge>
+        )}
+      </Group>
+      {result.translated && written.length > 0 && (
+        <Group gap="xs">
+          <Button
+            size="xs"
+            variant="light"
+            leftSection={<IconFileText size={14} />}
+            onClick={() =>
+              void navigate({
+                to: "/tasks/$taskId",
+                params: { taskId: String(taskId) },
+                search: { tab: "compare" },
+              })
+            }
+          >
+            {t("result.subtitle.viewCompare")}
+          </Button>
+        </Group>
+      )}
+      {rawLanguage != null && (
+        <Text size="xs" c="dimmed">
+          {t("result.subtitle.rawLanguage", { value: rawLanguage })}
+        </Text>
+      )}
+      {result.skipped != null && (
+        <Text size="sm" c="dimmed">
+          {t(`result.subtitle.skip.${result.skipped}`)}
+        </Text>
+      )}
+      {files.length > 0 && (
+        <Stack gap={4}>
+          {files.map((file) => (
+            <SubtitleFileRow key={file.media_file_id} file={file} />
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+function SubtitleFileRow({ file }: { file: SubtitleFileOutcome }) {
+  const { t } = useTranslation("tasks");
+  // skipped 的原因是结构化枚举 (当前仅 "existing"), failed 的是原始错误文本.
+  const reasonText =
+    file.status === "skipped" && file.reason === "existing"
+      ? t("result.subtitle.reason.existing")
+      : file.reason;
+
+  return (
+    <Group gap="xs" wrap="nowrap" align="baseline">
+      <Badge
+        size="sm"
+        variant="light"
+        color={subtitleFileColor(file.status)}
+        style={{ flexShrink: 0 }}
+      >
+        {t(`result.subtitle.fileStatus.${file.status}`)}
+      </Badge>
+      <div style={{ minWidth: 0 }}>
+        {file.path != null ? (
+          <>
+            <Text size="sm" ff="monospace" style={{ wordBreak: "break-all" }}>
+              {file.path}
+            </Text>
+            <Text size="xs" c="dimmed">
+              #{file.media_file_id}
+            </Text>
+          </>
+        ) : (
+          <Text size="sm" c="dimmed">
+            #{file.media_file_id}
+          </Text>
+        )}
+      </div>
+      {reasonText != null && (
+        <Text
+          size="sm"
+          c={file.status === "failed" ? "red" : "dimmed"}
+          style={{ wordBreak: "break-word" }}
+        >
+          {reasonText}
+        </Text>
+      )}
+    </Group>
+  );
+}
+
+function subtitleFileColor(status: SubtitleFileOutcome["status"]): string {
+  switch (status) {
+    case "written":
+      return "teal";
+    case "skipped":
+      return "gray";
+    case "failed":
+      return "red";
+    default:
+      return assertNever(status, "SubtitleFileOutcome.status");
+  }
 }
 
 function BenchmarkFigures({

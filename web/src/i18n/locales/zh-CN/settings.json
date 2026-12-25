@@ -11,6 +11,7 @@
     "logging": "日志",
     "sr": "图像超分",
     "llm": "LLM 翻译",
+    "subtitle": "字幕",
     "watermark": "水印",
     "semantic": "语义检索",
     "common": "整理通用",
@@ -788,6 +789,73 @@
           "trailer_urls": "预告片",
           "extrafanart": "剧照",
           "score": "评分"
+        }
+      }
+    },
+    "subtitle": {
+      "sources": {
+        "label": "在线字幕源",
+        "description": "列表整体替换, 保存后生效",
+        "$": {
+          "id": {
+            "label": "标识"
+          },
+          "kind": {
+            "label": "源类型",
+            "options": {
+              "avsubtitles": "AVSubtitles",
+              "subtitlecat": "SubtitleCat"
+            }
+          },
+          "name": {
+            "label": "显示名称"
+          },
+          "enabled": {
+            "label": "启用",
+            "description": "启用后该源参与字幕检索"
+          },
+          "allow_download": {
+            "label": "允许下载",
+            "description": "勾选允许请求该源下载端点；AVSubtitles 的 robots.txt 禁止其下载与翻译端点（/download_page.php、/download_sub.php）；勾选并启用即表示你已知悉并自行承担该限制"
+          },
+          "use_proxy": {
+            "label": "走代理"
+          },
+          "rate_limit": {
+            "label": "每秒请求上限"
+          },
+          "cooldown_seconds": {
+            "label": "冷却时间 (秒)"
+          },
+          "quota_cooldown_seconds": {
+            "label": "配额冷却时间 (秒)"
+          },
+          "cookie": {
+            "label": "Cookie",
+            "description": "仅 AVSubtitles 支持; 保存后不再回显, 清除请置空"
+          },
+          "allow_machine_translated": {
+            "label": "允许机翻",
+            "description": "接受站点机翻字幕作为兜底 (仅 subtitlecat 支持)"
+          }
+        }
+      },
+      "translate_foreign_subtitles": {
+        "label": "机翻外语字幕",
+        "description": "外语字幕经 LLM 机器翻译后落盘"
+      },
+      "language_preference": {
+        "label": "语言偏好",
+        "options": {
+          "zh_cn": "简体中文",
+          "zh_tw": "繁体中文"
+        }
+      },
+      "existing_policy": {
+        "label": "已有字幕",
+        "options": {
+          "skip": "跳过",
+          "overwrite": "覆盖"
         }
       }
     },

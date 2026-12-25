@@ -71,7 +71,8 @@
     "semantic_index": "语义索引",
     "semantic_benchmark": "性能测试",
     "actor_push": "推送演员",
-    "actor_mapping_sync": "演员名映射同步"
+    "actor_mapping_sync": "演员名映射同步",
+    "subtitle_fetch": "补字幕"
   },
   "logView": {
     "empty": "暂无日志",
@@ -158,7 +159,42 @@
     "actorMappingAliasesSkipped": "别名跳过 {{value}}",
     "actorMappingNameConflict": "撞名跳过 {{value}}",
     "actorMappingRowsUpdated": "校正行 {{value}}",
-    "actorMappingNoticesTruncated": "另有 {{value}} 条通知未展示"
+    "actorMappingNoticesTruncated": "另有 {{value}} 条通知未展示",
+    "subtitle": {
+      "source": "来源 {{value}}",
+      "language": {
+        "zh": "中文",
+        "zh_cn": "简体中文",
+        "zh_tw": "繁体中文",
+        "ja": "日语",
+        "en": "英语",
+        "other": "其它"
+      },
+      "originNativeChinese": "原生中文",
+      "originNativeForeign": "外语原轴",
+      "originMachine": "机翻",
+      "translated": "已机翻",
+      "rawLanguage": "来源声明语言 {{value}}",
+      "skip": {
+        "no_media": "该影片没有关联的媒体文件",
+        "no_candidate": "没有可用的字幕候选",
+        "llm_unavailable": "LLM 不可用, 无法机翻"
+      },
+      "files": {
+        "written": "已写入 {{count}}",
+        "skipped": "跳过 {{count}}",
+        "failed": "失败 {{count}}"
+      },
+      "fileStatus": {
+        "written": "已写入",
+        "skipped": "跳过",
+        "failed": "失败"
+      },
+      "reason": {
+        "existing": "已有字幕文件"
+      },
+      "viewCompare": "查看比对"
+    }
   },
   "status": {
     "queued": "排队中",
@@ -489,6 +525,23 @@
     "metadata": "影片详情",
     "notFound": "任务不存在",
     "tabDetail": "详情",
-    "tabLogs": "日志"
+    "tabLogs": "日志",
+    "tabCompare": "比对"
+  },
+  "compare": {
+    "title": "字幕翻译比对",
+    "index": "序号",
+    "timecode": "时间码",
+    "orig": "原文",
+    "translated": "译文",
+    "source": "来源 {{value}}",
+    "origLanguage": "原文语言 {{value}}",
+    "translatedLanguage": "译文语言 {{value}}",
+    "origSourceSnapshot": "原文来源: 任务快照",
+    "origSourceRefDownload": "原文来源: 按候选重下",
+    "origSourceMissing": "原文来源: 不可用",
+    "missingOrig": "原文字幕已不可用（任务记录已清理且无法按 ref 重下）",
+    "downloadFailed": "原文字幕重新下载失败",
+    "loadFailed": "比对数据加载失败"
   }
 }

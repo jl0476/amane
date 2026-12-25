@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from starlette.status import HTTP_403_FORBIDDEN
 
+from ..crawlers.subtitle.models import SubtitleLanguage, SubtitleOrigin
 from ..db import Library, MediaFileStatus, Repository
 from ..db.embeddings import EmbeddingKind
 from ..db.models import TaskType
@@ -512,3 +513,40 @@ class RescrapeResult(BaseModel):
     submitted: int
     metadata: int = 0
     actors: int = 0
+
+
+# --- SUBTITLE FETCH ---
+
+
+class SubtitleFetchPayload(BaseModel):
+    """按条目抓取字幕; 覆盖项 None = 沿用 subtitle 配置节."""
+
+    metadata_id: int
+    existing_policy: Literal["skip", "overwrite"] | None = None  # None=继承 subtitle.existing_policy
+    translate_foreign: bool | None = None  # None=继承 subtitle.translate_foreign_subtitles
+
+
+class SubtitleFileOutcome(BaseModel):
+    """单条媒体文件的字幕落盘结果."""
+
+    media_file_id: int
+    status: Literal["written", "skipped", "failed"]
+    reason: str | None = None  # skipped: "existing"; failed: 原因
+    path: str | None = None  # status=written 时的目标路径
+
+
+class SubtitleFetchResult(BaseModel):
+    """SUBTITLE_FETCH 的任务结果; 命中候选时填 files/source 一线字段, 未命中时只填 skipped."""
+
+    type: Literal[TaskType.SUBTITLE_FETCH] = TaskType.SUBTITLE_FETCH
+    metadata_id: int
+    source: str | None = None  # 命中的来源 id
+    language: SubtitleLanguage | None = None  # 落盘字幕语言
+    origin: SubtitleOrigin | None = None  # native_chinese | native_foreign | machine
+    translated: bool = False  # 是否经 LLM 翻译成中文后落盘
+    raw_language: str | None = None  # 来源声明的原始语言码 (UI 展示)
+    candidate_ref: dict[str, str] | None = None  # 命中候选的 ref 原样存下 (不透明; 供比对页按候选重下)
+    content_sha256: str | None = None  # 写入译文的 sha256; 仅 translated 且 written 时设置
+    original_language: SubtitleLanguage | None = None  # 候选归一语言 (译后 language 为目标语言)
+    files: list[SubtitleFileOutcome] = Field(default_factory=list)
+    skipped: Literal["no_media", "no_candidate", "llm_unavailable"] | None = None

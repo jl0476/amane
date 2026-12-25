@@ -48,6 +48,10 @@
 
 刮削 `use_cache` 的 `trans` 档控制是否读此缓存 (仍回写), 与 `metadata` 档的分工见 [task-system.md](task-system.md); 前端「强制刮削」发 `use_cache=["trans"]`, 即重爬元数据、源文本不变则零 token. 换模型后想重译可直接删除 `translations.db` (model 不在键里); 修改提示词不需要删缓存 (指纹已在键中).
 
+## 字幕翻译
+
+`LLMTranslator.translate_subtitle(text, target)` 供 `SubtitleFetchHandler` 翻译外语原轴字幕. 与元数据翻译隔离: 固定内置字幕 system 提示词 (不读 `system_prompt` / `field_prompts` / `translate_fields` / `field_language`), 不经 `TranslationCache` 与 `TranslationCoalescer` (`MetadataField` 与缓存表不扩展), 单轮请求, 返回 `None` 表示请求失败或无内容. 调用方按 cue 边界分块 (按 cue 数与正文总字符数上限, 见 `crawlers/subtitle/srt.py::chunk_srt`), 逐块送译后用原 cue 的序号与时间码重拼, 译文 cue 数或序号不符即该候选失败; 任一块失败该候选翻译失败且不落盘, 回退下一候选. LLM 未配置 (translator 为 `None`) 时档 2 不参与.
+
 ## 语言判定与简繁
 
 判定逻辑在 `src/amane/utils/language.py`, 服务于「是否需要翻译」的决策, 非通用语言识别:

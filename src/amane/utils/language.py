@@ -20,6 +20,9 @@ HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 # 任意文字系统的字母 (拉丁 / 西里尔 / 韩文等), 不含数字与标点.
 LETTER = re.compile(r"[^\W\d_]")
 
+# 拉丁字母: ASCII + 拉丁-1 补充 (排除乘除号 × U+00D7 / ÷ U+00F7) + 拉丁扩展 A/B + 越南文补充.
+LATIN = re.compile(r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]")
+
 
 def has_kana(s: str) -> bool:
     """文本是否含假名 (平/片/半角片假名). 句子级文本中等价于"是日文"."""
@@ -34,6 +37,11 @@ def has_han(s: str) -> bool:
 def has_letter(s: str) -> bool:
     """文本是否含任意字母. 纯数字与纯符号返回 ``False``."""
     return bool(LETTER.search(s))
+
+
+def has_latin(s: str) -> bool:
+    """文本是否含拉丁字母. 乘除号 ×/÷ 是符号而非字母, 不计入."""
+    return bool(LATIN.search(s))
 
 
 def needs_llm_translation(s: str, target: Language) -> bool:

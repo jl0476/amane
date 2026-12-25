@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "run_id": "scrape-override-url-design-20261213",
+  "scenario": "design",
+  "stage": "design",
+  "workspace": "/data/u01/workspace/amane",
+  "report_dir": "/data/u01/workspace/amane/docs/superpowers/reviews/2026-12-13-scrape-override-url-design",
+  "artifacts": {
+    "design": "docs/superpowers/specs/2026-12-13-scrape-override-url-design.md"
+  },
+  "reference_files": [
+    "src/amane/crawlers/base.py",
+    "src/amane/crawlers/models.py",
+    "src/amane/handlers/models.py",
+    "src/amane/handlers/scrape.py",
+    "src/amane/db/models.py",
+    "src/amane/db/repos/tasks.py",
+    "src/amane/api/models/tasks.py",
+    "src/amane/api/support/task_resolve.py",
+    "src/amane/api/support/task_batch.py",
+    "src/amane/crawlers/http.py",
+    "src/amane/net/http.py",
+    "src/amane/net/egress.py",
+    "src/amane/net/redact.py",
+    "src/amane/aggregate/models.py",
+    "web/src/components/library/scrape-override-dialog.tsx"
+  ],
+  "review_scope": "设计文档本身、§2 现状事实与实际源码的一致性、SSRF 防护完备性、与既有抓取链/任务链的可实施性",
+  "base_revision": "bb04f62c",
+  "dependencies": [],
+  "validation": [],
+  "poll_interval_seconds": 60,
+  "max_idle_minutes": 30,
+  "max_repair_rounds": null
+}

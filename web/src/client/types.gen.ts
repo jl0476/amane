@@ -2168,6 +2168,7 @@ export type HotSettings = {
     naming?: NamingConfig;
     nfo?: NfoConfig;
     metadata?: MetadataConfig;
+    subtitle?: SubtitleConfig;
     media_server?: MediaServerConfig;
     actor_scraping?: ActorScrapingConfig;
     agent?: AgentConfig;
@@ -3150,6 +3151,60 @@ export type MetadataBatchScrapeResponse = {
 };
 
 /**
+ * MetadataBatchSubtitleRequest
+ */
+export type MetadataBatchSubtitleRequest = {
+    /**
+     * Ids
+     *
+     * Metadata ID 列表
+     */
+    ids: Array<number>;
+    /**
+     * Existing Policy
+     *
+     * 已存在字幕的处理策略; None = 继承 subtitle.existing_policy
+     */
+    existing_policy?: 'skip' | 'overwrite' | null;
+    /**
+     * Translate Foreign
+     *
+     * 外语字幕是否机器翻译后落盘; None = 继承 subtitle.translate_foreign_subtitles
+     */
+    translate_foreign?: boolean | null;
+};
+
+/**
+ * MetadataBatchSubtitleResponse
+ */
+export type MetadataBatchSubtitleResponse = {
+    /**
+     * Submitted
+     *
+     * 成功提交的任务数
+     */
+    submitted: number;
+    /**
+     * Missing
+     *
+     * 不存在的 id 数量
+     */
+    missing: number;
+    /**
+     * Skipped
+     *
+     * 请求内重复的 id 数量; 已去重
+     */
+    skipped?: number;
+    /**
+     * Task Ids
+     *
+     * 提交的任务 id 列表
+     */
+    task_ids: Array<number>;
+};
+
+/**
  * MetadataConfig
  *
  * 海报裁剪与缩略图下载策略 (规格 §3.1). 消费方: media.crop 策略解析与刮削图片管线.
@@ -3699,6 +3754,34 @@ export type MetadataResponse = {
  * MetadataSortField
  */
 export type MetadataSortField = 'number' | 'title' | 'studio' | 'release' | 'created_at' | 'updated_at' | 'file_count' | 'score';
+
+/**
+ * MetadataSubtitleCompareItem
+ *
+ * 条目下一个可进入字幕比对的媒体文件及其最近一次写入译文的字幕任务.
+ */
+export type MetadataSubtitleCompareItem = {
+    /**
+     * Media File Id
+     */
+    media_file_id: number;
+    /**
+     * Task Id
+     */
+    task_id: number;
+};
+
+/**
+ * MetadataSubtitleCompareResponse
+ *
+ * GET /api/metadata/{id}/subtitle-compare: 按 media_file_id 升序的比对入口.
+ */
+export type MetadataSubtitleCompareResponse = {
+    /**
+     * Items
+     */
+    items?: Array<MetadataSubtitleCompareItem>;
+};
 
 /**
  * MetadataUserTagsRequest
@@ -6401,6 +6484,257 @@ export type SrConfig = {
 export type SrPreset = 'realesr-photo-4x' | 'waifu-photo-2x';
 
 /**
+ * SubtitleCompareCue
+ *
+ * 单条字幕的原文/译文对照.
+ */
+export type SubtitleCompareCue = {
+    /**
+     * Index
+     */
+    index: string;
+    /**
+     * Timecode
+     */
+    timecode: string;
+    /**
+     * Orig
+     */
+    orig: string;
+    /**
+     * Translated
+     */
+    translated: string;
+};
+
+/**
+ * SubtitleCompareResponse
+ *
+ * GET /api/tasks/{id}/subtitle-compare: 翻译任务逐 cue 比对数据.
+ */
+export type SubtitleCompareResponse = {
+    /**
+     * Task Id
+     */
+    task_id: number;
+    /**
+     * Metadata Id
+     */
+    metadata_id: number;
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * Orig Language
+     */
+    orig_language?: string | null;
+    /**
+     * Translated Language
+     */
+    translated_language?: string | null;
+    /**
+     * Translated
+     */
+    translated?: boolean;
+    /**
+     * Translated Path
+     */
+    translated_path?: string | null;
+    /**
+     * Orig Source
+     */
+    orig_source: 'snapshot' | 'ref_download' | 'missing';
+    /**
+     * Cues
+     */
+    cues?: Array<SubtitleCompareCue>;
+};
+
+/**
+ * SubtitleConfig
+ *
+ * 在线字幕源与翻译策略. sources 列表整体替换, id 与 kind 一一对应.
+ */
+export type SubtitleConfig = {
+    /**
+     * Sources
+     */
+    sources?: Array<SubtitleSourceConfig>;
+    /**
+     * Translate Foreign Subtitles
+     */
+    translate_foreign_subtitles?: boolean;
+    /**
+     * Language Preference
+     */
+    language_preference?: 'zh_cn' | 'zh_tw';
+    /**
+     * Existing Policy
+     */
+    existing_policy?: 'skip' | 'overwrite';
+};
+
+/**
+ * SubtitleFetchRequest
+ *
+ * 单条字幕任务提交体; 覆盖项 None = 沿用 subtitle 配置节.
+ */
+export type SubtitleFetchRequest = {
+    /**
+     * Existing Policy
+     *
+     * 已存在字幕的处理策略; None = 继承 subtitle.existing_policy
+     */
+    existing_policy?: 'skip' | 'overwrite' | null;
+    /**
+     * Translate Foreign
+     *
+     * 外语字幕是否机器翻译后落盘; None = 继承 subtitle.translate_foreign_subtitles
+     */
+    translate_foreign?: boolean | null;
+};
+
+/**
+ * SubtitleFetchResult
+ *
+ * SUBTITLE_FETCH 的任务结果; 命中候选时填 files/source 一线字段, 未命中时只填 skipped.
+ */
+export type SubtitleFetchResult = {
+    /**
+     * Type
+     */
+    type?: 'subtitle_fetch';
+    /**
+     * Metadata Id
+     */
+    metadata_id: number;
+    /**
+     * Source
+     */
+    source?: string | null;
+    language?: SubtitleLanguage | null;
+    origin?: SubtitleOrigin | null;
+    /**
+     * Translated
+     */
+    translated?: boolean;
+    /**
+     * Raw Language
+     */
+    raw_language?: string | null;
+    /**
+     * Candidate Ref
+     */
+    candidate_ref?: {
+        [key: string]: string;
+    } | null;
+    /**
+     * Content Sha256
+     */
+    content_sha256?: string | null;
+    original_language?: SubtitleLanguage | null;
+    /**
+     * Files
+     */
+    files?: Array<SubtitleFileOutcome>;
+    /**
+     * Skipped
+     */
+    skipped?: 'no_media' | 'no_candidate' | 'llm_unavailable' | null;
+};
+
+/**
+ * SubtitleFileOutcome
+ *
+ * 单条媒体文件的字幕落盘结果.
+ */
+export type SubtitleFileOutcome = {
+    /**
+     * Media File Id
+     */
+    media_file_id: number;
+    /**
+     * Status
+     */
+    status: 'written' | 'skipped' | 'failed';
+    /**
+     * Reason
+     */
+    reason?: string | null;
+    /**
+     * Path
+     */
+    path?: string | null;
+};
+
+/**
+ * SubtitleLanguage
+ *
+ * 归一后的字幕语言; 原始语言码保留在候选的 ``raw_language``.
+ */
+export type SubtitleLanguage = 'zh' | 'zh_cn' | 'zh_tw' | 'ja' | 'en' | 'other';
+
+/**
+ * SubtitleOrigin
+ *
+ * 候选字幕的来源类别: 原生中文 / 外语原轴 / 站点机翻.
+ */
+export type SubtitleOrigin = 'native_chinese' | 'native_foreign' | 'machine';
+
+/**
+ * SubtitleSourceConfig
+ *
+ * 在线字幕源配置. cookie 仅 avsubtitles 支持, 机翻兜底仅 subtitlecat 支持.
+ */
+export type SubtitleSourceConfig = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'avsubtitles' | 'subtitlecat';
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Enabled
+     */
+    enabled?: boolean;
+    /**
+     * Allow Download
+     */
+    allow_download?: boolean;
+    /**
+     * Use Proxy
+     */
+    use_proxy?: boolean;
+    /**
+     * Rate Limit
+     */
+    rate_limit?: number;
+    /**
+     * Cooldown Seconds
+     */
+    cooldown_seconds?: number;
+    /**
+     * Quota Cooldown Seconds
+     */
+    quota_cooldown_seconds?: number;
+    /**
+     * Cookie
+     */
+    cookie?: string | null;
+    /**
+     * Allow Machine Translated
+     */
+    allow_machine_translated?: boolean;
+};
+
+/**
  * TaskBatchAction
  */
 export type TaskBatchAction = 'cancel' | 'delete' | 'retry';
@@ -6772,7 +7106,9 @@ export type TaskResponse = {
         type: 'semantic_index';
     } & SemanticIndexResult) | ({
         type: 'semantic_benchmark';
-    } & SemanticBenchmarkResult) | null;
+    } & SemanticBenchmarkResult) | ({
+        type: 'subtitle_fetch';
+    } & SubtitleFetchResult) | null;
 };
 
 /**
@@ -6788,7 +7124,7 @@ export type TaskStatus = 'queued' | 'running' | 'done' | 'failed';
 /**
  * TaskType
  */
-export type TaskType = 'scrape' | 'organize' | 'refresh' | 'cleanup' | 'upscale' | 'r18_import' | 'actor_scrape' | 'rescrape' | 'scan_invalid' | 'delete' | 'semantic_index' | 'semantic_benchmark' | 'actor_push' | 'actor_mapping_sync';
+export type TaskType = 'scrape' | 'organize' | 'refresh' | 'cleanup' | 'upscale' | 'r18_import' | 'actor_scrape' | 'rescrape' | 'scan_invalid' | 'delete' | 'semantic_index' | 'semantic_benchmark' | 'actor_push' | 'actor_mapping_sync' | 'subtitle_fetch';
 
 /**
  * TaskVerifyResponse
@@ -8167,6 +8503,61 @@ export type BatchScrapeMetadataResponses = {
 
 export type BatchScrapeMetadataResponse = BatchScrapeMetadataResponses[keyof BatchScrapeMetadataResponses];
 
+export type BatchSubtitleMetadataData = {
+    body: MetadataBatchSubtitleRequest;
+    path?: never;
+    query?: never;
+    url: '/api/metadata/batch/subtitle';
+};
+
+export type BatchSubtitleMetadataErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type BatchSubtitleMetadataError = BatchSubtitleMetadataErrors[keyof BatchSubtitleMetadataErrors];
+
+export type BatchSubtitleMetadataResponses = {
+    /**
+     * Successful Response
+     */
+    202: MetadataBatchSubtitleResponse;
+};
+
+export type BatchSubtitleMetadataResponse = BatchSubtitleMetadataResponses[keyof BatchSubtitleMetadataResponses];
+
+export type SubtitleMetadataData = {
+    body: SubtitleFetchRequest;
+    path: {
+        /**
+         * Metadata Id
+         */
+        metadata_id: number;
+    };
+    query?: never;
+    url: '/api/metadata/{metadata_id}/subtitle';
+};
+
+export type SubtitleMetadataErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SubtitleMetadataError = SubtitleMetadataErrors[keyof SubtitleMetadataErrors];
+
+export type SubtitleMetadataResponses = {
+    /**
+     * Successful Response
+     */
+    202: TaskResponse;
+};
+
+export type SubtitleMetadataResponse = SubtitleMetadataResponses[keyof SubtitleMetadataResponses];
+
 export type BatchMetadataUserTagsData = {
     body: MetadataUserTagsRequest;
     path?: never;
@@ -8216,6 +8607,36 @@ export type MergeMetadataEntriesResponses = {
 };
 
 export type MergeMetadataEntriesResponse = MergeMetadataEntriesResponses[keyof MergeMetadataEntriesResponses];
+
+export type GetMetadataSubtitleCompareData = {
+    body?: never;
+    path: {
+        /**
+         * Metadata Id
+         */
+        metadata_id: number;
+    };
+    query?: never;
+    url: '/api/metadata/{metadata_id}/subtitle-compare';
+};
+
+export type GetMetadataSubtitleCompareErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetMetadataSubtitleCompareError = GetMetadataSubtitleCompareErrors[keyof GetMetadataSubtitleCompareErrors];
+
+export type GetMetadataSubtitleCompareResponses = {
+    /**
+     * Successful Response
+     */
+    200: MetadataSubtitleCompareResponse;
+};
+
+export type GetMetadataSubtitleCompareResponse = GetMetadataSubtitleCompareResponses[keyof GetMetadataSubtitleCompareResponses];
 
 export type DeleteMetadataData = {
     body?: never;
@@ -11095,6 +11516,36 @@ export type GetTaskRecordResponses = {
      */
     200: unknown;
 };
+
+export type GetTaskSubtitleCompareData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: number;
+    };
+    query?: never;
+    url: '/api/tasks/{task_id}/subtitle-compare';
+};
+
+export type GetTaskSubtitleCompareErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTaskSubtitleCompareError = GetTaskSubtitleCompareErrors[keyof GetTaskSubtitleCompareErrors];
+
+export type GetTaskSubtitleCompareResponses = {
+    /**
+     * Successful Response
+     */
+    200: SubtitleCompareResponse;
+};
+
+export type GetTaskSubtitleCompareResponse = GetTaskSubtitleCompareResponses[keyof GetTaskSubtitleCompareResponses];
 
 export type GetToolCatalogData = {
     body?: never;

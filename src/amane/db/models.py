@@ -55,6 +55,7 @@ class TaskType(StrEnum):
     SEMANTIC_BENCHMARK = "semantic_benchmark"
     ACTOR_PUSH = "actor_push"
     ACTOR_MAPPING_SYNC = "actor_mapping_sync"
+    SUBTITLE_FETCH = "subtitle_fetch"
 
 
 class RoutineType(StrEnum):

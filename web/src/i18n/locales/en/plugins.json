@@ -26,7 +26,8 @@
     "playback": "Playback",
     "actor_profile": "Actor profile",
     "actor_image": "Actor image",
-    "poster_source": "Poster source"
+    "poster_source": "Poster source",
+    "subtitle_source": "Subtitle source"
   },
   "extensions": {
     "organize_strategy": "Organize strategy",

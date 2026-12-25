@@ -130,8 +130,10 @@ def test_recorder_success_keeps_http_with_debug(tmp_path: Path, task: Task):
 
 
 def test_build_record_zip_redacted_by_default(tmp_path: Path, task: Task):
+    task.type = TaskType.ORGANIZE  # 非 scrape 切片保留 subtitle 节, 使 cookie 进入记录配置
     hot = HotSettings()
     hot.llm.api_key = "sk-secret"
+    hot.subtitle.sources[0].cookie = "PHPSESSID=secret"
     rec = Recorder.begin(tmp_path, task, hot)
     task.status = TaskStatus.FAILED
     rec.finalize(task, success=False, error="boom", debug_capture=False)
@@ -140,15 +142,20 @@ def test_build_record_zip_redacted_by_default(tmp_path: Path, task: Task):
     with zipfile.ZipFile(BytesIO(data)) as zf:
         names = zf.namelist()
         assert all(SECRETS_HOT_FILENAME not in n for n in names)
-        cfg = json.loads(zf.read("task-42/config.hot.json"))
+        raw = zf.read("task-42/config.hot.json")
+        assert b"PHPSESSID=secret" not in raw
+        cfg = json.loads(raw)
         assert cfg["llm"]["api_key"] == "***"
+        assert cfg["subtitle"]["sources"][0]["cookie"] == "***"
         man = json.loads(zf.read("task-42/manifest.json"))
         assert man["redacted"] is True
 
 
 def test_build_record_zip_include_secrets(tmp_path: Path, task: Task):
+    task.type = TaskType.ORGANIZE  # 非 scrape 切片保留 subtitle 节, 使 cookie 进入记录配置
     hot = HotSettings()
     hot.llm.api_key = "sk-secret"
+    hot.subtitle.sources[0].cookie = "PHPSESSID=secret"
     rec = Recorder.begin(tmp_path, task, hot)
     task.status = TaskStatus.FAILED
     rec.finalize(task, success=False, error="boom", debug_capture=False)
@@ -157,6 +164,7 @@ def test_build_record_zip_include_secrets(tmp_path: Path, task: Task):
     with zipfile.ZipFile(BytesIO(data)) as zf:
         cfg = json.loads(zf.read("task-42/config.hot.json"))
         assert cfg["llm"]["api_key"] == "sk-secret"
+        assert cfg["subtitle"]["sources"][0]["cookie"] == "PHPSESSID=secret"
         man = json.loads(zf.read("task-42/manifest.json"))
         assert man["redacted"] is False
 
@@ -252,41 +260,50 @@ def test_site_outcomes_follows_queried_order(
     tmp_path: Path, task: Task, queried: list[str], recorded: list[str], expected: list[str]
 ):
     rec = Recorder.begin(tmp_path, task, HotSettings())
-    rec.update_summary(sites_queried=queried)
-    for site in recorded:
-        rec.record_site_outcome(site=site, outcome=SiteOutcomeKind.FAILED, reason=FailureReason.NOT_FOUND)
-    assert [record.site for record in rec.site_outcomes()] == expected
+    try:
+        rec.update_summary(sites_queried=queried)
+        for site in recorded:
+            rec.record_site_outcome(site=site, outcome=SiteOutcomeKind.FAILED, reason=FailureReason.NOT_FOUND)
+        assert [record.site for record in rec.site_outcomes()] == expected
+    finally:
+        rec.close()
 
 
 def test_site_outcomes_truncates_detail(tmp_path: Path, task: Task):
     """任务结果里的 detail 截断; 记录中仍是完整文本."""
     rec = Recorder.begin(tmp_path, task, HotSettings())
-    long_detail = "x" * (OUTCOME_DETAIL_LIMIT + 50)
-    rec.update_summary(sites_queried=["javdb", "dmm"])
-    rec.record_site_outcome(site="javdb", outcome=SiteOutcomeKind.FAILED, detail=long_detail)
-    rec.record_site_outcome(site="dmm", outcome=SiteOutcomeKind.FAILED, detail="x" * OUTCOME_DETAIL_LIMIT)
+    try:
+        long_detail = "x" * (OUTCOME_DETAIL_LIMIT + 50)
+        rec.update_summary(sites_queried=["javdb", "dmm"])
+        rec.record_site_outcome(site="javdb", outcome=SiteOutcomeKind.FAILED, detail=long_detail)
+        rec.record_site_outcome(site="dmm", outcome=SiteOutcomeKind.FAILED, detail="x" * OUTCOME_DETAIL_LIMIT)
 
-    truncated = rec.site_outcomes()[0]
-    assert truncated.detail == "x" * OUTCOME_DETAIL_LIMIT
-    assert truncated.detail_truncated is True
-    assert rec.summary.outcomes["javdb"].detail == long_detail
-    assert rec.summary.outcomes["javdb"].detail_truncated is False
-    assert rec.site_outcomes()[1].detail_truncated is False  # 恰好等于上限不算截断
+        truncated = rec.site_outcomes()[0]
+        assert truncated.detail == "x" * OUTCOME_DETAIL_LIMIT
+        assert truncated.detail_truncated is True
+        assert rec.summary.outcomes["javdb"].detail == long_detail
+        assert rec.summary.outcomes["javdb"].detail_truncated is False
+        assert rec.site_outcomes()[1].detail_truncated is False  # 恰好等于上限不算截断
+    finally:
+        rec.close()
 
 
 def test_site_outcomes_include_unqueried(tmp_path: Path, task: Task):
     """抓取中崩掉时站点已上报、调度顺序还没写: 补交要把它们带上, 排在已查询站点之后."""
     rec = Recorder.begin(tmp_path, task, HotSettings())
-    rec.update_summary(eligible_sites=["dmm", "javdb"])
-    rec.record_site_outcome(site="javdb", outcome=SiteOutcomeKind.FAILED, reason=FailureReason.NOT_FOUND)
-    rec.record_site_outcome(site="dmm", outcome=SiteOutcomeKind.OK)
+    try:
+        rec.update_summary(eligible_sites=["dmm", "javdb"])
+        rec.record_site_outcome(site="javdb", outcome=SiteOutcomeKind.FAILED, reason=FailureReason.NOT_FOUND)
+        rec.record_site_outcome(site="dmm", outcome=SiteOutcomeKind.OK)
 
-    assert rec.site_outcomes() == []
-    assert [row.site for row in rec.site_outcomes(include_unqueried=True)] == ["javdb", "dmm"]
+        assert rec.site_outcomes() == []
+        assert [row.site for row in rec.site_outcomes(include_unqueried=True)] == ["javdb", "dmm"]
 
-    rec.update_summary(sites_queried=["dmm"])
-    assert [row.site for row in rec.site_outcomes()] == ["dmm"]
-    assert [row.site for row in rec.site_outcomes(include_unqueried=True)] == ["dmm", "javdb"]
+        rec.update_summary(sites_queried=["dmm"])
+        assert [row.site for row in rec.site_outcomes()] == ["dmm"]
+        assert [row.site for row in rec.site_outcomes(include_unqueried=True)] == ["dmm", "javdb"]
+    finally:
+        rec.close()
 
 
 def test_site_outcomes_without_recorder_is_empty():
