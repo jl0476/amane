@@ -1071,7 +1071,12 @@ async def test_metadata_compare_ignores_non_integer_payload_metadata_id(
 ):
     metadata, media1, _media2 = await _two_media(repo, safe_path)
     metadata_id = _id(metadata)
-    for payload in ({"metadata_id": True}, {"metadata_id": str(metadata_id)}, {"metadata_id": float(metadata_id)}):
+    payloads: list[dict[str, object]] = [
+        {"metadata_id": True},
+        {"metadata_id": str(metadata_id)},
+        {"metadata_id": float(metadata_id)},
+    ]
+    for payload in payloads:
         task = await repo.create_task(TaskType.SUBTITLE_FETCH, payload)
         await finish_task(
             repo,
