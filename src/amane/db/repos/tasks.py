@@ -397,6 +397,27 @@ class TasksRepoMixin(RepositoryMixinBase):
             await session.commit()
             return result.rowcount
 
+    async def list_subtitle_tasks_for_metadata(self, metadata_id: int) -> list[Task]:
+        """该条目的全部已完成字幕任务, 新→旧 (finished_at, id 均降序), 不设窗口.
+
+        只认 JSON 整数 metadata_id, 与互斥键口径一致: ``true`` / ``1.0`` / 字符串不匹配.
+        """
+        path = "$.metadata_id"
+        extracted = func.json_extract(col(Task.payload), path)
+        async with self._session() as session:
+            stmt = (
+                select(Task)
+                .where(
+                    col(Task.type) == TaskType.SUBTITLE_FETCH,
+                    col(Task.status) == TaskStatus.DONE,
+                    extracted == metadata_id,
+                    func.json_type(col(Task.payload), path) == "integer",
+                )
+                .order_by(col(Task.finished_at).desc(), col(Task.id).desc())
+            )
+            result = await session.exec(stmt)
+            return list(result.all())
+
     async def list_tasks(
         self,
         statuses: Iterable[TaskStatus] | None = None,

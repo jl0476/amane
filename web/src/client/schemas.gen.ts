@@ -7590,6 +7590,41 @@ export const MetadataSortFieldSchema = {
     title: 'MetadataSortField'
 } as const;
 
+export const MetadataSubtitleCompareItemSchema = {
+    properties: {
+        media_file_id: {
+            type: 'integer',
+            title: 'Media File Id'
+        },
+        task_id: {
+            type: 'integer',
+            title: 'Task Id'
+        }
+    },
+    type: 'object',
+    required: [
+        'media_file_id',
+        'task_id'
+    ],
+    title: 'MetadataSubtitleCompareItem',
+    description: '条目下一个可进入字幕比对的媒体文件及其最近一次写入译文的字幕任务.'
+} as const;
+
+export const MetadataSubtitleCompareResponseSchema = {
+    properties: {
+        items: {
+            items: {
+                $ref: '#/components/schemas/MetadataSubtitleCompareItem'
+            },
+            type: 'array',
+            title: 'Items'
+        }
+    },
+    type: 'object',
+    title: 'MetadataSubtitleCompareResponse',
+    description: 'GET /api/metadata/{id}/subtitle-compare: 按 media_file_id 升序的比对入口.'
+} as const;
+
 export const MetadataUserTagsRequestSchema = {
     properties: {
         ids: {

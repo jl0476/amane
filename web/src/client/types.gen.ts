@@ -3739,6 +3739,34 @@ export type MetadataResponse = {
 export type MetadataSortField = 'number' | 'title' | 'studio' | 'release' | 'created_at' | 'updated_at' | 'file_count' | 'score';
 
 /**
+ * MetadataSubtitleCompareItem
+ *
+ * 条目下一个可进入字幕比对的媒体文件及其最近一次写入译文的字幕任务.
+ */
+export type MetadataSubtitleCompareItem = {
+    /**
+     * Media File Id
+     */
+    media_file_id: number;
+    /**
+     * Task Id
+     */
+    task_id: number;
+};
+
+/**
+ * MetadataSubtitleCompareResponse
+ *
+ * GET /api/metadata/{id}/subtitle-compare: 按 media_file_id 升序的比对入口.
+ */
+export type MetadataSubtitleCompareResponse = {
+    /**
+     * Items
+     */
+    items?: Array<MetadataSubtitleCompareItem>;
+};
+
+/**
  * MetadataUserTagsRequest
  */
 export type MetadataUserTagsRequest = {
@@ -8519,6 +8547,36 @@ export type MergeMetadataEntriesResponses = {
 };
 
 export type MergeMetadataEntriesResponse = MergeMetadataEntriesResponses[keyof MergeMetadataEntriesResponses];
+
+export type GetMetadataSubtitleCompareData = {
+    body?: never;
+    path: {
+        /**
+         * Metadata Id
+         */
+        metadata_id: number;
+    };
+    query?: never;
+    url: '/api/metadata/{metadata_id}/subtitle-compare';
+};
+
+export type GetMetadataSubtitleCompareErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetMetadataSubtitleCompareError = GetMetadataSubtitleCompareErrors[keyof GetMetadataSubtitleCompareErrors];
+
+export type GetMetadataSubtitleCompareResponses = {
+    /**
+     * Successful Response
+     */
+    200: MetadataSubtitleCompareResponse;
+};
+
+export type GetMetadataSubtitleCompareResponse = GetMetadataSubtitleCompareResponses[keyof GetMetadataSubtitleCompareResponses];
 
 export type DeleteMetadataData = {
     body?: never;

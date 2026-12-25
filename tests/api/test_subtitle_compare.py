@@ -991,3 +991,163 @@ async def test_real_organize_move_then_compare_still_200(
     stored = await repo.get_task(_id(task))
     assert stored is not None and stored.result is not None
     assert stored.result["files"][0]["path"] == str(old_sub)
+
+
+# --- 影片详情反查 ---
+
+
+async def _two_media(repo: Repository, safe_path: Path) -> tuple[Metadata, MediaFile, MediaFile]:
+    library = await _create_lib(repo, safe_path)
+    metadata = await repo.upsert_metadata(number="ABC-123", studio="Studio")
+    media1 = await repo.create_media_file(
+        _id(library), path=str(safe_path / "a.mp4"), number="ABC-123", metadata_id=_id(metadata)
+    )
+    media2 = await repo.create_media_file(
+        _id(library), path=str(safe_path / "b.mp4"), number="ABC-123", metadata_id=_id(metadata)
+    )
+    return metadata, media1, media2
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_returns_latest_written_translated_task(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    metadata, media1, media2 = await _two_media(repo, safe_path)
+    task = await _finish_subtitle_task(
+        repo,
+        metadata_id=_id(metadata),
+        files=[_written(_id(media2), safe_path / "b.srt"), _written(_id(media1), safe_path / "a.srt")],
+    )
+
+    resp = await client.get(f"metadata/{_id(metadata)}/subtitle-compare")
+
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "items": [
+            {"media_file_id": _id(media1), "task_id": _id(task)},
+            {"media_file_id": _id(media2), "task_id": _id(task)},
+        ]
+    }
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_skips_when_latest_written_is_not_translated(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    metadata, media1, media2 = await _two_media(repo, safe_path)
+    older = await _finish_subtitle_task(
+        repo,
+        metadata_id=_id(metadata),
+        files=[_written(_id(media1), safe_path / "a.srt"), _written(_id(media2), safe_path / "b.srt")],
+    )
+    await _finish_subtitle_task(
+        repo, metadata_id=_id(metadata), files=[_written(_id(media1), safe_path / "a.srt")], translated=False
+    )
+
+    resp = await client.get(f"metadata/{_id(metadata)}/subtitle-compare")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"items": [{"media_file_id": _id(media2), "task_id": _id(older)}]}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_empty_and_404(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    metadata = await repo.upsert_metadata(number="ABC-123", studio="Studio")
+
+    empty = await client.get(f"metadata/{_id(metadata)}/subtitle-compare")
+    missing = await client.get("metadata/9999/subtitle-compare")
+
+    assert empty.status_code == 200
+    assert empty.json() == {"items": []}
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "影片不存在"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_ignores_non_integer_payload_metadata_id(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    metadata, media1, _media2 = await _two_media(repo, safe_path)
+    metadata_id = _id(metadata)
+    for payload in ({"metadata_id": True}, {"metadata_id": str(metadata_id)}, {"metadata_id": float(metadata_id)}):
+        task = await repo.create_task(TaskType.SUBTITLE_FETCH, payload)
+        await finish_task(
+            repo,
+            _id(task),
+            {"translated": True, "files": [{"status": "written", "media_file_id": _id(media1)}]},
+        )
+
+    resp = await client.get(f"metadata/{metadata_id}/subtitle-compare")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"items": []}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_no_200_window(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    library = await _create_lib(repo, safe_path)
+    metadata = await repo.upsert_metadata(number="ABC-123", studio="Studio")
+    media = await repo.create_media_file(
+        _id(library), path=str(safe_path / "a.mp4"), number="ABC-123", metadata_id=_id(metadata)
+    )
+    earliest = await _finish_subtitle_task(
+        repo, metadata_id=_id(metadata), files=[_written(_id(media), safe_path / "a.srt")]
+    )
+    for _ in range(204):
+        task = await repo.create_task(TaskType.SUBTITLE_FETCH, {"metadata_id": _id(metadata)})
+        await finish_task(repo, _id(task))
+
+    resp = await client.get(f"metadata/{_id(metadata)}/subtitle-compare")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"items": [{"media_file_id": _id(media), "task_id": _id(earliest)}]}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_skips_malformed_result_items(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    metadata, media, _media2 = await _two_media(repo, safe_path)
+    media_file_id = _id(media)
+    results: list[dict[str, object] | None] = [
+        None,
+        {"translated": True},
+        {"translated": True, "files": "bad"},
+        {"translated": True, "files": [None, "bad", 1, {"status": "written"}]},
+        {"translated": True, "files": [{"status": "written", "media_file_id": str(media_file_id)}]},
+        {"translated": True, "files": [{"status": "written", "media_file_id": True}]},
+        {"translated": True, "files": [{"status": "written", "media_file_id": float(media_file_id)}]},
+        {"translated": 1, "files": [{"status": "written", "media_file_id": media_file_id}]},
+    ]
+    for result in results:
+        task = await repo.create_task(TaskType.SUBTITLE_FETCH, {"metadata_id": _id(metadata)})
+        await finish_task(repo, _id(task), result)
+
+    resp = await client.get(f"metadata/{_id(metadata)}/subtitle-compare")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"items": []}
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_metadata_compare_skips_written_file_of_other_metadata(
+    client: AsyncClient, repo: Repository, stop_worker: None, safe_path: Path
+):
+    metadata, _media1, _media2 = await _two_media(repo, safe_path)
+    other_library = await _create_lib(repo, safe_path)
+    other_metadata = await repo.upsert_metadata(number="XYZ-999", studio="Other")
+    other_media = await repo.create_media_file(
+        _id(other_library), path=str(safe_path / "other.mp4"), number="XYZ-999", metadata_id=_id(other_metadata)
+    )
+    await _finish_subtitle_task(
+        repo, metadata_id=_id(metadata), files=[_written(_id(other_media), safe_path / "other.srt")]
+    )
+
+    resp = await client.get(f"metadata/{_id(metadata)}/subtitle-compare")
+
+    assert resp.status_code == 200
+    assert resp.json() == {"items": []}

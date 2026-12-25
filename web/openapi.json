@@ -1577,6 +1577,49 @@
         }
       }
     },
+    "/api/metadata/{metadata_id}/subtitle-compare": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "Get Metadata Subtitle Compare",
+        "description": "条目各媒体文件最近一次写入字幕的任务中, 仍是译文结果的那些作为比对入口.\n\n任务按 finished_at 新→旧遍历, 每个文件只认首个 written 项; 其 translated 非 True 即不给入口,\n旧任务的译文已被覆盖, 不回溯.",
+        "operationId": "get_metadata_subtitle_compare",
+        "parameters": [
+          {
+            "name": "metadata_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Metadata Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetadataSubtitleCompareResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/metadata/{metadata_id}": {
       "get": {
         "tags": [
@@ -15260,6 +15303,39 @@
           "score"
         ],
         "title": "MetadataSortField"
+      },
+      "MetadataSubtitleCompareItem": {
+        "properties": {
+          "media_file_id": {
+            "type": "integer",
+            "title": "Media File Id"
+          },
+          "task_id": {
+            "type": "integer",
+            "title": "Task Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "media_file_id",
+          "task_id"
+        ],
+        "title": "MetadataSubtitleCompareItem",
+        "description": "条目下一个可进入字幕比对的媒体文件及其最近一次写入译文的字幕任务."
+      },
+      "MetadataSubtitleCompareResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MetadataSubtitleCompareItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "title": "MetadataSubtitleCompareResponse",
+        "description": "GET /api/metadata/{id}/subtitle-compare: 按 media_file_id 升序的比对入口."
       },
       "MetadataUserTagsRequest": {
         "properties": {

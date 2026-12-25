@@ -241,6 +241,19 @@ class MetadataBatchSubtitleResponse(BaseModel):
     task_ids: list[int] = Field(description="提交的任务 id 列表")
 
 
+class MetadataSubtitleCompareItem(BaseModel):
+    """条目下一个可进入字幕比对的媒体文件及其最近一次写入译文的字幕任务."""
+
+    media_file_id: int
+    task_id: int
+
+
+class MetadataSubtitleCompareResponse(BaseModel):
+    """GET /api/metadata/{id}/subtitle-compare: 按 media_file_id 升序的比对入口."""
+
+    items: list[MetadataSubtitleCompareItem] = Field(default_factory=list)
+
+
 class MetadataUserTagsRequest(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=1000, description="Metadata ID 列表")
     user_tag_ids: list[int] = Field(min_length=1, max_length=1000, description="用户标签 ID 列表")

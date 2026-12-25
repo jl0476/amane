@@ -10,7 +10,7 @@ from ...aggregate import compute_merge_updates
 from ...config import NamingConfig, NfoConfig
 from ...config.overrides import ConfigResolver
 from ...db.embeddings import EmbeddingKind
-from ...db.models import Metadata, MetadataSortField, SavedQueryEntity, SortOrder, TaskType
+from ...db.models import Metadata, MetadataSortField, SavedQueryEntity, SortOrder, Task, TaskType
 from ...db.repo_types import WriteMode
 from ...db.repos.media import file_phase_of
 from ...enums import ActorGender
@@ -42,6 +42,8 @@ from ..models import (
     MetadataLocksRequest,
     MetadataMergeEntriesRequest,
     MetadataResponse,
+    MetadataSubtitleCompareItem,
+    MetadataSubtitleCompareResponse,
     MetadataUserTagsRequest,
     MetadataUserTagsResponse,
     NfoRewriteFailure,
@@ -350,6 +352,45 @@ async def merge_metadata_entries(req: MetadataMergeEntriesRequest, repo: RepoDep
         rescrape_task_id=rescrape_task_id,
     )
     return to_resp(MetadataResponse, metadata)
+
+
+@router.get("/{metadata_id}/subtitle-compare")
+async def get_metadata_subtitle_compare(metadata_id: int, repo: RepoDep) -> MetadataSubtitleCompareResponse:
+    """条目各媒体文件最近一次写入字幕的任务中, 仍是译文结果的那些作为比对入口.
+
+    任务按 finished_at 新→旧遍历, 每个文件只认首个 written 项; 其 translated 非 True 即不给入口,
+    旧任务的译文已被覆盖, 不回溯.
+    """
+    metadata = await repo.get_metadata(metadata_id)
+    if metadata is None:
+        raise HTTPException(status_code=404, detail="影片不存在")
+    media_ids = {media.id for media in await repo.get_media_by_metadata_id(metadata_id) if media.id is not None}
+    first_written: dict[int, Task] = {}
+    for task in await repo.list_subtitle_tasks_for_metadata(metadata_id):
+        res = task.result
+        if not isinstance(res, dict):
+            continue
+        files = res.get("files")
+        if not isinstance(files, list):
+            continue
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            if item.get("status") != "written":
+                continue
+            media_file_id = item.get("media_file_id")
+            if not isinstance(media_file_id, int) or isinstance(media_file_id, bool):
+                continue
+            if media_file_id in media_ids and media_file_id not in first_written:
+                first_written[media_file_id] = task
+    items: list[MetadataSubtitleCompareItem] = []
+    for media_file_id in sorted(first_written):
+        task = first_written[media_file_id]
+        res = task.result
+        if isinstance(res, dict) and res.get("translated") is True:
+            assert task.id is not None
+            items.append(MetadataSubtitleCompareItem(media_file_id=media_file_id, task_id=task.id))
+    return MetadataSubtitleCompareResponse(items=items)
 
 
 @router.get("/{metadata_id}")
