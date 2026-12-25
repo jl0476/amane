@@ -1,13 +1,14 @@
-import { Alert, Badge, Group, Stack, Text, ThemeIcon } from "@mantine/core";
+import { Alert, Badge, Button, Group, Stack, Text, ThemeIcon } from "@mantine/core";
 import {
   IconAlertCircle,
   IconAlertTriangle,
   IconCheck,
   IconDatabase,
   IconExternalLink,
+  IconFileText,
   IconUser,
 } from "@tabler/icons-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -22,22 +23,23 @@ import { SITE_OUTCOME_KINDS } from "@/lib/exhaustive-maps";
 import type { TaskResult } from "@/lib/task/display";
 
 interface TaskResultPanelProps {
+  taskId: number;
   result: TaskResult | null;
   headline: string | null | undefined;
   failed: boolean;
 }
 
-export function TaskResultPanel({ result, headline, failed }: TaskResultPanelProps) {
+export function TaskResultPanel({ taskId, result, headline, failed }: TaskResultPanelProps) {
   return (
     <Stack gap="md">
       <ResultHeadline headline={headline} failed={failed} />
-      {result == null ? null : resultBranch(result, failed)}
+      {result == null ? null : resultBranch(result, failed, taskId)}
     </Stack>
   );
 }
 
 /** 结果成员 → 面板分支: 新增成员时 `assertNever` 处编译报错. */
-function resultBranch(result: TaskResult, failed: boolean): ReactNode {
+function resultBranch(result: TaskResult, failed: boolean, taskId: number): ReactNode {
   switch (result.type) {
     case "scrape": {
       const outcomes = result.outcomes ?? [];
@@ -96,7 +98,7 @@ function resultBranch(result: TaskResult, failed: boolean): ReactNode {
       return (
         <>
           <MetadataLink metadataId={metadataId} />
-          <SubtitleFetchSummary result={result} />
+          <SubtitleFetchSummary result={result} taskId={taskId} />
           <EmptyHint
             visible={!failed && metadataId == null && files.length === 0 && result.skipped == null}
           />
@@ -256,10 +258,13 @@ const SUBTITLE_ORIGIN_KEYS = {
 
 function SubtitleFetchSummary({
   result,
+  taskId,
 }: {
   result: Extract<TaskResult, { type: "subtitle_fetch" }>;
+  taskId: number;
 }) {
   const { t } = useTranslation("tasks");
+  const navigate = useNavigate();
   const files = result.files ?? [];
   const written = files.filter((file) => file.status === "written");
   const skippedFiles = files.filter((file) => file.status === "skipped");
@@ -309,6 +314,24 @@ function SubtitleFetchSummary({
           </Badge>
         )}
       </Group>
+      {result.translated && written.length > 0 && (
+        <Group gap="xs">
+          <Button
+            size="xs"
+            variant="light"
+            leftSection={<IconFileText size={14} />}
+            onClick={() =>
+              void navigate({
+                to: "/tasks/$taskId",
+                params: { taskId: String(taskId) },
+                search: { tab: "compare" },
+              })
+            }
+          >
+            {t("result.subtitle.viewCompare")}
+          </Button>
+        </Group>
+      )}
       {rawLanguage != null && (
         <Text size="xs" c="dimmed">
           {t("result.subtitle.rawLanguage", { value: rawLanguage })}

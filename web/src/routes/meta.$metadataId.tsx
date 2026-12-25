@@ -49,6 +49,7 @@ import {
   deleteMetadataMutation,
   getMetadataOptions,
   getMetadataQueryKey,
+  getMetadataSubtitleCompareOptions,
   listFacetsOptions,
   listFacetsQueryKey,
   listMetadataQueryKey,
@@ -214,6 +215,14 @@ function TitleDetailPage() {
     ...getMetadataOptions({ path: { metadata_id: id } }),
     enabled: validId,
   });
+  const compareQuery = useQuery({
+    ...getMetadataSubtitleCompareOptions({ path: { metadata_id: id } }),
+    enabled: Number.isFinite(id),
+  });
+  const compareItems = compareQuery.data?.items ?? [];
+  const compareMap = new Map<number, number>(
+    compareItems.map((item) => [item.media_file_id, item.task_id]),
+  );
 
   const invalidateDetail = () => {
     void queryClient.invalidateQueries({
@@ -974,34 +983,52 @@ function TitleDetailPage() {
             </Text>
           ) : (
             <Stack gap={6}>
-              {data.files.map((f) => (
-                <Group key={f.id} justify="space-between" gap="xs" wrap="nowrap">
-                  <Stack gap={4} style={{ minWidth: 0, flex: 1 }}>
-                    <Text size="sm" truncate="end" ff="monospace">
-                      {f.path}
-                    </Text>
-                    <FilePhaseBadges phase={f} />
-                  </Stack>
-                  <Badge size="sm" variant="light">
-                    {f.status}
-                  </Badge>
-                  {/* 逐文件的删除只在媒体库详情页做: 这里只把人送过去, 并按该文件的路径过滤列表. */}
-                  <ActionIcon
-                    variant="subtle"
-                    size="sm"
-                    aria-label={t("detail.openInLibrary")}
-                    onClick={() =>
-                      void navigate({
-                        to: "/libraries/$libraryId",
-                        params: { libraryId: String(f.library_id) },
-                        search: { q: f.path },
-                      })
-                    }
-                  >
-                    <IconFolders size={16} />
-                  </ActionIcon>
-                </Group>
-              ))}
+              {data.files.map((f) => {
+                const compareTaskId = compareMap.get(f.id);
+                return (
+                  <Group key={f.id} justify="space-between" gap="xs" wrap="nowrap">
+                    <Stack gap={4} style={{ minWidth: 0, flex: 1 }}>
+                      <Text size="sm" truncate="end" ff="monospace">
+                        {f.path}
+                      </Text>
+                      <FilePhaseBadges phase={f} />
+                    </Stack>
+                    <Badge size="sm" variant="light">
+                      {f.status}
+                    </Badge>
+                    {compareTaskId != null && (
+                      <Button
+                        size="compact-xs"
+                        variant="light"
+                        onClick={() =>
+                          void navigate({
+                            to: "/tasks/$taskId",
+                            params: { taskId: String(compareTaskId) },
+                            search: { tab: "compare" },
+                          })
+                        }
+                      >
+                        {t("detail.compareSubtitle")}
+                      </Button>
+                    )}
+                    {/* 逐文件的删除只在媒体库详情页做: 这里只把人送过去, 并按该文件的路径过滤列表. */}
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      aria-label={t("detail.openInLibrary")}
+                      onClick={() =>
+                        void navigate({
+                          to: "/libraries/$libraryId",
+                          params: { libraryId: String(f.library_id) },
+                          search: { q: f.path },
+                        })
+                      }
+                    >
+                      <IconFolders size={16} />
+                    </ActionIcon>
+                  </Group>
+                );
+              })}
             </Stack>
           )}
         </Card>

@@ -186,7 +186,8 @@
       },
       "reason": {
         "existing": "已有字幕文件"
-      }
+      },
+      "viewCompare": "查看比对"
     }
   },
   "status": {
@@ -514,6 +515,23 @@
     "metadata": "影片详情",
     "notFound": "任务不存在",
     "tabDetail": "详情",
-    "tabLogs": "日志"
+    "tabLogs": "日志",
+    "tabCompare": "比对"
+  },
+  "compare": {
+    "title": "字幕翻译比对",
+    "index": "序号",
+    "timecode": "时间码",
+    "orig": "原文",
+    "translated": "译文",
+    "source": "来源 {{value}}",
+    "origLanguage": "原文语言 {{value}}",
+    "translatedLanguage": "译文语言 {{value}}",
+    "origSourceSnapshot": "原文来源: 任务快照",
+    "origSourceRefDownload": "原文来源: 按候选重下",
+    "origSourceMissing": "原文来源: 不可用",
+    "missingOrig": "原文字幕已不可用（任务记录已清理且无法按 ref 重下）",
+    "downloadFailed": "原文字幕重新下载失败",
+    "loadFailed": "比对数据加载失败"
   }
 }
