@@ -537,5 +537,8 @@ class SubtitleFetchResult(BaseModel):
     origin: SubtitleOrigin | None = None  # native_chinese | native_foreign | machine
     translated: bool = False  # 是否经 LLM 翻译成中文后落盘
     raw_language: str | None = None  # 来源声明的原始语言码 (UI 展示)
+    candidate_ref: dict[str, str] | None = None  # 命中候选的 ref 原样存下 (不透明; 供比对页按候选重下)
+    content_sha256: str | None = None  # 写入译文的 sha256; 仅 translated 且 written 时设置
+    original_language: SubtitleLanguage | None = None  # 候选归一语言 (译后 language 为目标语言)
     files: list[SubtitleFileOutcome] = Field(default_factory=list)
     skipped: Literal["no_media", "no_candidate", "llm_unavailable"] | None = None

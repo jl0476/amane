@@ -13,6 +13,7 @@ stub 会话顶替 WebClient 会话. 覆盖:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import stat
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from curl_cffi import CurlError
+from structlog.testing import capture_logs
 
 import amane.handlers.subtitle_fetch as subtitle_fetch_module
 from amane.app.bootstrap import start_app
@@ -45,7 +47,7 @@ from amane.crawlers.subtitle import (
 from amane.crawlers.subtitle.avsubtitles import AVSubtitlesSource
 from amane.crawlers.subtitle.subtitlecat import SubtitleCatSource
 from amane.crawlers.subtitle.validator import MAX_SUBTITLE_DOWNLOAD_BYTES, SubtitleValidationError
-from amane.db.models import MediaFileStatus, TaskType
+from amane.db.models import MediaFileStatus, Task, TaskType
 from amane.db.parse_rules import ParseRuleProvider
 from amane.enums import ActorGender, Language
 from amane.events import EventBus
@@ -55,6 +57,7 @@ from amane.handlers.models import SubtitleFetchResult, SubtitleFileOutcome
 from amane.llm import LLMTranslator
 from amane.net import FailureKind, RequestError, RequestFailure
 from amane.net.http import RateLimiters, WebClient
+from amane.observability.recorder import Recorder, task_dir_for
 from amane.organize.template import PluginPlaceholder
 from amane.release import ReleaseChecker
 from amane.scheduler.worker import AsyncWorker
@@ -1553,3 +1556,211 @@ async def test_subtitle_file_permissions_new_and_overwrite(
     assert outcome.success is True
     # 只沿用普通权限位, setuid/setgid/sticky 不复制到字幕文件
     assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+
+# --- 结果字段与原文快照 ---
+
+
+def _snapshot_task(task_id: int = 42) -> Task:
+    return Task(id=task_id, type=TaskType.SUBTITLE_FETCH, payload={})
+
+
+def _orig_snapshot(log_dir: Path, task_id: int = 42) -> Path:
+    return task_dir_for(log_dir, task_id) / "subtitle" / "orig.srt"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_result_records_candidate_ref_original_language_and_content_sha256(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _library, metadata, _medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None
+    src = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.JA, title="ja", raw="ja")],
+        downloads={"ja": SubtitleFile(name="ja.srt", text=_SRT_JA)},
+    )
+    _install_sources(monkeypatch, src)
+    handler = _handler(repo, _hot(src.config, translate_foreign=True), translator=StubTranslator([_SRT_JA_TRANSLATED]))
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is True
+    fetched = _result(outcome.result)
+    assert fetched.candidate_ref == {"key": "ja"}
+    assert fetched.original_language is SubtitleLanguage.JA
+    assert fetched.content_sha256 == hashlib.sha256(_SRT_JA_TRANSLATED.encode("utf-8")).hexdigest()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_native_result_has_ref_but_no_content_sha256(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _library, metadata, _medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None
+    src = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.ZH_CN, title="zh_cn", raw="zh-cn")],
+        downloads={"zh_cn": SubtitleFile(name="zh_cn.srt", text=_SRT_ZH_CN)},
+    )
+    _install_sources(monkeypatch, src)
+    handler = _handler(repo, _hot(src.config))
+    outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    assert outcome.success is True
+    fetched = _result(outcome.result)
+    assert fetched.translated is False
+    assert fetched.candidate_ref == {"key": "zh_cn"}
+    assert fetched.original_language is SubtitleLanguage.ZH_CN
+    assert fetched.content_sha256 is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_translated_run_writes_original_snapshot(
+    tmp_path: Path, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _library, metadata, medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None and medias[0].id is not None
+    src = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.JA, title="ja", raw="ja")],
+        downloads={"ja": SubtitleFile(name="ja.srt", text=_SRT_JA)},
+    )
+    _install_sources(monkeypatch, src)
+    handler = _handler(repo, _hot(src.config, translate_foreign=True), translator=StubTranslator([_SRT_JA_TRANSLATED]))
+    log_dir = tmp_path / "logs"
+    task = _snapshot_task()
+    rec = Recorder.begin(log_dir, task, HotSettings())
+    try:
+        outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    finally:
+        rec.close()
+    assert outcome.success is True
+    assert _result(outcome.result).translated is True
+    target = Path(medias[0].path).parent / "ABC-123.srt"
+    assert target.read_text("utf-8") == _SRT_JA_TRANSLATED
+    snapshot = _orig_snapshot(log_dir)
+    assert snapshot.read_text("utf-8") == _SRT_JA
+    assert snapshot.read_text("utf-8") != _SRT_JA_TRANSLATED
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_snapshot_not_written_when_all_writes_fail(
+    tmp_path: Path, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _library, metadata, _medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None
+
+    async def fail_write(self: SubtitleFetchHandler, plan: Any, content: str) -> SubtitleFileOutcome:
+        assert plan.media.id is not None
+        return SubtitleFileOutcome(media_file_id=plan.media.id, status="failed", reason="disk full")
+
+    monkeypatch.setattr(SubtitleFetchHandler, "_write_target", fail_write)
+    src = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.JA, title="ja", raw="ja")],
+        downloads={"ja": SubtitleFile(name="ja.srt", text=_SRT_JA)},
+    )
+    _install_sources(monkeypatch, src)
+    handler = _handler(repo, _hot(src.config, translate_foreign=True), translator=StubTranslator([_SRT_JA_TRANSLATED]))
+    log_dir = tmp_path / "logs"
+    task = _snapshot_task()
+    rec = Recorder.begin(log_dir, task, HotSettings())
+    try:
+        outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    finally:
+        rec.close()
+    assert outcome.success is False
+    assert outcome.error == "disk full"
+    fetched = _result(outcome.result)
+    assert [row.status for row in fetched.files] == ["failed"]
+    assert fetched.translated is True
+    assert fetched.candidate_ref == {"key": "ja"}
+    assert fetched.content_sha256 is None
+    assert not _orig_snapshot(log_dir).exists()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_snapshot_not_written_for_native_or_without_recorder(
+    tmp_path: Path, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 原生中文: translated=false, 有 Recorder 也不写
+    _library, metadata, _medias = await _scene(repo, tmp_path / "native")
+    assert metadata.id is not None
+    native = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.ZH_CN, title="zh_cn", raw="zh-cn")],
+        downloads={"zh_cn": SubtitleFile(name="zh_cn.srt", text=_SRT_ZH_CN)},
+    )
+    _install_sources(monkeypatch, native)
+    handler = _handler(repo, _hot(native.config))
+    native_logs = tmp_path / "native-logs"
+    rec = Recorder.begin(native_logs, _snapshot_task(), HotSettings())
+    try:
+        outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    finally:
+        rec.close()
+    assert outcome.success is True
+    fetched = _result(outcome.result)
+    assert fetched.translated is False
+    assert fetched.candidate_ref == {"key": "zh_cn"}
+    assert fetched.original_language is SubtitleLanguage.ZH_CN
+    assert fetched.content_sha256 is None
+    assert not _orig_snapshot(native_logs).exists()
+
+    # 无 recorder 上下文: 翻译成功仍不写快照, 结果照常填 content_sha256
+    assert subtitle_fetch_module.get_recorder() is None
+    _library2, metadata2, _medias2 = await _scene(repo, tmp_path / "norec")
+    assert metadata2.id is not None
+    ja = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.JA, title="ja", raw="ja")],
+        downloads={"ja": SubtitleFile(name="ja.srt", text=_SRT_JA)},
+    )
+    _install_sources(monkeypatch, ja)
+    handler2 = _handler(repo, _hot(ja.config, translate_foreign=True), translator=StubTranslator([_SRT_JA_TRANSLATED]))
+    outcome2 = await handler2.handle(SubtitleFetchPayload(metadata_id=metadata2.id))
+    assert outcome2.success is True
+    fetched2 = _result(outcome2.result)
+    assert fetched2.translated is True
+    assert fetched2.candidate_ref == {"key": "ja"}
+    assert fetched2.original_language is SubtitleLanguage.JA
+    assert fetched2.content_sha256 == hashlib.sha256(_SRT_JA_TRANSLATED.encode("utf-8")).hexdigest()
+    assert not (tmp_path / "logs").exists()
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_snapshot_write_failure_only_warns(
+    tmp_path: Path, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _library, metadata, medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None and medias[0].id is not None
+    src = FakeSubtitleSource(
+        _source("subtitlecat"),
+        results=[_candidate(SubtitleLanguage.JA, title="ja", raw="ja")],
+        downloads={"ja": SubtitleFile(name="ja.srt", text=_SRT_JA)},
+    )
+    _install_sources(monkeypatch, src)
+    handler = _handler(repo, _hot(src.config, translate_foreign=True), translator=StubTranslator([_SRT_JA_TRANSLATED]))
+    real_replace = subtitle_fetch_module.os.replace
+
+    def replace_failing_on_snapshot(src: Any, dst: Any) -> None:
+        if Path(dst).name == "orig.srt":
+            raise OSError("snapshot disk full")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(subtitle_fetch_module.os, "replace", replace_failing_on_snapshot)
+    log_dir = tmp_path / "logs"
+    rec = Recorder.begin(log_dir, _snapshot_task(), HotSettings())
+    try:
+        with capture_logs() as logs:
+            outcome = await handler.handle(SubtitleFetchPayload(metadata_id=metadata.id))
+    finally:
+        rec.close()
+    assert outcome.success is True
+    fetched = _result(outcome.result)
+    assert fetched.translated is True
+    assert fetched.content_sha256 == hashlib.sha256(_SRT_JA_TRANSLATED.encode("utf-8")).hexdigest()
+    target = Path(medias[0].path).parent / "ABC-123.srt"
+    assert target.read_text("utf-8") == _SRT_JA_TRANSLATED
+    snapshot = _orig_snapshot(log_dir)
+    assert not snapshot.exists()
+    assert list(snapshot.parent.glob(".orig.*")) == []
+    assert any(log["log_level"] == "warning" and log["event"] == "subtitle original snapshot failed" for log in logs)

@@ -177,6 +177,21 @@ RESULT_CASES = [
         ),
         id="subtitle_fetch",
     ),
+    pytest.param(
+        SubtitleFetchResult(
+            metadata_id=8,
+            source="subtitlecat",
+            language=SubtitleLanguage.ZH_CN,
+            origin=SubtitleOrigin.NATIVE_FOREIGN,
+            translated=True,
+            raw_language="ja",
+            candidate_ref={"key": "ja"},
+            content_sha256="a" * 64,
+            original_language=SubtitleLanguage.JA,
+            files=[SubtitleFileOutcome(media_file_id=3, status="written", path="/lib/ABC-123.srt")],
+        ),
+        id="subtitle_fetch_translated_with_ref",
+    ),
     pytest.param(SubtitleFetchResult(metadata_id=8, skipped="no_media"), id="subtitle_fetch_skipped"),
 ]
 

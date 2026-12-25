@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import tempfile
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -36,6 +37,7 @@ from ..crawlers.subtitle.validator import validate_srt_text
 from ..db.parse_rules import ParseRuleProvider
 from ..enums import Language
 from ..net import RequestError
+from ..observability.recorder import get_recorder
 from ..organize import discover_subtitles, resolve_subtitle_path
 from ..organize.template import PluginPlaceholder
 from ..parsing import FileInfo, parse_file_info
@@ -87,10 +89,14 @@ class _Scored:
 
 @dataclass
 class _Hit:
-    """选定并已就绪的候选: 正文已下载校验, 档2 已完成翻译."""
+    """选定并已就绪的候选: 正文已下载校验, 档2 已完成翻译.
+
+    ``original`` 是翻译前原文, ``content`` 是最终落盘文本 (档2 为译文).
+    """
 
     candidate: SubtitleCandidate
     content: str
+    original: str
     tier: _Tier
 
 
@@ -220,6 +226,14 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
         has_written = any(outcome.status == "written" for outcome in outcomes)
         has_skipped = any(outcome.status == "skipped" for outcome in outcomes)
         hit = fetched.hit if fetched is not None else None
+        translated = hit is not None and hit.tier == "foreign"
+        if hit is not None and translated and has_written:
+            self._write_original_snapshot(hit)
+        content_sha256 = (
+            hashlib.sha256(hit.content.encode("utf-8")).hexdigest()
+            if hit is not None and translated and has_written
+            else None
+        )
         result = SubtitleFetchResult(
             metadata_id=payload.metadata_id,
             source=hit.candidate.source_id if hit else None,
@@ -228,8 +242,11 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
             if hit
             else None,
             origin=hit.candidate.origin if hit else None,
-            translated=hit is not None and hit.tier == "foreign",
+            translated=translated,
             raw_language=(hit.candidate.raw_language or None) if hit else None,
+            candidate_ref=hit.candidate.ref if hit else None,
+            content_sha256=content_sha256,
+            original_language=hit.candidate.language if hit else None,
             files=outcomes,
         )
         if not (has_written or has_skipped):
@@ -453,13 +470,14 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
             return None, False, str(error)
 
         content = subtitle.text
+        original = subtitle.text
         if tier == "foreign":
             translated = await self._translate(content)
             if translated is None:
                 logger.warning("subtitle translation failed", source=config.id, title=candidate.title)
                 return None, False, "字幕翻译失败"
             content = translated
-        return _Hit(candidate=candidate, content=content, tier=tier), False, ""
+        return _Hit(candidate=candidate, content=content, original=original, tier=tier), False, ""
 
     def _cooldown(self, config: SubtitleSourceConfig, *, quota: bool, error: Exception) -> None:
         seconds = config.quota_cooldown_seconds if quota else config.cooldown_seconds
@@ -516,6 +534,26 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
             if tmp_name is not None:
                 Path(tmp_name).unlink(missing_ok=True)
         return SubtitleFileOutcome(media_file_id=media_id, status="written", path=str(target))
+
+    def _write_original_snapshot(self, hit: _Hit) -> None:
+        """把翻译前原文写入任务目录 ``subtitle/orig.srt``; 失败只 warning, 不影响任务结果."""
+        rec = get_recorder()
+        if rec is None:
+            return
+        dest = rec.root / "subtitle" / "orig.srt"
+        tmp_name: str | None = None
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".orig.", suffix=".tmp")
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(hit.original)
+            Path(tmp_name).replace(dest)
+            tmp_name = None
+        except Exception as error:
+            logger.warning("subtitle original snapshot failed", error=str(error))
+        finally:
+            if tmp_name is not None:
+                Path(tmp_name).unlink(missing_ok=True)
 
     # --- 小工具 ---
 
