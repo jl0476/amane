@@ -1696,6 +1696,11 @@ export const BrowserConfigSchema = {
             title: 'Timeout',
             default: 30000
         },
+        use_proxy: {
+            type: 'boolean',
+            title: 'Use Proxy',
+            default: false
+        },
         solver_url: {
             type: 'string',
             pattern: '^https?://.+',
@@ -4328,6 +4333,8 @@ export const HotSettingsSchema = {
         network: {
             $ref: '#/components/schemas/NetworkConfig',
             default: {
+                playback_use_proxy: false,
+                release_use_proxy: false,
                 timeout: 10,
                 max_retries: 2,
                 max_clients: 50,
@@ -4335,7 +4342,8 @@ export const HotSettingsSchema = {
                     backend: 'off',
                     cdp_endpoint: 'http://127.0.0.1:9222',
                     solver_url: 'http://127.0.0.1:8191',
-                    timeout: 30000
+                    timeout: 30000,
+                    use_proxy: false
                 },
                 chunked_threshold: 2097152,
                 chunk_size: 1048576,
@@ -4425,7 +4433,8 @@ export const HotSettingsSchema = {
                 api_type: 'chat',
                 base_url: 'https://api.openai.com/v1',
                 model: '',
-                rate_limit: 2
+                rate_limit: 2,
+                use_proxy: false
             }
         },
         r18: {
@@ -4896,6 +4905,11 @@ export const LLMConfigSchema = {
             minimum: 0.1,
             title: 'Rate Limit',
             default: 2
+        },
+        use_proxy: {
+            type: 'boolean',
+            title: 'Use Proxy',
+            default: false
         }
     },
     type: 'object',
@@ -8093,6 +8107,16 @@ export const NetworkConfigSchema = {
                 }
             ],
             title: 'Proxy'
+        },
+        playback_use_proxy: {
+            type: 'boolean',
+            title: 'Playback Use Proxy',
+            default: false
+        },
+        release_use_proxy: {
+            type: 'boolean',
+            title: 'Release Use Proxy',
+            default: false
         },
         timeout: {
             type: 'number',

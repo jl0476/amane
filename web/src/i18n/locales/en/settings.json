@@ -571,6 +571,14 @@
         "label": "Proxy",
         "description": "HTTP/SOCKS5 proxy URL (e.g. socks5://127.0.0.1:1080); supports http / https / socks5 / socks5h. An address that is not accepted is silently dropped and saved empty — check that the field still holds a value"
       },
+      "playback_use_proxy": {
+        "label": "Playback reverse-proxy uses proxy",
+        "description": "Playback requests forwarded by the host (streams, HLS segments, subtitles) go out through the global proxy; direct by default; plugin probing and resolution use site proxy settings and are not controlled by this option"
+      },
+      "release_use_proxy": {
+        "label": "Update check uses proxy",
+        "description": "Version check requests go out through the global proxy; direct by default"
+      },
       "timeout": {
         "label": "Request Timeout",
         "description": "Default HTTP request timeout (seconds)"
@@ -611,6 +619,10 @@
         "cdp_endpoint": {
           "label": "CDP URL",
           "description": "Address of a browser with CDP debugging enabled, used by the cdp backend only"
+        },
+        "use_proxy": {
+          "label": "Use proxy",
+          "description": "Local browser backends (Patchright / Camoufox) go out through the global proxy; direct by default; has no effect on Solver, remote browser (CDP) or BrowserSkill backends"
         }
       },
       "chunked_threshold": {
@@ -739,6 +751,10 @@
       },
       "rate_limit": {
         "label": "Max requests per second"
+      },
+      "use_proxy": {
+        "label": "Use proxy",
+        "description": "Access the LLM endpoint through the global proxy; direct by default"
       },
       "translate_fields": {
         "label": "Fields to Translate",
