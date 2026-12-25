@@ -334,11 +334,27 @@ git commit -m "feat(runtime): 浏览器池按 network.browser.use_proxy 决定�
         resp = await client.patch("config", json={"llm": {"use_proxy": False}})
         assert resp.status_code == 200
         assert seen[-1] is None
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_llm_translator_proxy_none_when_global_proxy_unset(self, client: AsyncClient, app, monkeypatch):
+        seen: list[str | None] = []
+
+        def fake_build_translator(**kwargs):
+            seen.append(kwargs["proxy"])
+            return None
+
+        monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
+        resp = await client.patch(
+            "config",
+            json={"llm": {"enabled": True, "api_key": "key", "model": "m", "use_proxy": True}},
+        )
+        assert resp.status_code == 200
+        assert seen and seen[-1] is None
 ```
 
 - [ ] **步骤 2：运行测试验证失败**
 
-运行：`.venv/bin/pytest tests/api/test_config_routes.py::TestConfigRebuild::test_llm_translator_proxy_follows_use_proxy -q`
+运行：`.venv/bin/pytest tests/api/test_config_routes.py::TestConfigRebuild -q -k "llm_translator_proxy"`
 预期：FAIL（`assert seen[-1] == ...` 失败：当前不管开关都传 `hot.network.proxy`）
 
 - [ ] **步骤 3：在 `src/amane/app/runtime.py` 中实现**
@@ -394,6 +410,11 @@ async def test_release_proxy_follows_release_use_proxy(client: HttpxClient, app:
     assert resp.status_code == 200
     assert (await client.get("system/release")).status_code == 200
     assert seen[-1] is None
+    # network.proxy 置空且开关开启 → None
+    resp = await client.patch("config", json={"network": {"proxy": None, "release_use_proxy": True}})
+    assert resp.status_code == 200
+    assert (await client.get("system/release")).status_code == 200
+    assert seen[-1] is None
 
 @pytest.mark.asyncio(loop_scope="function")
 async def test_release_proxy_empty_string_normalized(client: HttpxClient, app: FastAPI) -> None:
@@ -445,14 +466,15 @@ git commit -m "feat(system): 更新检查按 network.release_use_proxy 决定是
 **文件：**
 - 修改：`src/amane/app/runtime.py`（`_rebuild` 的 `PlaybackFactory(proxy=...)`）
 - 修改：`src/amane/app/bootstrap.py`（`start_app` 的 `PlaybackFactory(proxy=...)`）
-- 测试：`tests/api/test_config_routes.py`、`tests/plugins/test_plugin_system.py`
+- 创建：`tests/api/test_playback_proxy_switch.py`
+- 测试：`tests/plugins/test_plugin_system.py`
 
 - [ ] **步骤 1：编写失败的测试**
 
-在 `tests/api/test_config_routes.py` 新增独立测试（需 `from tests.api.conftest import make_app`、`from amane.api.routes import API_PREFIX`、`from httpx2 import ASGITransport, AsyncClient as HttpxAsyncClient` 等若未导入：可放到新文件 `tests/api/test_playback_proxy_switch.py`，避免污染现有导入；推荐新文件）：
+新建 `tests/api/test_playback_proxy_switch.py`（独立文件，避免为 `test_config_routes.py` 增加新导入）：
 
 ```python
-"""播放反代开关: 主机 StreamClient 按 network.playback_use_proxy 走代理; 插件仍走共享 WebClient."""
+"""播放反代开关: 主机 StreamClient 按 network.playback_use_proxy 走代理; bootstrap 与 _rebuild 两处一致."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -468,36 +490,76 @@ from tests.api.conftest import make_app
 if TYPE_CHECKING:
     from pathlib import Path
 
+_PROXY = "http://127.0.0.1:7890"
 
-@pytest.mark.asyncio(loop_scope="function")
-async def test_playback_factory_proxy_follows_switch_on_start_and_rebuild(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[str | None] = []
 
-    def recording(*args, **kwargs):
-        seen.append(kwargs["proxy"])
-        return RealPlaybackFactory(*args, **kwargs)
-
-    monkeypatch.setattr("amane.app.runtime.PlaybackFactory", recording)
-    monkeypatch.setattr("amane.app.bootstrap.PlaybackFactory", recording)
-    hot = HotSettings.model_validate(
-        {"network": {"proxy": "http://127.0.0.1:7890", "playback_use_proxy": True}}
-    )
+async def _open_app(tmp_path: Path, hot: HotSettings):
     app = make_app(hot, tmp_path / "data", tmp_path / "logs", tmp_path / "files")
     ctx = app.router.lifespan_context(app)
     await ctx.__aenter__()
+    transport = ASGITransport(app=app)
+    client = HttpxAsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/")
+    return app, ctx, client
+
+
+@pytest.mark.asyncio(loop_scope="function")
+@pytest.mark.parametrize(
+    ("proxy", "sw", "expected"),
+    [
+        (_PROXY, False, None),
+        (_PROXY, True, _PROXY),
+        (None, True, None),
+    ],
+    ids=["default_off", "on", "on_without_global_proxy"],
+)
+async def test_bootstrap_playback_proxy_follows_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, proxy: str | None, sw: bool, expected: str | None
+) -> None:
+    bootstrap_seen: list[str | None] = []
+
+    def recording(*args, **kwargs):
+        bootstrap_seen.append(kwargs["proxy"])
+        return RealPlaybackFactory(*args, **kwargs)
+
+    monkeypatch.setattr("amane.app.bootstrap.PlaybackFactory", recording)
+    hot = HotSettings.model_validate(
+        {"network": {"proxy": proxy, "playback_use_proxy": sw}}
+    )
+    _app, ctx, client = await _open_app(tmp_path, hot)
     try:
-        assert seen and seen[-1] == "http://127.0.0.1:7890"
-        transport = ASGITransport(app=app)
-        async with HttpxAsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/") as client:
-            resp = await client.patch("config", json={"network": {"playback_use_proxy": False}})
-            assert resp.status_code == 200
-            assert seen[-1] is None
-            resp = await client.patch("config", json={"network": {"playback_use_proxy": True}})
-            assert resp.status_code == 200
-            assert seen[-1] == "http://127.0.0.1:7890"
+        assert bootstrap_seen and bootstrap_seen[-1] == expected
     finally:
+        await client.aclose()
+        await ctx.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_rebuild_playback_proxy_follows_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime_seen: list[str | None] = []
+
+    def recording(*args, **kwargs):
+        runtime_seen.append(kwargs["proxy"])
+        return RealPlaybackFactory(*args, **kwargs)
+
+    monkeypatch.setattr("amane.app.runtime.PlaybackFactory", recording)
+    hot = HotSettings.model_validate({"network": {"proxy": _PROXY}})
+    _app, ctx, client = await _open_app(tmp_path, hot)
+    try:
+        resp = await client.patch("config", json={"network": {"playback_use_proxy": True}})
+        assert resp.status_code == 200
+        assert runtime_seen and runtime_seen[-1] == _PROXY
+        resp = await client.patch(
+            "config", json={"network": {"proxy": None, "playback_use_proxy": True}}
+        )
+        assert resp.status_code == 200
+        assert runtime_seen[-1] is None
+        resp = await client.patch("config", json={"network": {"proxy": _PROXY, "playback_use_proxy": False}})
+        assert resp.status_code == 200
+        assert runtime_seen[-1] is None
+    finally:
+        await client.aclose()
         await ctx.__aexit__(None, None, None)
 ```
 
@@ -561,8 +623,8 @@ async def test_playback_plugin_context_ignores_playback_use_proxy_switch(tmp_pat
 
 - [ ] **步骤 2：运行测试验证失败**
 
-运行：`.venv/bin/pytest tests/api/test_playback_proxy_switch.py tests/plugins/test_plugin_system.py -q -k "playback_plugin_context or playback_factory_proxy"`
-预期：FAIL（默认 `playback_use_proxy` 未生效：`seen[-1]` 初始即为代理；`start_app` 构造路径同样不受开关控制）
+运行：`.venv/bin/pytest tests/api/test_playback_proxy_switch.py tests/plugins/test_plugin_system.py -q -k "playback_plugin_context or playback_proxy"`
+预期：FAIL（`default_off` 用例断言 `None` 但当前传全局代理；`on_without_global_proxy` 与 `_rebuild` 的 `None` 断言同理；`start_app` 构造路径不受开关控制）
 
 - [ ] **步骤 3：实现**
 
@@ -630,10 +692,10 @@ git commit -m "feat(web): 代理开关字段文案与生成客户端"
 
 **文件：**
 - 修改：`docs/dev/config.md`（重建判据 + 代理开关说明）
-- 修改：`docs/dev/crawlers.md`（`:109` 浏览器通道句、`:117` 浏览器池重建判据）
+- 修改：`docs/dev/crawlers.md`（`:109` 浏览器通道句与末句「重建判据仍只看全局配置」、`:117` 浏览器池重建判据）
 - 修改：`docs/dev/llm.md`（传输客户端归属句）
 - 修改：`docs/dev/plugins.md`（proxy 腿句补播放插件说明）
-- 修改：`docs/user/network.md`（`:24`、`:60`、`:139-145` 表、`:197`、播放段落）
+- 修改：`docs/user/network.md`（`:24`、`:60`、`:139-145` 表、`:158` Patchright/Camoufox 步骤、`:197`、播放插件说明）
 - 修改：`docs/user/scraping.md`（`:392` 翻译请求句、LLM 设置表加「走代理」行）
 - 修改：`docs/user/configuration.md`（`:132` 网络清单、`:135` LLM 清单）
 
@@ -641,18 +703,18 @@ git commit -m "feat(web): 代理开关字段文案与生成客户端"
 
 关键改写：
 - `docs/dev/config.md`：浏览器池重建段改为「`network.browser`（含 `use_proxy`）或有效浏览器代理变化时重建」；新增一段说明 `network.proxy` 只提供地址，站点/图片/订阅源默认使用，LLM 翻译/播放反代/更新检查/本地浏览器各按 `use_proxy` 开关且默认直连；`WebClient` 站点覆盖口径不变。
-- `docs/dev/crawlers.md`：`浏览器通道` 句 → 本地浏览器只有 `network.browser.use_proxy` 开启时使用全局代理，solver/cdp/bsk 不变；`浏览器池重建` 句 → 「`network.browser` 或有效浏览器代理（开启 `use_proxy` 时的 `network.proxy`）变化时重建」。
+- `docs/dev/crawlers.md`：`:109` `浏览器通道` 句 → 本地浏览器只有 `network.browser.use_proxy` 开启时使用全局代理，solver/cdp/bsk 不变；**同句尾部的「因此浏览器池的重建判据仍只看全局配置」必须删除或改写**（改为「浏览器池的重建判据是 `network.browser`（含 `use_proxy`）与有效浏览器代理」），否则与 `:117` 的改写冲突；`:117` `浏览器池重建` 句 → 「`network.browser` 或有效浏览器代理（开启 `use_proxy` 时的 `network.proxy`）变化时重建」。
 - `docs/dev/llm.md`：`传输客户端归属` 句 → 代理取 `network.proxy` 当 `llm.use_proxy` 为真，否则直连。
 - `docs/dev/plugins.md`：「proxy 腿」句补：播放源插件经 `PluginContext` 的请求走共享 `WebClient` 的 host 级代理，不受 `network.playback_use_proxy`（主机播放反代）控制。
-- `docs/user/network.md`：`:24` 全局代理句改为「`network.proxy` 只提供地址；站点请求、图片下载、订阅源拉取默认使用；LLM 翻译、播放反代、更新检查与本地浏览器默认直连，需在各自设置中开启『走代理』」，并列出四个开关位置；`:60` 浏览器句同步；`:139-145` 浏览器渲染设置表加「走代理」行（默认关闭）；`:197` 重启句补充：开启浏览器「走代理」时改全局代理会重启浏览器，关闭时不重启；播放段落补插件说明。
+- `docs/user/network.md`：`:24` 全局代理句改为「`network.proxy` 只提供地址；站点请求、图片下载、订阅源拉取默认使用；LLM 翻译、播放反代、更新检查与本地浏览器默认直连，需在各自设置中开启『走代理』」，并列出四个开关位置；`:60` 浏览器句同步；`:139-145` 浏览器渲染设置表加「走代理」行（默认关闭）；**`:158` Patchright/Camoufox 步骤「浏览器在首次需要时启动, 使用全局代理; 空闲 10 分钟后关闭」改为「…首次需要时启动, 仅在开启『走代理』时使用全局代理; 空闲 10 分钟后关闭」**；`:197` 重启句补充：开启浏览器「走代理」时改全局代理会重启浏览器，关闭时不重启；在 `:24` 句后或代理节新增播放源说明：播放源插件的探测/解析请求经共享 WebClient 按站点代理设置（站点/全局）出站，不受「播放反代走代理」控制（这是正确的边界说明，允许保留「插件播放源」一词）。
 - `docs/user/scraping.md`：`:392` 改为「翻译请求默认直连；需走『设置 → 网络 → 代理』时开启『设置 → LLM 翻译 → 走代理』」；LLM 设置表加「走代理 | 关闭 | 经全局代理访问 LLM 端点」行。
 - `docs/user/configuration.md`：`:132` 网络分区清单加「播放反代走代理、更新检查走代理、浏览器渲染走代理」；`:135` LLM 翻译清单加「走代理」。
 - 不写沿革/迁移动机；只写当前状态与生效的约束（遵循 `docs/dev/writing.md`）。
 
 - [ ] **步骤 2：全仓 grep 复核**
 
-运行：`grep -rn "翻译请求经由\|浏览器池只在\|全局代理用于\|插件播放源" docs/`
-预期：无输出（与默认直连或新开关相矛盾的旧句已清）；再运行 `grep -rn "走代理" docs/` 确认新开关均在列。
+运行：`grep -rn "翻译请求经由\|浏览器池只在\|全局代理用于\|使用全局代理\|重建判据仍只看全局配置" docs/`
+预期：无输出（与默认直连或新开关相矛盾的旧句已清）；再运行 `grep -rn "走代理" docs/` 确认新开关与说明均在列；`grep -rn "插件播放源" docs/` 只应出现于已改写好的边界说明句（不复作为「必须无输出」的判据）。
 
 - [ ] **步骤 3：Commit**
 
@@ -668,5 +730,5 @@ git commit -m "docs(proxy): 按消费方的代理开关文档与用户说明"
 - **规格覆盖**：§3 四字段与接线 → 任务 1/2/3/4/5；§4.2 浏览器池键 → 任务 2；§4.3 播放范围与插件边界 → 任务 5；§4.4 LLM → 任务 3；§4.5 更新检查 → 任务 4；§4.6 PATCH 语义 → 任务 1；§5 测试矩阵 → 任务 1-5；§6 前端 i18n → 任务 6；§7 文档 → 任务 7；§8 兼容性 → 全局约束（不改默认站点/字幕/通知）；§9 环境代理与插件边界 → 任务 5 + 文档。
 - **步骤扫描**：各任务测试名与断言钉死行为；实现步骤给签名/取值/算法要点，不照抄函数体。
 - **类型一致性**：`use_proxy`/`playback_use_proxy`/`release_use_proxy` 字段（任务 1）→ 任务 2/3/4/5 读取；`BrowserConfig.use_proxy` 进 `_current_browser_key`（任务 2）；i18n 键（任务 6）与 schema 路径一致；文档（任务 7）行号按当前源码核对。
-- **审查重点**：5 条分别在任务 1（1、3）、任务 2（1、2）、任务 3（1）、任务 4（1、5）、任务 5（1、4）有对应测试。
+- **审查重点**：5 条分别在任务 1（1、3）、任务 2（1、2）、任务 3（1，含 `network.proxy=None` 用例）、任务 4（1、5，含 `network.proxy=None`）、任务 5（1、4，启动参数化含 `proxy=None` 与 `_rebuild` 覆盖）有对应测试。
 - **比例**：计划为 7 个任务，测试块只给关键断言；实现仅列签名/取值；未照抄函数体。
