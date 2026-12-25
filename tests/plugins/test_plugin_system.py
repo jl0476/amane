@@ -19,6 +19,7 @@ from amane.crawlers.site_roles import ACTOR_IMAGE_SITES, ACTOR_PROFILE_SITES
 from amane.crawlers.sites.javdb import JavDBCrawler
 from amane.enums import ActorGender, BrowserBackendName, BrowserMode, MetadataField
 from amane.parsing import ContentType
+from amane.playback import PlaybackFactory
 from amane.plugin import (
     ActorMetadata,
     ActorSourcePlugin,
@@ -31,8 +32,10 @@ from amane.plugin import (
     FilmSourceProvider,
     OrganizeStrategyExtension,
     OrganizeStrategyProvider,
+    PlaybackOffer,
     PlaybackPlugin,
     PlaybackProvider,
+    PlaybackQuery,
     PluginContext,
     PosterSourcePlugin,
     PosterSourceProvider,
@@ -2769,4 +2772,55 @@ async def test_plugin_site_config_rate_and_cooldown_legs(tmp_path: Path) -> None
     limiters = stack.web_client._limiters._limiters
     assert limiters["plugin.example.test"].time_period == pytest.approx(1 / 3.0)
     assert stack.web_client._cooldowns.table["plugin.example.test"] == 7.0
+    await stack.web_client.close()
+
+
+class _ContextCapturingPlayback(PlaybackPlugin):
+    def __init__(self) -> None:
+        self.context: PluginContext | None = None
+
+    @classmethod
+    def descriptor(cls) -> SourceDescriptor:
+        return SourceDescriptor(
+            id="acme.play",
+            name="Capture playback",
+            version="0.1.0",
+            capabilities=frozenset({SourceCapability.PLAYBACK}),
+            urls=("https://play.example.test",),
+        )
+
+    def build_playback(self, context: PluginContext, config: BaseModel) -> PlaybackProvider:
+        self.context = context
+        return _NoopPlaybackProvider()
+
+
+class _NoopPlaybackProvider(PlaybackProvider):
+    async def probe(self, query: PlaybackQuery) -> tuple[PlaybackOffer, ...]:
+        return ()
+
+    async def resolve(self, query: PlaybackQuery):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_playback_plugin_context_ignores_playback_use_proxy_switch(tmp_path: Path) -> None:
+    """playback_use_proxy=false 只影响主机 StreamClient; 插件经 PluginContext 的请求仍走共享 WebClient 的 host 级代理."""
+    hot = HotSettings.model_validate({"network": {"proxy": "http://127.0.0.1:7890", "playback_use_proxy": False}})
+    plugin = _ContextCapturingPlayback()
+    manager = PluginManager({"acme.play": plugin}, [])
+    stack = build_network_stack(hot, plugin_manager=manager)
+    factory = PlaybackFactory(
+        plugin_manager=manager,
+        plugin_configs={"acme.play": PluginConfig(enabled=True)},
+        http_client=stack.http_client,
+        web_client=stack.web_client,
+        data_dir=tmp_path,
+        proxy=None,
+    )
+    provider = factory.provider("acme.play")
+    assert provider is not None
+    assert plugin.context is not None
+    assert plugin.context.web_client is stack.web_client
+    assert plugin.context.web_client._proxy_for("play.example.test") == "http://127.0.0.1:7890"
+    await factory.aclose()
     await stack.web_client.close()

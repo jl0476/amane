@@ -417,7 +417,7 @@ class AppRuntime:
             http_client=self.http_client,
             web_client=self.web_client,
             data_dir=self.config.cold.data_dir,
-            proxy=hot.network.proxy,
+            proxy=hot.network.proxy if hot.network.playback_use_proxy else None,
             state=self.playback_state,
         )
         if previous_playback is not None and set(previous_playback.playback_source_ids()) != set(

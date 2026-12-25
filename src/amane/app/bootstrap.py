@@ -282,7 +282,7 @@ async def start_app(config: ConfigManager | None = None) -> AppSession:
             http_client=http_client,
             web_client=web_client,
             data_dir=cold.data_dir,
-            proxy=hot.network.proxy,
+            proxy=hot.network.proxy if hot.network.playback_use_proxy else None,
             state=playback_state,
         ),
         browser=stack.browser,
