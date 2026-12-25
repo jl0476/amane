@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractAsyncContextManager
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -19,13 +20,15 @@ if TYPE_CHECKING:
 _PROXY = "http://127.0.0.1:7890"
 
 
-async def _open_app(tmp_path: Path, hot: HotSettings) -> tuple[Any, Any, HttpxAsyncClient]:
+async def _open_app(
+    tmp_path: Path, hot: HotSettings
+) -> tuple[AbstractAsyncContextManager[object, bool | None], HttpxAsyncClient]:
     app = make_app(hot, tmp_path / "data", tmp_path / "logs", tmp_path / "files")
     ctx = app.router.lifespan_context(app)
     await ctx.__aenter__()
     transport = ASGITransport(app=app)
     client = HttpxAsyncClient(transport=transport, base_url=f"http://test{API_PREFIX}/")
-    return app, ctx, client
+    return ctx, client
 
 
 @pytest.mark.asyncio(loop_scope="function")
@@ -49,7 +52,7 @@ async def test_bootstrap_playback_proxy_follows_switch(
 
     monkeypatch.setattr("amane.app.bootstrap.PlaybackFactory", recording)
     hot = HotSettings.model_validate({"network": {"proxy": proxy, "playback_use_proxy": sw}})
-    _app, ctx, client = await _open_app(tmp_path, hot)
+    ctx, client = await _open_app(tmp_path, hot)
     try:
         assert bootstrap_seen and bootstrap_seen[-1] == expected
     finally:
@@ -67,7 +70,7 @@ async def test_rebuild_playback_proxy_follows_switch(tmp_path: Path, monkeypatch
 
     monkeypatch.setattr("amane.app.runtime.PlaybackFactory", recording)
     hot = HotSettings.model_validate({"network": {"proxy": _PROXY}})
-    _app, ctx, client = await _open_app(tmp_path, hot)
+    ctx, client = await _open_app(tmp_path, hot)
     try:
         resp = await client.patch("config", json={"network": {"playback_use_proxy": True}})
         assert resp.status_code == 200

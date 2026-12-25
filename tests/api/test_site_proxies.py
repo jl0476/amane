@@ -83,6 +83,7 @@ async def test_browser_pool_defaults_to_direct_even_with_global_proxy():
 
     assert stack.browser._proxy is None
     await stack.web_client.close()
+    await stack.browser.close()
 
 
 @pytest.mark.asyncio
@@ -95,6 +96,7 @@ async def test_browser_pool_uses_global_proxy_only_when_switch_on():
 
     assert stack.browser._proxy == _GLOBAL_PROXY
     await stack.web_client.close()
+    await stack.browser.close()
 
 
 @pytest.mark.asyncio
@@ -106,6 +108,7 @@ async def test_browser_pool_switch_on_without_global_proxy_stays_none():
 
     assert stack.browser._proxy is None
     await stack.web_client.close()
+    await stack.browser.close()
 
 
 @pytest.mark.asyncio

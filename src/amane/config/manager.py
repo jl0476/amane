@@ -748,7 +748,7 @@ class BrowserConfig(BaseModel):
     timeout: int = Field(default=30000, ge=5000, le=120000)
     """页面导航默认超时 (毫秒); 单次渲染可覆盖."""
     use_proxy: bool = False
-    """本地浏览器后端 (patchright / camoufox) 经 ``network.proxy`` 出站; 默认直连.
+    """仅当 ``network.proxy`` 非空且本开关为真时, 本地浏览器后端 (patchright / camoufox) 经全局代理出站; 默认直连.
     solver / cdp / bsk 后端不受此开关影响."""
     solver_url: str = Field(
         default="http://127.0.0.1:8191",
@@ -783,10 +783,10 @@ class NetworkConfig(BaseModel):
     不该让服务起不来. 不可用的值在**加载期**降为"未配置" (见 ``_normalize_proxy``).
     """
     playback_use_proxy: bool = False
-    """主机播放反代 ``StreamClient`` 经 ``network.proxy`` 出站; 默认直连.
+    """仅当 ``network.proxy`` 非空且本开关为真时, 主机播放反代 ``StreamClient`` 经全局代理出站; 默认直连.
     播放源插件经 ``PluginContext`` 的共享 WebClient 不受此开关控制."""
     release_use_proxy: bool = False
-    """版本检查请求经 ``network.proxy`` 出站; 默认直连."""
+    """仅当 ``network.proxy`` 非空且本开关为真时, 版本检查请求经全局代理出站; 默认直连."""
     timeout: float = Field(default=10.0, ge=5.0, le=300.0)
     max_retries: int = Field(default=2, ge=0, le=10)
     """首次请求之外的重试次数 (``2`` → 最多发 3 次请求); 0 表示不重试. 名字为兼容既有配置保留."""
@@ -975,7 +975,7 @@ class LLMConfig(BaseModel):
     rate_limit: float = Field(default=2.0, ge=0.1, le=100)
     """与站点限速隔离."""
     use_proxy: bool = False
-    """LLM 翻译的自建传输客户端经 ``network.proxy`` 出站; 默认直连. 不影响智能体."""
+    """仅当 ``network.proxy`` 非空且本开关为真时, LLM 翻译的自建传输客户端经全局代理出站; 默认直连. 不影响智能体."""
 
     @field_validator("system_prompt")
     @classmethod

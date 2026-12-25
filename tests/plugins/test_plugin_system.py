@@ -2798,7 +2798,7 @@ class _NoopPlaybackProvider(PlaybackProvider):
     async def probe(self, query: PlaybackQuery) -> tuple[PlaybackOffer, ...]:
         return ()
 
-    async def resolve(self, query: PlaybackQuery):
+    async def resolve(self, query: PlaybackQuery) -> None:
         return None
 
 
@@ -2817,10 +2817,12 @@ async def test_playback_plugin_context_ignores_playback_use_proxy_switch(tmp_pat
         data_dir=tmp_path,
         proxy=None,
     )
-    provider = factory.provider("acme.play")
-    assert provider is not None
-    assert plugin.context is not None
-    assert plugin.context.web_client is stack.web_client
-    assert plugin.context.web_client._proxy_for("play.example.test") == "http://127.0.0.1:7890"
-    await factory.aclose()
-    await stack.web_client.close()
+    try:
+        provider = factory.provider("acme.play")
+        assert provider is not None
+        assert plugin.context is not None
+        assert plugin.context.web_client is stack.web_client
+        assert plugin.context.web_client._proxy_for("play.example.test") == "http://127.0.0.1:7890"
+    finally:
+        await factory.aclose()
+        await stack.web_client.close()

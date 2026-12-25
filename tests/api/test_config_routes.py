@@ -2,7 +2,7 @@
 
 import asyncio
 import tomllib
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -205,7 +205,11 @@ class TestConfigRebuild:
         pool = runtime.browser
         resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": True}}})
         assert resp.status_code == 200
-        assert runtime.browser is not pool
+        on_pool = runtime.browser
+        assert on_pool is not pool
+        resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": False}}})
+        assert resp.status_code == 200
+        assert runtime.browser is not on_pool
 
     @pytest.mark.asyncio(loop_scope="function")
     async def test_browser_change_rebuilds_pool_and_unrelated_change_keeps_it(self, client: AsyncClient, app):
@@ -288,12 +292,11 @@ class TestConfigRebuild:
         assert data["worker"]["concurrency"] == 9
 
     @pytest.mark.asyncio(loop_scope="function")
-    async def test_llm_translator_proxy_follows_use_proxy(self, client: AsyncClient, app, monkeypatch):
+    async def test_llm_translator_proxy_follows_use_proxy(self, client: AsyncClient, monkeypatch):
         seen: list[str | None] = []
 
-        def fake_build_translator(**kwargs):
+        def fake_build_translator(**kwargs: Any) -> None:
             seen.append(kwargs["proxy"])
-            return
 
         monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
         resp = await client.patch(
@@ -307,18 +310,17 @@ class TestConfigRebuild:
         assert seen and seen[-1] is None
         resp = await client.patch("config", json={"llm": {"use_proxy": True}})
         assert resp.status_code == 200
-        assert seen[-1] == "http://127.0.0.1:7890"
+        assert seen and seen[-1] == "http://127.0.0.1:7890"
         resp = await client.patch("config", json={"llm": {"use_proxy": False}})
         assert resp.status_code == 200
-        assert seen[-1] is None
+        assert seen and seen[-1] is None
 
     @pytest.mark.asyncio(loop_scope="function")
-    async def test_llm_translator_proxy_none_when_global_proxy_unset(self, client: AsyncClient, app, monkeypatch):
+    async def test_llm_translator_proxy_none_when_global_proxy_unset(self, client: AsyncClient, monkeypatch):
         seen: list[str | None] = []
 
-        def fake_build_translator(**kwargs):
+        def fake_build_translator(**kwargs: Any) -> None:
             seen.append(kwargs["proxy"])
-            return
 
         monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
         resp = await client.patch(
@@ -620,12 +622,21 @@ class TestProxyUseSwitchesApi:
         assert runtime.config.hot.network.browser.backend is BrowserBackendName.OFF
 
     @pytest.mark.asyncio(loop_scope="function")
-    async def test_invalid_values_422_and_yes_is_accepted(self, client: AsyncClient):
-        for payload in (
-            {"llm": {"use_proxy": "maybe"}},
-            {"llm": {"use_proxy": 2}},
-            {"network": {"playback_use_proxy": []}},
-        ):
-            assert (await client.patch("config", json=payload)).status_code == 422
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"llm": {"use_proxy": "maybe"}}, id="llm_string"),
+            pytest.param({"llm": {"use_proxy": 2}}, id="llm_int"),
+            pytest.param({"network": {"browser": {"use_proxy": "maybe"}}}, id="browser"),
+            pytest.param({"network": {"playback_use_proxy": []}}, id="playback"),
+            pytest.param({"network": {"release_use_proxy": []}}, id="release"),
+        ],
+    )
+    async def test_invalid_proxy_switch_values_422(self, client: AsyncClient, payload: dict[str, object]):
+        assert (await client.patch("config", json=payload)).status_code == 422
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_yes_is_accepted_as_true(self, client: AsyncClient, app):
         # Pydantic v2 默认布尔解析: "yes" 被接受为 True (既有契约, 不新增严格校验器)
         assert (await client.patch("config", json={"llm": {"use_proxy": "yes"}})).status_code == 200
+        assert app.state.runtime.config.hot.llm.use_proxy is True
