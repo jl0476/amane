@@ -355,7 +355,7 @@ git commit -m "feat(runtime): 浏览器池按 network.browser.use_proxy 决定�
 - [ ] **步骤 2：运行测试验证失败**
 
 运行：`.venv/bin/pytest tests/api/test_config_routes.py::TestConfigRebuild -q -k "llm_translator_proxy"`
-预期：FAIL（`assert seen[-1] == ...` 失败：当前不管开关都传 `hot.network.proxy`）
+预期：`test_llm_translator_proxy_follows_use_proxy` FAIL（`assert seen[-1] == ...` 失败：当前不管开关都传 `hot.network.proxy`）；`test_llm_translator_proxy_none_when_global_proxy_unset` 修复前即通过（proxy 为 None 时当前也传 None），保留为该边界的回归锚点。
 
 - [ ] **步骤 3：在 `src/amane/app/runtime.py` 中实现**
 
@@ -477,7 +477,7 @@ git commit -m "feat(system): 更新检查按 network.release_use_proxy 决定是
 """播放反代开关: 主机 StreamClient 按 network.playback_use_proxy 走代理; bootstrap 与 _rebuild 两处一致."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from httpx2 import ASGITransport, AsyncClient as HttpxAsyncClient
@@ -493,7 +493,7 @@ if TYPE_CHECKING:
 _PROXY = "http://127.0.0.1:7890"
 
 
-async def _open_app(tmp_path: Path, hot: HotSettings):
+async def _open_app(tmp_path: Path, hot: HotSettings) -> tuple[Any, Any, HttpxAsyncClient]:
     app = make_app(hot, tmp_path / "data", tmp_path / "logs", tmp_path / "files")
     ctx = app.router.lifespan_context(app)
     await ctx.__aenter__()
@@ -517,7 +517,7 @@ async def test_bootstrap_playback_proxy_follows_switch(
 ) -> None:
     bootstrap_seen: list[str | None] = []
 
-    def recording(*args, **kwargs):
+    def recording(*args: Any, **kwargs: Any) -> RealPlaybackFactory:
         bootstrap_seen.append(kwargs["proxy"])
         return RealPlaybackFactory(*args, **kwargs)
 
@@ -539,7 +539,7 @@ async def test_rebuild_playback_proxy_follows_switch(
 ) -> None:
     runtime_seen: list[str | None] = []
 
-    def recording(*args, **kwargs):
+    def recording(*args: Any, **kwargs: Any) -> RealPlaybackFactory:
         runtime_seen.append(kwargs["proxy"])
         return RealPlaybackFactory(*args, **kwargs)
 
@@ -624,7 +624,7 @@ async def test_playback_plugin_context_ignores_playback_use_proxy_switch(tmp_pat
 - [ ] **步骤 2：运行测试验证失败**
 
 运行：`.venv/bin/pytest tests/api/test_playback_proxy_switch.py tests/plugins/test_plugin_system.py -q -k "playback_plugin_context or playback_proxy"`
-预期：FAIL（`default_off` 用例断言 `None` 但当前传全局代理；`on_without_global_proxy` 与 `_rebuild` 的 `None` 断言同理；`start_app` 构造路径不受开关控制）
+预期：`default_off` 与 `_rebuild` 的 `proxy 非空 + 开关 false -> None` 用例 FAIL（当前传全局代理）；`on`（proxy 非空 + 开关 true）与 `on_without_global_proxy`（proxy 为 None 时修复前后都传 None）修复前即通过，保留为边界回归锚点。
 
 - [ ] **步骤 3：实现**
 
@@ -713,8 +713,8 @@ git commit -m "feat(web): 代理开关字段文案与生成客户端"
 
 - [ ] **步骤 2：全仓 grep 复核**
 
-运行：`grep -rn "翻译请求经由\|浏览器池只在\|全局代理用于\|使用全局代理\|重建判据仍只看全局配置" docs/`
-预期：无输出（与默认直连或新开关相矛盾的旧句已清）；再运行 `grep -rn "走代理" docs/` 确认新开关与说明均在列；`grep -rn "插件播放源" docs/` 只应出现于已改写好的边界说明句（不复作为「必须无输出」的判据）。
+运行：`grep -rn --exclude-dir=superpowers "翻译请求经由\|浏览器池只在\|全局代理用于\|浏览器在首次需要时启动, 使用全局代理\|重建判据仍只看全局配置" docs/`
+预期：无输出（与默认直连或新开关相矛盾的旧句已清；排除 `docs/superpowers/` 下的设计/计划文档，它们按原文引用旧句）。随后运行 `grep -rn --exclude-dir=superpowers "走代理" docs/` 确认新开关与说明均在列；`grep -rn --exclude-dir=superpowers "插件播放源" docs/` 只应出现于已改写好的边界说明句（不复作为「必须无输出」的判据）。
 
 - [ ] **步骤 3：Commit**
 
