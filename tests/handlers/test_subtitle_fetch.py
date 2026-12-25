@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import stat
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -1764,3 +1765,185 @@ async def test_snapshot_write_failure_only_warns(
     assert not snapshot.exists()
     assert list(snapshot.parent.glob(".orig.*")) == []
     assert any(log["log_level"] == "warning" and log["event"] == "subtitle original snapshot failed" for log in logs)
+
+
+# --- 共享件: retry_subtitle_transport / resolve_subtitle_target ---
+
+
+def _request_error(index: int = 0) -> RequestError:
+    return RequestError(f"https://www.subtitlecat.com/subs/a/{index}.srt")
+
+
+@pytest.mark.parametrize(
+    ("failures", "expected_delays", "exhausted"),
+    [
+        (0, [], False),
+        (1, [1.0], False),
+        (2, [1.0, 2.0], False),
+        (3, [1.0, 2.0], True),
+    ],
+)
+@pytest.mark.asyncio(loop_scope="function")
+async def test_retry_subtitle_transport(
+    monkeypatch: pytest.MonkeyPatch,
+    failures: int,
+    expected_delays: list[float],
+    exhausted: bool,
+) -> None:
+    """仅 RequestError 按 1s/2s 重试, 3 次耗尽抛最后一次; 成功时返回操作结果."""
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    errors = [_request_error(index) for index in range(failures)]
+    calls = 0
+
+    async def operation() -> str:
+        nonlocal calls
+        current = calls
+        calls += 1
+        if current < failures:
+            raise errors[current]
+        return "ok"
+
+    if exhausted:
+        with pytest.raises(RequestError) as exc_info:
+            await subtitle_fetch_module.retry_subtitle_transport(operation)
+        assert exc_info.value is errors[-1]
+        assert calls == 3
+    else:
+        assert await subtitle_fetch_module.retry_subtitle_transport(operation) == "ok"
+        assert calls == failures + 1
+    assert sleeps == expected_delays
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("bad payload"),
+        SubtitleValidationError("字幕内容是 HTML 页面而非字幕"),
+        SubtitleQuotaExceededError("配额用尽"),
+    ],
+)
+@pytest.mark.asyncio(loop_scope="function")
+async def test_retry_subtitle_transport_non_request_error_passthrough(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """非 RequestError (校验/配额/其它异常) 不重试、不等待, 立即穿透."""
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    calls = 0
+
+    async def operation() -> str:
+        nonlocal calls
+        calls += 1
+        raise error
+
+    with pytest.raises(type(error)) as exc_info:
+        await subtitle_fetch_module.retry_subtitle_transport(operation)
+    assert exc_info.value is error
+    assert calls == 1
+    assert sleeps == []
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_resolve_subtitle_target_default_template(repo: Repository, tmp_path: Path) -> None:
+    """默认模板下 subtitle_source 名沿用原文件名, 落在视频同目录; 返回库与文件相位."""
+    library, metadata, medias = await _scene(repo, tmp_path)
+    assert library.id is not None and metadata.id is not None and medias[0].id is not None
+    video = Path(medias[0].path)
+    resolved = await subtitle_fetch_module.resolve_subtitle_target(
+        repo,
+        _hot(),
+        medias[0],
+        metadata,
+        subtitle_source=Path("ABC-123.srt"),
+        safe_dirs=(),
+        parse_rules=None,
+        placeholders=None,
+    )
+    assert isinstance(resolved, subtitle_fetch_module._ResolvedTarget)
+    assert resolved.target == video.parent / "ABC-123.srt"
+    assert resolved.library.id == library.id
+    assert resolved.file_info.number == "ABC-123"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_resolve_subtitle_target_uses_given_source_name(repo: Repository, tmp_path: Path) -> None:
+    """旧路径重算时 subtitle_source 名驱动 {raw_srt_name}, 不取当前视频 stem."""
+    _library, metadata, medias = await _scene(repo, tmp_path, filenames=("ABC-123-C.mp4",))
+    assert metadata.id is not None and medias[0].id is not None
+    resolved = await subtitle_fetch_module.resolve_subtitle_target(
+        repo,
+        _hot(),
+        medias[0],
+        metadata,
+        subtitle_source=Path("ABC-123.srt"),
+    )
+    assert resolved.target == Path(medias[0].path).parent / "ABC-123.srt"
+    assert resolved.file_info.number == "ABC-123"
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_resolve_subtitle_target_library_missing_raises(repo: Repository, tmp_path: Path) -> None:
+    """索引行指向不存在的库 → ValueError("媒体库不存在")."""
+    lib_root = tmp_path / "lib"
+    lib_root.mkdir()
+    metadata = await repo.upsert_metadata(number="ABC-123")
+    assert metadata.id is not None
+    video = lib_root / "ABC-123.mp4"
+    video.write_bytes(b"\x00" * 16)
+    media = await repo.create_media_file(
+        9999, path=str(video), number="ABC-123", status=MediaFileStatus.SCRAPED, metadata_id=metadata.id
+    )
+    with pytest.raises(ValueError, match=r"^媒体库不存在$"):
+        await subtitle_fetch_module.resolve_subtitle_target(
+            repo, _hot(), media, metadata, subtitle_source=Path("ABC-123.srt")
+        )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_resolve_subtitle_target_escape_raises(repo: Repository, tmp_path: Path) -> None:
+    """模板越界抛 ValueError("路径越界..."), 由调用方决定转 failed outcome/404."""
+    library, metadata, medias = await _scene(repo, tmp_path)
+    assert library.id is not None and metadata.id is not None and medias[0].id is not None
+    await repo.upsert_config_override(library.id, "naming", {"subtitle_template": "../x.srt"})
+    with pytest.raises(ValueError, match="路径越界"):
+        await subtitle_fetch_module.resolve_subtitle_target(
+            repo, _hot(), medias[0], metadata, subtitle_source=Path("ABC-123.srt")
+        )
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_resolve_subtitle_target_offloads_sync_work(
+    repo: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """parse_file_info 与 resolve_subtitle_path 均在工作线程执行, 不阻塞事件循环."""
+    _library, metadata, medias = await _scene(repo, tmp_path)
+    assert metadata.id is not None and medias[0].id is not None
+    main = threading.main_thread()
+    seen: list[tuple[str, bool]] = []
+    real_parse = subtitle_fetch_module.parse_file_info
+    real_resolve = subtitle_fetch_module.resolve_subtitle_path
+
+    def parse_spy(*args: Any, **kwargs: Any) -> FileInfo:
+        seen.append(("parse_file_info", threading.current_thread() is main))
+        return real_parse(*args, **kwargs)
+
+    def resolve_spy(*args: Any, **kwargs: Any) -> Path:
+        seen.append(("resolve_subtitle_path", threading.current_thread() is main))
+        return real_resolve(*args, **kwargs)
+
+    monkeypatch.setattr(subtitle_fetch_module, "parse_file_info", parse_spy)
+    monkeypatch.setattr(subtitle_fetch_module, "resolve_subtitle_path", resolve_spy)
+    resolved = await subtitle_fetch_module.resolve_subtitle_target(
+        repo, _hot(), medias[0], metadata, subtitle_source=Path("ABC-123.srt")
+    )
+    assert resolved.target == Path(medias[0].path).parent / "ABC-123.srt"
+    assert seen == [("parse_file_info", False), ("resolve_subtitle_path", False)]

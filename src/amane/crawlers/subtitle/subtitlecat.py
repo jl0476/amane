@@ -187,7 +187,7 @@ class SubtitleCatSource(SubtitleSource):
         ]
 
     async def download(self, candidate: SubtitleCandidate) -> SubtitleFile:
-        ref = self._validated_ref(candidate.ref)
+        ref = self.validate_ref(candidate.ref)
         folder, name, lang = ref["folder"], ref["name"], ref["lang"]
         url = f"{self.BASE_URL}/subs/{quote(folder, safe='')}/{quote(name, safe='')}-{lang}.srt"
         with tempfile.TemporaryDirectory(prefix="amane-subtitle-") as tmp_dir:
@@ -198,8 +198,7 @@ class SubtitleCatSource(SubtitleSource):
             payload = dest.read_bytes()
         return validate_subtitle_bytes(payload, is_zip=False, name=f"{name}-{lang}.srt")
 
-    @staticmethod
-    def _validated_ref(ref: dict[str, str]) -> dict[str, str]:
+    def validate_ref(self, ref: dict[str, str]) -> dict[str, str]:
         """校验候选 ref 三段; 拒绝任意 URL 与路径逃逸片段 (``/``、``..``、``.`` 开头)."""
         if set(ref) != _REF_KEYS:
             raise SubtitleSourceError(f"ref 键集合不符合预期: {sorted(ref)}")

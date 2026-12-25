@@ -35,12 +35,12 @@ from ..crawlers.subtitle.srt import SrtCue, apply_translated_chunk, chunk_srt, p
 from ..crawlers.subtitle.subtitlecat import SubtitleCatSource
 from ..crawlers.subtitle.validator import validate_srt_text
 from ..db.parse_rules import ParseRuleProvider
-from ..enums import Language
+from ..enums import ActorGender, Language
 from ..net import RequestError
 from ..observability.recorder import get_recorder
 from ..organize import discover_subtitles, resolve_subtitle_path
 from ..organize.template import PluginPlaceholder
-from ..parsing import FileInfo, parse_file_info
+from ..parsing import FileInfo, ParseRuleSet, parse_file_info
 from ..utils.threads import existing_disk_path
 from ._common import refresh_external_subtitle
 from .models import SubtitleFetchPayload, SubtitleFetchResult, SubtitleFileOutcome
@@ -76,6 +76,105 @@ def build_subtitle_sources(web_client: WebClient, configs: Sequence[SubtitleSour
         for config in configs
         if config.enabled and config.allow_download
     ]
+
+
+async def retry_subtitle_transport[T](operation: Callable[[], Awaitable[T]]) -> T:
+    """传输错误按退避重试; 其余异常 (配额/校验/源错误) 立即穿透."""
+    attempts = len(_TRANSPORT_RETRY_DELAYS) + 1
+    for index in range(attempts):
+        try:
+            return await operation()
+        except RequestError:
+            if index == attempts - 1:
+                raise
+            await asyncio.sleep(_TRANSPORT_RETRY_DELAYS[index])
+    raise AssertionError("unreachable")
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedTarget:
+    """单个媒体文件的目标字幕路径与解析上下文."""
+
+    target: Path
+    library: Library
+    file_info: FileInfo
+
+
+def _parse_and_resolve_target(
+    library: Library,
+    metadata: Metadata,
+    media: MediaFile,
+    video: Path,
+    link: Path | None,
+    *,
+    subtitle_source: Path,
+    rules: ParseRuleSet | None,
+    actor_genders: Mapping[str, ActorGender],
+    naming: NamingConfig,
+    safe_dirs: Sequence[Path] | None,
+    placeholders: Mapping[str, PluginPlaceholder] | None,
+) -> tuple[FileInfo, Path]:
+    """同步段: 解析文件相位并渲染目标路径 (经 ``asyncio.to_thread`` 卸载出事件循环)."""
+    file_info = parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=rules)
+    target = resolve_subtitle_path(
+        library,
+        metadata,
+        subtitle_source,
+        video_dir=video.parent,
+        link_dir=link.parent if link is not None else None,
+        link_name=link.stem if link is not None else None,
+        video_name=video.stem,
+        video_dest=video,
+        source_path=video,
+        file_info=file_info,
+        safe_dirs=safe_dirs,
+        actor_genders=actor_genders,
+        naming=naming,
+        placeholders=placeholders,
+        category_mapping=naming.category_mapping,
+        category_rules=naming.category_rules,
+    )
+    return file_info, target
+
+
+async def resolve_subtitle_target(
+    repo: Repository,
+    hot: HotSettings,
+    media: MediaFile,
+    metadata: Metadata,
+    *,
+    subtitle_source: Path,
+    safe_dirs: Sequence[Path] | None = (),
+    parse_rules: ParseRuleProvider | None = None,
+    placeholders: Mapping[str, PluginPlaceholder] | None = None,
+) -> _ResolvedTarget:
+    """解析媒体文件的字幕目标路径; 库缺失或模板越界抛 ``ValueError`` 等异常."""
+    if media.library_id is None:
+        raise ValueError("媒体库不存在")
+    library = await repo.get_library(media.library_id)
+    if library is None:
+        raise ValueError("媒体库不存在")
+    video = Path(media.path)
+    rules = await parse_rules.for_library(media.library_id) if parse_rules is not None else None
+    # link_path 只在磁盘文件存在时采用, 陈旧链接回退视频侧 (同 NFO 重写读取侧口径)
+    link = await existing_disk_path(Path(media.link_path)) if media.link_path else None
+    actor_genders = {actor.name: actor.gender for actor in await repo.get_actors_by_names(metadata.actors)}
+    naming = await ConfigResolver(hot, repo).resolve(NamingConfig, scope=library, library=library)
+    file_info, target = await asyncio.to_thread(
+        _parse_and_resolve_target,
+        library,
+        metadata,
+        media,
+        video,
+        link,
+        subtitle_source=subtitle_source,
+        rules=rules,
+        actor_genders=actor_genders,
+        naming=naming,
+        safe_dirs=safe_dirs,
+        placeholders=placeholders,
+    )
+    return _ResolvedTarget(target=target, library=library, file_info=file_info)
 
 
 @dataclass
@@ -149,15 +248,7 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
 
     async def _retry[T](self, operation: Callable[[], Awaitable[T]]) -> T:
         """传输错误按退避重试; 其余异常 (配额/校验/源错误) 立即穿透."""
-        attempts = len(_TRANSPORT_RETRY_DELAYS) + 1
-        for index in range(attempts):
-            try:
-                return await operation()
-            except RequestError:
-                if index == attempts - 1:
-                    raise
-                await asyncio.sleep(_TRANSPORT_RETRY_DELAYS[index])
-        raise AssertionError("unreachable")
+        return await retry_subtitle_transport(operation)
 
     # --- 处理流程 ---
 
@@ -278,41 +369,30 @@ class SubtitleFetchHandler(TaskHandler[SubtitleFetchPayload, SubtitleFetchResult
         self, metadata: Metadata, media: MediaFile
     ) -> tuple[_FilePlan | None, SubtitleFileOutcome | None]:
         """解析单个文件的目标路径; 库缺失或模板越界返回 failed outcome."""
-        if media.library_id is None:
-            return None, self._failed_outcome(media, "媒体库不存在")
-        library = await self._repo.get_library(media.library_id)
-        if library is None:
-            return None, self._failed_outcome(media, "媒体库不存在")
         video = Path(media.path)
-        rules = await self._parse_rules.for_library(media.library_id) if self._parse_rules is not None else None
-        file_info = parse_file_info(media.path, has_external_subtitle=media.has_external_subtitle, rules=rules)
-        # link_path 只在磁盘文件存在时采用, 陈旧链接回退视频侧 (同 NFO 重写读取侧口径)
-        link = await existing_disk_path(Path(media.link_path)) if media.link_path else None
-        actor_genders = {actor.name: actor.gender for actor in await self._repo.get_actors_by_names(metadata.actors)}
-        naming = await ConfigResolver(self._hot, self._repo).resolve(NamingConfig, scope=library, library=library)
         try:
-            target = resolve_subtitle_path(
-                library,
+            resolved = await resolve_subtitle_target(
+                self._repo,
+                self._hot,
+                media,
                 metadata,
-                Path(f"{video.stem}.srt"),
-                video_dir=video.parent,
-                link_dir=link.parent if link is not None else None,
-                link_name=link.stem if link is not None else None,
-                video_name=video.stem,
-                video_dest=video,
-                source_path=video,
-                file_info=file_info,
+                subtitle_source=Path(f"{video.stem}.srt"),
                 safe_dirs=self._safe_dirs,
-                actor_genders=actor_genders,
-                naming=naming,
+                parse_rules=self._parse_rules,
                 placeholders=self._placeholders(),
-                category_mapping=naming.category_mapping,
-                category_rules=naming.category_rules,
             )
         except Exception as error:
             logger.warning("subtitle target resolve failed", media_file_id=media.id, error=str(error))
             return None, self._failed_outcome(media, str(error))
-        return _FilePlan(media=media, library=library, target=target, file_info=file_info), None
+        return (
+            _FilePlan(
+                media=media,
+                library=resolved.library,
+                target=resolved.target,
+                file_info=resolved.file_info,
+            ),
+            None,
+        )
 
     async def _already_present(self, plan: _FilePlan) -> bool:
         """skip 判据: 目标已存在, 或视频目录/目标目录经番号+CD 配对命中该视频自己的字幕.

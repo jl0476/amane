@@ -133,7 +133,7 @@ class AVSubtitlesSource(SubtitleSource):
         return candidates
 
     async def download(self, candidate: SubtitleCandidate) -> SubtitleFile:
-        ref = self._validated_ref(candidate.ref)
+        ref = self.validate_ref(candidate.ref)
         detail_url = f"{self.BASE_URL}{ref['movie']}/subtitles/{ref['lang']}/{ref['subid']}"
         detail_html = await self._get_text(detail_url)
         self._check_quota(detail_html)
@@ -159,8 +159,7 @@ class AVSubtitlesSource(SubtitleSource):
         self._check_quota(payload.decode("utf-8", errors="ignore"))
         return validate_subtitle_bytes(payload, is_zip=True)
 
-    @staticmethod
-    def _validated_ref(ref: dict[str, str]) -> dict[str, str]:
+    def validate_ref(self, ref: dict[str, str]) -> dict[str, str]:
         """校验候选 ref 的键集合与值形态; 拒绝任意 URL 与路径逃逸片段."""
         if set(ref) != set(_REF_PATTERNS):
             raise SubtitleSourceError(f"ref 键集合不符合预期: {sorted(ref)}")

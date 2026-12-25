@@ -65,6 +65,10 @@ class SubtitleSource(ABC):
                 max_bytes=max_bytes,
             )
 
+    def validate_ref(self, ref: dict[str, str]) -> dict[str, str]:
+        """校验候选 ref 并返回原 ref; 默认不校验, 需要拒绝非法 ref 的源覆写."""
+        return ref
+
     @abstractmethod
     async def search(self, number: str) -> list[SubtitleCandidate]: ...
 
