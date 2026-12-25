@@ -606,7 +606,7 @@ def build_handlers(
     subtitle_source_state: SubtitleSourceState | None = None,
 ) -> dict[TaskType, TaskHandler[Any, Any]]:
     # 未启用/缺密钥时 translator 为 None, ScrapeHandler 跳过翻译.
-    # 经 _rebuild() 热重载; 代理沿用 network.proxy.
+    # 经 _rebuild() 热重载; 代理按 llm.use_proxy 决定是否使用 network.proxy.
     # 译文缓存与并发合并状态是会话级, 热重载时复用同一实例.
     translator = build_translator(
         enabled=hot.llm.enabled,
@@ -615,7 +615,7 @@ def build_handlers(
         base_url=hot.llm.base_url,
         model=hot.llm.model,
         rate_limit=hot.llm.rate_limit,
-        proxy=hot.network.proxy,
+        proxy=hot.network.proxy if hot.llm.use_proxy else None,
         system_prompt=hot.llm.system_prompt,
         field_prompts=hot.llm.field_prompts,
         cache=translation_cache,

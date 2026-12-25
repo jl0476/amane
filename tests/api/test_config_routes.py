@@ -287,6 +287,47 @@ class TestConfigRebuild:
         data = tomllib.loads(config_path.read_text(encoding="utf-8"))
         assert data["worker"]["concurrency"] == 9
 
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_llm_translator_proxy_follows_use_proxy(self, client: AsyncClient, app, monkeypatch):
+        seen: list[str | None] = []
+
+        def fake_build_translator(**kwargs):
+            seen.append(kwargs["proxy"])
+            return
+
+        monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
+        resp = await client.patch(
+            "config",
+            json={
+                "network": {"proxy": "http://127.0.0.1:7890"},
+                "llm": {"enabled": True, "api_key": "key", "model": "m", "use_proxy": False},
+            },
+        )
+        assert resp.status_code == 200
+        assert seen and seen[-1] is None
+        resp = await client.patch("config", json={"llm": {"use_proxy": True}})
+        assert resp.status_code == 200
+        assert seen[-1] == "http://127.0.0.1:7890"
+        resp = await client.patch("config", json={"llm": {"use_proxy": False}})
+        assert resp.status_code == 200
+        assert seen[-1] is None
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_llm_translator_proxy_none_when_global_proxy_unset(self, client: AsyncClient, app, monkeypatch):
+        seen: list[str | None] = []
+
+        def fake_build_translator(**kwargs):
+            seen.append(kwargs["proxy"])
+            return
+
+        monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
+        resp = await client.patch(
+            "config",
+            json={"llm": {"enabled": True, "api_key": "key", "model": "m", "use_proxy": True}},
+        )
+        assert resp.status_code == 200
+        assert seen and seen[-1] is None
+
 
 class TestSyntaxSwitchValidatesLibraries:
     """全局语法切换校验所有库的生效模板 (联合审核 P2): 名单内钉住库行模板的库不受全局默认影响."""
