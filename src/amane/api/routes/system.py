@@ -46,8 +46,10 @@ async def restart_server(request: Request, background: BackgroundTasks, config: 
 async def get_release(runtime: RuntimeDep) -> ReleaseResponse:
     """查 GitHub latest; 失败时 latest 为空, 不 5xx."""
     current = get_version()
+    network = runtime.config.hot.network
     snapshot = await runtime.release_checker.fetch(
-        proxy=runtime.config.hot.network.proxy or None, url=runtime.config.cold.update_url
+        proxy=(network.proxy or None) if network.release_use_proxy else None,
+        url=runtime.config.cold.update_url,
     )
     latest = snapshot.latest
     return ReleaseResponse(
