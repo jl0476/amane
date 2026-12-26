@@ -10,6 +10,23 @@ from ..parsing import extract_all_texts, extract_text
 #: 商品页独有的块. 商品不在售时站点回一个没有该块的「お探しの商品が見つかりませんでした」页 (HTTP 200).
 _ARTICLE_BLOCK = '//div[@data-section="userInfo"]'
 
+#: 主图缩略图的宽度段 (``/w276/`` 等). 图床按该段返回缩放图, 同一个文件换段号即换分辨率.
+_THUMB_WIDTH_RE = re.compile(r"/w\d+(?:h\d+)?/")
+
+
+def _poster_candidates(poster_url: str) -> list[str]:
+    """主图缩略图 → 大图候选, 原地址留作回退.
+
+    主图是 ``/w276/`` 缩略图; 同一个文件换成 ``/w1920/`` 即取到 1920 宽大图, 实测 w276 到 w1920
+    均可取. 非带宽度段的地址原样保留, 不臆造路径.
+    """
+    if "/contents-thumbnail2.fc2.com/" not in poster_url:
+        return [poster_url]
+    large = _THUMB_WIDTH_RE.sub("/w1920/", poster_url, count=1)
+    if large == poster_url:
+        return [poster_url]
+    return [large, poster_url]
+
 
 class FC2Crawler(Crawler):
     @classmethod
@@ -47,7 +64,7 @@ class FC2Crawler(Crawler):
         extrafanart = sample_images
 
         poster_raw = extract_text(html, '//div[@class="items_article_MainitemThumb"]/span/img/@src')
-        poster_url = self._ensure_https(poster_raw) if poster_raw else None
+        poster_urls = _poster_candidates(self._ensure_https(poster_raw)) if poster_raw else []
 
         release_raw = extract_text(html, '//div[@class="items_article_softDevice"]/p[contains(text(),"販売日")]/text()')
         release = self._parse_release(release_raw)
@@ -65,7 +82,7 @@ class FC2Crawler(Crawler):
             release=release,
             tags=tags,
             plot=plot or None,
-            poster_urls=[poster_url] if poster_url else [],
+            poster_urls=poster_urls,
             thumb_urls=[cover] if cover else [],
             extrafanart=extrafanart,
             source_url=url,
