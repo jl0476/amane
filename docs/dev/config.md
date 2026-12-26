@@ -52,7 +52,9 @@ Worker 替换不取消运行中任务: `_rebuild()` 构建新 worker 后旧 work
 
 **r18 只读引擎**: 只在 `hot.r18` 实际变化时重建. 旧引擎由 `R18Handle` 标记所有权, 等使用它的退役 worker 排空且无其它 worker 引用后由后台关闭; `AppRuntime.stop_workers()` 在关闭时负责当前句柄. 契约见 [task-system.md](task-system.md).
 
-**浏览器池**: 只在 `network.browser` / `network.proxy` 变化时重建 (见 `src/amane/app/runtime.py::AppRuntime._rebuild`), 其余热重载复用同一实例以保留已解决的挑战会话; 被替换的旧池由 `_release_browser()` 在引用它的退役 worker 排空后关闭.
+**浏览器池**: 只在 `network.browser` (含 `use_proxy`) 或有效浏览器代理 (`network.browser.use_proxy` 开启时的 `network.proxy`, 否则 `None`) 变化时重建 (见 `src/amane/app/runtime.py::AppRuntime._rebuild`), 其余热重载复用同一实例以保留已解决的挑战会话; 被替换的旧池由 `_release_browser()` 在引用它的退役 worker 排空后关闭.
+
+**`network.proxy` 只提供地址**: 站点请求、图片下载与订阅源拉取默认使用全局代理, `WebClient` 按 host 以 `scraping.site_config[site].proxy` / `use_proxy` 覆盖全局代理; LLM 翻译、播放反代、更新检查与本地浏览器默认直连, 各按 `llm.use_proxy` / `network.playback_use_proxy` / `network.release_use_proxy` / `network.browser.use_proxy` 决定是否取 `network.proxy`. `network.playback_use_proxy` 只控制主机播放反代 `StreamClient` 的出站; 播放源插件的代理边界见 [plugins.md](plugins.md) 的「proxy 腿」.
 
 **代理地址的判定以消费端为准**: 代理有**两个消费端** —— 抓取的 libcurl 与播放的 httpx2, 两者接受的地址集不同且互不包含. 判定一律**问消费端自己** (`net/egress.py::proxy_accepted_by_httpx` / `proxy_accepted_by_curl`), 不手写字符清单 (那种清单必然漏, 也随库版本漂移).
 

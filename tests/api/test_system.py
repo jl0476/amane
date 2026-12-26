@@ -101,3 +101,49 @@ async def test_check_release(client: HttpxClient, app: FastAPI) -> None:
         assert data["current"]
         for key, value in expect.items():
             assert data[key] == value
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_release_proxy_follows_release_use_proxy(client: HttpxClient, app: FastAPI) -> None:
+    seen: list[str | None] = []
+
+    async def _fetch(*, proxy: str | None = None, url: str | None = None) -> ReleaseSnapshot:
+        seen.append(proxy)
+        return ReleaseSnapshot(None, None)
+
+    app.state.runtime.release_checker.fetch = _fetch
+    assert (await client.get("system/release")).status_code == 200
+    assert seen and seen[-1] is None
+    resp = await client.patch("config", json={"network": {"proxy": "http://127.0.0.1:7890"}})
+    assert resp.status_code == 200
+    assert (await client.get("system/release")).status_code == 200
+    assert seen and seen[-1] is None  # release_use_proxy 默认 false
+    resp = await client.patch("config", json={"network": {"release_use_proxy": True}})
+    assert resp.status_code == 200
+    assert (await client.get("system/release")).status_code == 200
+    assert seen and seen[-1] == "http://127.0.0.1:7890"
+    resp = await client.patch("config", json={"network": {"release_use_proxy": False}})
+    assert resp.status_code == 200
+    assert (await client.get("system/release")).status_code == 200
+    assert seen and seen[-1] is None
+    # network.proxy 置空且开关开启 → None
+    resp = await client.patch("config", json={"network": {"proxy": None, "release_use_proxy": True}})
+    assert resp.status_code == 200
+    assert (await client.get("system/release")).status_code == 200
+    assert seen and seen[-1] is None
+
+
+@pytest.mark.asyncio(loop_scope="function")
+async def test_release_proxy_empty_string_normalized(client: HttpxClient, app: FastAPI) -> None:
+    seen: list[str | None] = []
+
+    async def _fetch(*, proxy: str | None = None, url: str | None = None) -> ReleaseSnapshot:
+        seen.append(proxy)
+        return ReleaseSnapshot(None, None)
+
+    app.state.runtime.release_checker.fetch = _fetch
+    # 模拟绕过加载期校验的未归一化空串
+    app.state.runtime.config.hot.network.proxy = ""
+    app.state.runtime.config.hot.network.release_use_proxy = True
+    assert (await client.get("system/release")).status_code == 200
+    assert seen and seen[-1] is None

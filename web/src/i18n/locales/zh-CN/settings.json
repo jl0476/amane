@@ -571,6 +571,14 @@
         "label": "代理",
         "description": "HTTP/SOCKS5 代理地址 (如 socks5://127.0.0.1:1080); 支持 http / https / socks5 / socks5h. 地址不被接受时会被静默丢弃存成空值, 请确认字段仍有值"
       },
+      "playback_use_proxy": {
+        "label": "播放反代走代理",
+        "description": "主机转发的播放请求（码流、HLS 分片、字幕）经全局代理出站；默认直连；播放源插件的探测与解析走站点代理设置，不受此项控制"
+      },
+      "release_use_proxy": {
+        "label": "更新检查走代理",
+        "description": "版本检查请求经全局代理出站；默认直连"
+      },
       "timeout": {
         "label": "请求超时",
         "description": "HTTP 请求默认超时时间 (秒)"
@@ -611,6 +619,10 @@
         "cdp_endpoint": {
           "label": "CDP 地址",
           "description": "已开启 CDP 调试端口的浏览器地址, 仅 cdp 后端使用"
+        },
+        "use_proxy": {
+          "label": "走代理",
+          "description": "本地浏览器后端（Patchright / Camoufox）经全局代理出站；默认直连；对 Solver、远程浏览器（CDP）与 BrowserSkill 后端无影响"
         }
       },
       "chunked_threshold": {
@@ -739,6 +751,10 @@
       },
       "rate_limit": {
         "label": "每秒请求上限"
+      },
+      "use_proxy": {
+        "label": "走代理",
+        "description": "经全局代理访问 LLM 端点；默认直连"
       },
       "translate_fields": {
         "label": "翻译字段",

@@ -2,7 +2,7 @@
 
 import asyncio
 import tomllib
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -10,6 +10,7 @@ from structlog.testing import capture_logs
 
 from amane.api.support.validation_error import format_validation_error
 from amane.config import HotSettings
+from amane.enums import BrowserBackendName
 from amane.organize.template_jinja import JINJA_TEMPLATE_DEFAULTS, JINJA_VIDEO_TEMPLATE_DEFAULT
 from tests.api.conftest import hot_for_tests
 
@@ -176,6 +177,41 @@ class TestConfigRebuild:
         assert crawler._db is runtime.r18_db
 
     @pytest.mark.asyncio(loop_scope="function")
+    async def test_browser_use_proxy_off_keeps_pool_when_global_proxy_changes(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        pool = runtime.browser
+        resp = await client.patch("config", json={"network": {"proxy": "http://127.0.0.1:7890"}})
+        assert resp.status_code == 200
+        assert runtime.browser is pool
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_browser_use_proxy_on_rebuilds_pool_when_global_proxy_changes(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": True}}})
+        assert resp.status_code == 200
+        pool = runtime.browser
+        assert pool is not None and pool._proxy is None
+        resp = await client.patch("config", json={"network": {"proxy": "http://127.0.0.1:7890"}})
+        assert resp.status_code == 200
+        rebuilt = runtime.browser
+        assert rebuilt is not None and rebuilt is not pool
+        assert rebuilt._proxy == "http://127.0.0.1:7890"
+        await asyncio.gather(*list(runtime._retire_tasks), return_exceptions=True)
+        assert pool._closed is True
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_toggling_browser_use_proxy_rebuilds_pool(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        pool = runtime.browser
+        resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": True}}})
+        assert resp.status_code == 200
+        on_pool = runtime.browser
+        assert on_pool is not pool
+        resp = await client.patch("config", json={"network": {"browser": {"backend": "solver", "use_proxy": False}}})
+        assert resp.status_code == 200
+        assert runtime.browser is not on_pool
+
+    @pytest.mark.asyncio(loop_scope="function")
     async def test_browser_change_rebuilds_pool_and_unrelated_change_keeps_it(self, client: AsyncClient, app):
         runtime = app.state.runtime
         pool = runtime.browser
@@ -254,6 +290,45 @@ class TestConfigRebuild:
         assert config_path.exists()
         data = tomllib.loads(config_path.read_text(encoding="utf-8"))
         assert data["worker"]["concurrency"] == 9
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_llm_translator_proxy_follows_use_proxy(self, client: AsyncClient, monkeypatch):
+        seen: list[str | None] = []
+
+        def fake_build_translator(**kwargs: Any) -> None:
+            seen.append(kwargs["proxy"])
+
+        monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
+        resp = await client.patch(
+            "config",
+            json={
+                "network": {"proxy": "http://127.0.0.1:7890"},
+                "llm": {"enabled": True, "api_key": "key", "model": "m", "use_proxy": False},
+            },
+        )
+        assert resp.status_code == 200
+        assert seen and seen[-1] is None
+        resp = await client.patch("config", json={"llm": {"use_proxy": True}})
+        assert resp.status_code == 200
+        assert seen and seen[-1] == "http://127.0.0.1:7890"
+        resp = await client.patch("config", json={"llm": {"use_proxy": False}})
+        assert resp.status_code == 200
+        assert seen and seen[-1] is None
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_llm_translator_proxy_none_when_global_proxy_unset(self, client: AsyncClient, monkeypatch):
+        seen: list[str | None] = []
+
+        def fake_build_translator(**kwargs: Any) -> None:
+            seen.append(kwargs["proxy"])
+
+        monkeypatch.setattr("amane.app.runtime.build_translator", fake_build_translator)
+        resp = await client.patch(
+            "config",
+            json={"llm": {"enabled": True, "api_key": "key", "model": "m", "use_proxy": True}},
+        )
+        assert resp.status_code == 200
+        assert seen and seen[-1] is None
 
 
 class TestSyntaxSwitchValidatesLibraries:
@@ -506,3 +581,62 @@ def test_format_validation_error_empty_messages_fallback() -> None:
     assert detail == "配置校验失败"
     assert "SECRET" not in detail
     assert "input_value" not in detail
+
+
+class TestProxyUseSwitchesApi:
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_partial_patch_preserves_sibling_fields(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        resp = await client.patch("config", json={"network": {"proxy": "http://127.0.0.1:7890"}})
+        assert resp.status_code == 200
+        resp = await client.patch("config", json={"network": {"playback_use_proxy": True}})
+        assert resp.status_code == 200
+        assert runtime.config.hot.network.proxy == "http://127.0.0.1:7890"
+        assert runtime.config.hot.network.playback_use_proxy is True
+        resp = await client.patch("config", json={"llm": {"enabled": True, "api_key": "k", "model": "m"}})
+        assert resp.status_code == 200
+        resp = await client.patch("config", json={"llm": {"use_proxy": True}})
+        assert resp.status_code == 200
+        assert runtime.config.hot.llm.api_key == "k"
+        assert runtime.config.hot.llm.use_proxy is True
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_browser_full_object_keeps_siblings_and_partial_resets(self, client: AsyncClient, app):
+        runtime = app.state.runtime
+        full = {
+            "backend": "solver",
+            "bsk_path": None,
+            "timeout": 45000,
+            "solver_url": "http://solver.local:8191",
+            "cdp_endpoint": "http://127.0.0.1:9222",
+            "use_proxy": True,
+        }
+        resp = await client.patch("config", json={"network": {"browser": full}})
+        assert resp.status_code == 200
+        assert runtime.config.hot.network.browser.use_proxy is True
+        assert runtime.config.hot.network.browser.timeout == 45000
+        # 直接 API 传部分 browser 对象: 既有整对象替换语义, 未列出的子字段回退默认
+        resp = await client.patch("config", json={"network": {"browser": {"use_proxy": True}}})
+        assert resp.status_code == 200
+        assert runtime.config.hot.network.browser.timeout == 30000
+        assert runtime.config.hot.network.browser.backend is BrowserBackendName.OFF
+
+    @pytest.mark.asyncio(loop_scope="function")
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"llm": {"use_proxy": "maybe"}}, id="llm_string"),
+            pytest.param({"llm": {"use_proxy": 2}}, id="llm_int"),
+            pytest.param({"network": {"browser": {"use_proxy": "maybe"}}}, id="browser"),
+            pytest.param({"network": {"playback_use_proxy": []}}, id="playback"),
+            pytest.param({"network": {"release_use_proxy": []}}, id="release"),
+        ],
+    )
+    async def test_invalid_proxy_switch_values_422(self, client: AsyncClient, payload: dict[str, object]):
+        assert (await client.patch("config", json=payload)).status_code == 422
+
+    @pytest.mark.asyncio(loop_scope="function")
+    async def test_yes_is_accepted_as_true(self, client: AsyncClient, app):
+        # Pydantic v2 默认布尔解析: "yes" 被接受为 True (既有契约, 不新增严格校验器)
+        assert (await client.patch("config", json={"llm": {"use_proxy": "yes"}})).status_code == 200
+        assert app.state.runtime.config.hot.llm.use_proxy is True

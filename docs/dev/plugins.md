@@ -94,7 +94,7 @@ descriptor 声明来源能力、支持的内容类型、语言、访问 URL、`t
 
 - **browser 腿**: `context.http_client` 是按该插件 id 与其站点配置派生的视图, `use_browser` / `browser_backend` 覆盖在此生效.
 - **cookie 腿**: `context.site_config` 送达该插件 id 的 `SiteConfig`, cookie 由插件读取后逐请求显式传参; 未配置该插件 id 时为 `None`.
-- **proxy 腿**: 共享 `WebClient` 的 host 键控表自动承载, host 取自 descriptor 的 `urls` 与配置的 `base_url`; 限速与冷却同此口径.
+- **proxy 腿**: 共享 `WebClient` 的 host 键控表自动承载, host 取自 descriptor 的 `urls` 与配置的 `base_url`; 限速与冷却同此口径. 播放源插件经 `PluginContext` 的请求按 host 级代理出站, 不受 `network.playback_use_proxy` (主机播放反代) 控制.
 - **User-Agent 腿**: `SiteConfig.user_agent` 按同一 host 键控表覆写请求头; 调用方显式给的 `User-Agent` 优先. 缺省用请求栈的浏览器指纹 UA (目前全是 macOS) —— 部分站点按 UA 判别, 这类站点需在 `site_config` 里给出可用的 UA.
 
 四腿之外的网络参数 (分类、排序、语言等站点个性化参数) 放在插件自己的 `plugins.<id>.config`, 由插件提供的 Pydantic model 校验.

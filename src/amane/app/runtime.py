@@ -159,7 +159,7 @@ def build_network_stack(
         browser = BrowserPool(
             default_backend=hot.network.browser.backend,
             solver_url=hot.network.browser.solver_url,
-            proxy=hot.network.proxy,
+            proxy=hot.network.proxy if hot.network.browser.use_proxy else None,
             web_client=web_client,
             timeout_ms=hot.network.browser.timeout,
             bsk_path=hot.network.browser.bsk_path,
@@ -317,9 +317,10 @@ class AppRuntime:
         return self.repo.embeddings
 
     def _current_browser_key(self) -> tuple[BrowserConfig, str | None]:
-        """浏览器池的生命周期键: 任一变化都需要换新引擎 (代理与超时参与启动与单次渲染)."""
+        """浏览器池的生命周期键: 浏览器配置或有效代理变化都需要换新引擎."""
         network = self.config.hot.network
-        return (network.browser.model_copy(deep=True), network.proxy)
+        effective = network.proxy if network.browser.use_proxy else None
+        return (network.browser.model_copy(deep=True), effective)
 
     def _rebuild(self) -> None:
         """重建依赖热配置的对象. 调用方必须持有 ``_rebuild_lock`` (见 ``apply_rebuild``).
@@ -416,7 +417,7 @@ class AppRuntime:
             http_client=self.http_client,
             web_client=self.web_client,
             data_dir=self.config.cold.data_dir,
-            proxy=hot.network.proxy,
+            proxy=hot.network.proxy if hot.network.playback_use_proxy else None,
             state=self.playback_state,
         )
         if previous_playback is not None and set(previous_playback.playback_source_ids()) != set(
@@ -605,7 +606,7 @@ def build_handlers(
     subtitle_source_state: SubtitleSourceState | None = None,
 ) -> dict[TaskType, TaskHandler[Any, Any]]:
     # 未启用/缺密钥时 translator 为 None, ScrapeHandler 跳过翻译.
-    # 经 _rebuild() 热重载; 代理沿用 network.proxy.
+    # 经 _rebuild() 热重载; 代理按 llm.use_proxy 决定是否使用 network.proxy.
     # 译文缓存与并发合并状态是会话级, 热重载时复用同一实例.
     translator = build_translator(
         enabled=hot.llm.enabled,
@@ -614,7 +615,7 @@ def build_handlers(
         base_url=hot.llm.base_url,
         model=hot.llm.model,
         rate_limit=hot.llm.rate_limit,
-        proxy=hot.network.proxy,
+        proxy=hot.network.proxy if hot.llm.use_proxy else None,
         system_prompt=hot.llm.system_prompt,
         field_prompts=hot.llm.field_prompts,
         cache=translation_cache,

@@ -1004,6 +1004,10 @@ export type BrowserConfig = {
      */
     timeout?: number;
     /**
+     * Use Proxy
+     */
+    use_proxy?: boolean;
+    /**
      * Solver Url
      */
     solver_url?: string;
@@ -2429,6 +2433,10 @@ export type LlmConfig = {
      * Rate Limit
      */
     rate_limit?: number;
+    /**
+     * Use Proxy
+     */
+    use_proxy?: boolean;
 };
 
 /**
@@ -4042,6 +4050,14 @@ export type NetworkConfig = {
      * Proxy
      */
     proxy?: string | null;
+    /**
+     * Playback Use Proxy
+     */
+    playback_use_proxy?: boolean;
+    /**
+     * Release Use Proxy
+     */
+    release_use_proxy?: boolean;
     /**
      * Timeout
      */

@@ -1602,3 +1602,49 @@ class TestSiteProxyPercentEncoding:
 
         for proxy in ("http://local%E2%80%8Bhost:1080", "http://local%2Ehost:1080"):
             assert HotSettings.model_validate({"network": {"proxy": proxy}}).network.proxy is None
+
+
+class TestProxyUseSwitches:
+    """按消费方的代理开关: 默认直连, 缺省 false, TOML 往返保留."""
+
+    def test_defaults_are_false(self):
+        hot = HotSettings()
+        assert hot.llm.use_proxy is False
+        assert hot.network.browser.use_proxy is False
+        assert hot.network.playback_use_proxy is False
+        assert hot.network.release_use_proxy is False
+
+    def test_round_trip_preserves_enabled_switches(self, mgr: ConfigManager):
+        mgr.update(
+            {
+                "llm": {"use_proxy": True},
+                "network": {
+                    "playback_use_proxy": True,
+                    "release_use_proxy": True,
+                    "browser": {"use_proxy": True},
+                },
+            }
+        )
+        reloaded = ConfigManager.with_cold(mgr.cold)
+        assert reloaded.hot.llm.use_proxy is True
+        assert reloaded.hot.network.browser.use_proxy is True
+        assert reloaded.hot.network.playback_use_proxy is True
+        assert reloaded.hot.network.release_use_proxy is True
+
+    @pytest.mark.parametrize(
+        ("section", "key"),
+        [
+            ("llm", "use_proxy"),
+            ("network", "playback_use_proxy"),
+            ("network", "release_use_proxy"),
+        ],
+    )
+    def test_switches_independent_of_global_proxy(self, section: str, key: str):
+        hot = HotSettings.model_validate({section: {key: True}})
+        assert hot.network.proxy is None
+        assert getattr(getattr(hot, section), key) is True
+
+    @pytest.mark.parametrize("value", ["maybe", 2, []])
+    def test_invalid_switch_values_rejected(self, value: object):
+        with pytest.raises(ValidationError):
+            HotSettings.model_validate({"llm": {"use_proxy": value}})
