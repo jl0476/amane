@@ -145,7 +145,7 @@ class DmmCrawler(Crawler):
 
     async def fetch(self, query: SearchQuery, options: FetchOptions | None = None) -> MediaMetadata | None:
         try:
-            return await super().fetch(query, options)
+            hit = await super().fetch(query, options)
         except SourceError as exc:
             # 页面被挡 (地域限制 / 挑战页 / 网络故障) 不等于站上没有这部: 图床 (pics / awsimgsrc)
             # 不设防, cid 直构的图片候选仍可取. 降级为只产出图片地址, 标题等字段交给字段链上的
@@ -160,6 +160,15 @@ class DmmCrawler(Crawler):
                 detail=exc.detail,
             )
             return metadata
+        if hit is not None:
+            return hit
+        # 搜索可达而无命中同样不排除图床有图: 检索索引会漏收图床仍在售的条目 (实测 SSNI-784
+        # 搜索 0 条, 图床 ps 仍为 1032×1469). 图床不存在的 cid 由下载期按候选失败落空.
+        metadata = self._image_only_metadata(query.number)
+        if metadata is None:
+            return None
+        self.logger.warning("search miss, fallback to cid image candidates", number=query.number)
+        return metadata
 
     def _image_only_metadata(self, number: str) -> MediaMetadata | None:
         """搜索不可达时的降级产物: 只有番号与图片候选, 其余字段由聚合按字段链从其它站点取.

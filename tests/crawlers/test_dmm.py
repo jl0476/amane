@@ -395,12 +395,40 @@ def test_image_only_metadata_none_when_cid_undecivable() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_search_miss_keeps_none() -> None:
-    """搜索页可达而无命中是「站上没有」, 不做图片直构降级."""
+async def test_fetch_search_miss_falls_back_to_cid_images() -> None:
+    """搜索可达而无命中同样按 cid 直构图床候选.
+
+    DMM 检索索引会漏收图床仍在售的条目 (实测 SSNI-784 搜索 0 条, 图床 ps 仍有 1032×1469),
+    因此搜索无命中不等于站上没有图; 图床不存在的 cid 由下载期按候选失败落空.
+    """
     web = AsyncMock()
     web.get_text.return_value = "<html><script>{}</script></html>"
     crawler = DmmCrawler(client=HttpClient(web=web))
-    assert await crawler.fetch(SearchQuery(number="ADN-712")) is None
+    meta = await crawler.fetch(SearchQuery(number="ADN-712"))
+    assert meta is not None
+    assert meta.title is None
+    assert meta.number == "ADN-712"
+    assert meta.poster_urls == [
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn00712/adn00712ps.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn00712/adn00712ps.jpg",
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn712/adn712ps.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn712/adn712ps.jpg",
+    ]
+    assert meta.thumb_urls == [
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn00712/adn00712pl.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn00712/adn00712pl.jpg",
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/adn712/adn712pl.jpg",
+        "https://pics.dmm.co.jp/digital/video/adn712/adn712pl.jpg",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fetch_search_miss_letterless_number_keeps_none() -> None:
+    """拆不出 cid 的番号无从直构图片, 搜索无命中仍返回 None."""
+    web = AsyncMock()
+    web.get_text.return_value = "<html><script>{}</script></html>"
+    crawler = DmmCrawler(client=HttpClient(web=web))
+    assert await crawler.fetch(SearchQuery(number="123456")) is None
 
 
 @pytest.mark.asyncio
